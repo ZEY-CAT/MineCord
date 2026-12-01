@@ -111,17 +111,30 @@ ipcMain.handle('minecord:open-app-in-browser', async event => {
 // Initialize the native updater
 const updater = require('./updater-bridge');
 
-async function reportActivity(activity) {
+async function activityRequest(path, options) {
   if (!serverUrl) return;
   const cookies = await session.defaultSession.cookies.get({ url: serverUrl });
   const sessionCookie = cookies.find(cookie => cookie.name === 'mc_session');
-  if (!sessionCookie) return false;
-  const response = await fetch(`${serverUrl}/api/activity/presence`, {
-    method: 'POST',
-    headers: { Cookie: `mc_session=${encodeURIComponent(sessionCookie.value)}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(activity),
+  if (!sessionCookie) return;
+  return fetch(new URL(path, serverUrl), {
+    ...options,
+    headers: { ...options?.headers, Cookie: `mc_session=${encodeURIComponent(sessionCookie.value)}` },
     signal: AbortSignal.timeout(3000)
   });
+}
+
+async function activitySharingEnabled() {
+  const response = await activityRequest('/api/activity/settings');
+  return response?.ok && (await response.json()).enabled === true;
+}
+
+async function reportActivity(activity) {
+  const response = await activityRequest('/api/activity/presence', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(activity)
+  });
+  if (!response) return false;
   if (response.status === 401) return false;
   if (!response.ok) throw new Error(`MINECORD activity update failed (${response.status}).`);
 }
@@ -234,6 +247,7 @@ async function downloadAndInstallUpdate(updateInfo) {
 
 function createWindow() {
   const win = new BrowserWindow({
+    icon: path.join(__dirname, '../public/icons/icon-512.png'),
     width: 1280,
     height: 800,
     minWidth: 900,
@@ -255,7 +269,7 @@ function createWindow() {
     const monitor = startActivityMonitor(async activity => {
       await previousStop;
       return reportActivity(activity);
-    }, message => console.warn(message));
+    }, message => console.warn(message), activitySharingEnabled);
     stopActivityMonitor = monitor;
     win.once('closed', () => { void monitor(); });
   }

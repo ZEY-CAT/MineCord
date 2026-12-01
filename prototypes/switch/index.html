@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="robots" content="noindex">
+  <title>MineCord Controller Prototype</title>
+  <link rel="stylesheet" href="prototype.css">
+  <script src="prototype.js" defer></script>
+</head>
+<body>
+  <header><img src="../../public/icons/minecord-icon.svg" alt="" width="48" height="48"><h1>MineCord</h1><span>Controller prototype</span></header>
+  <main>
+    <nav aria-label="Prototype screens">
+      <button data-screen="Friends" aria-current="page">Friends</button>
+      <button data-screen="Channels">Channels</button>
+      <button data-screen="Activity">Activity</button>
+    </nav>
+    <section aria-labelledby="screen-title">
+      <h2 id="screen-title">Friends</h2>
+      <div id="items"></div>
+      <p id="detail" aria-live="polite"></p>
+    </section>
+  </main>
+  <footer>
+    <p>Move with arrows, D-pad or left stick. Select with Enter or the primary button. Go back with Esc or the secondary button.</p>
+    <p id="controller-status" role="status">Press a button on a connected controller to begin.</p>
+  </footer>
+</body>
+</html>

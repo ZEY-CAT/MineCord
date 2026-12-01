@@ -3,6 +3,10 @@ const path = require('node:path');
 
 const EXTENSION_FILES = Object.freeze([
   'manifest.json',
+  'icons/icon-16.png',
+  'icons/icon-32.png',
+  'icons/icon-48.png',
+  'icons/icon-128.png',
   'popup.html',
   'popup.js',
   'options.html',

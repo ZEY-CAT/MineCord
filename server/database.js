@@ -214,7 +214,7 @@ function writeState(state, options = {}) {
       if (!user || typeof user.id !== 'string') continue;
       userIds.set(username, user.id);
       const role = ['new_member', 'member', 'developer', 'moderator', 'administrator', 'app_owner'].includes(user.role) ? user.role : 'member';
-      insertUser.run(user.id, username, String(user.displayName || username), String(user.avatar || ''), user.minecraft ? JSON.stringify(user.minecraft) : null, user.showGameActivity === false ? 0 : 1, role, Number(user.onboardingCompletedAt) || null, Number(user.createdAt) || Date.now());
+      insertUser.run(user.id, username, String(user.displayName || username), String(user.avatar || ''), user.minecraft ? JSON.stringify(user.minecraft) : null, user.showGameActivity === true ? 1 : 0, role, Number(user.onboardingCompletedAt) || null, Number(user.createdAt) || Date.now());
       const identities = Array.isArray(user.oauthAccounts) ? user.oauthAccounts : [];
       for (const identity of identities) {
         if (identity?.provider && identity?.id) insertIdentity.run(identity.provider, String(identity.id), user.id);

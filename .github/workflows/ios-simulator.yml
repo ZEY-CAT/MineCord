@@ -1,0 +1,61 @@
+name: MineCord iOS simulator
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, minecord-supabase]
+  push:
+    branches: ['dev/**']
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 50
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install build dependencies
+        run: |
+          npm ci
+          test "$(uname -m)" = arm64
+          rustup target add aarch64-apple-ios-sim aarch64-apple-ios
+          if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
+      - name: Generate and build the simulator app
+        run: |
+          npm run tauri -- ios init --ci
+          npm run generate:icons
+          npm run tauri -- ios build --debug --target aarch64-sim --no-sign --ci
+      - name: Launch on iPhone and iPad
+        run: |
+          app=$(find src-tauri/gen/apple -type d -path '*/build/*/*.app' -print -quit)
+          test -n "$app"
+          plist="$app/Info.plist"
+          bundle_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$plist")
+          test "$bundle_id" = com.minecord.app
+          families=$(/usr/libexec/PlistBuddy -c 'Print UIDeviceFamily' "$plist")
+          grep -qx '[[:space:]]*1' <<< "$families"
+          grep -qx '[[:space:]]*2' <<< "$families"
+          mkdir -p simulator-screenshots
+          devices=$(xcrun simctl list devices available -j)
+          for family in iPhone iPad; do
+            udid=$(jq -er --arg family "$family" '[.devices | to_entries[] | select(.key | contains("SimRuntime.iOS")) | .value[] | select(.name | startswith($family))] | last | .udid' <<< "$devices")
+            xcrun simctl bootstatus "$udid" -b
+            xcrun simctl install "$udid" "$app"
+            xcrun simctl launch "$udid" "$bundle_id"
+            xcrun simctl io "$udid" screenshot "simulator-screenshots/$family.png"
+            xcrun simctl terminate "$udid" "$bundle_id"
+            xcrun simctl shutdown "$udid"
+          done
+      - uses: actions/upload-artifact@v7
+        if: success()
+        with:
+          name: minecord-ios-simulator-screenshots
+          path: simulator-screenshots/

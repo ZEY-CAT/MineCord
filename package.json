@@ -7,7 +7,7 @@
   "scripts": {
     "desktop": "electron desktop/main.js",
     "build:updater": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\\build-updater.ps1",
-    "build:desktop": "npm run generate:icons && npm run build:updater && powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\\generate-windows-icon.ps1 && electron-builder",
+    "build:desktop": "npm run generate:icons && npm run build:updater && electron-builder",
     "start": "node server/server.js",
     "dev": "node server/server.js",
     "migrate:private-data": "node scripts/migrate-private-data.js",
@@ -43,7 +43,7 @@
   },
   "build": {
     "appId": "com.minecord.app",
-    "productName": "MINECORD",
+    "productName": "MineCord",
     "directories": {
       "output": "dist"
     },
@@ -91,7 +91,11 @@
       "uninstallerIcon": "assets/minecord.ico",
       "perMachine": true
     },
+    "mac": {
+      "icon": "src-tauri/icons/icon.icns"
+    },
     "linux": {
+      "icon": "assets/minecord-icon.png",
       "target": [
         {
           "target": "AppImage",

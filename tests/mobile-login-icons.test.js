@@ -65,7 +65,7 @@ test('Android uses an adaptive launcher icon and a branded launch screen', () =>
   assert.match(adaptive, /<adaptive-icon/);
   assert.match(adaptiveRound, /<adaptive-icon/);
   assert.match(adaptive, /@drawable\/ic_launcher_foreground/);
-  assert.match(foreground, /#8BE0A0/);
+  assert.match(foreground, /#F2F4F7/);
   assert.match(splash, /@color\/launcher_background/);
 });
 
@@ -73,7 +73,7 @@ test('favicon and desktop icon containers include the generated MineCord artwork
   const ico = fs.readFileSync(path.join(root, 'public/favicon.ico'));
   assert.equal(ico.readUInt16LE(0), 0);
   assert.equal(ico.readUInt16LE(2), 1);
-  assert.equal(ico.readUInt16LE(4), 6);
+  assert.equal(ico.readUInt16LE(4), 7);
   const pngOffset = ico.readUInt32LE(18);
   assert.deepEqual(ico.subarray(pngOffset, pngOffset + 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   const icns = fs.readFileSync(path.join(root, 'src-tauri/icons/icon.icns'));

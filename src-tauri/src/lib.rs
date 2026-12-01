@@ -1,16 +1,23 @@
+#[cfg(not(target_os = "ios"))]
 use serde::Serialize;
-use tauri::{Manager, State};
+use tauri::Manager;
+#[cfg(not(target_os = "ios"))]
+use tauri::State;
 
+#[cfg(not(target_os = "ios"))]
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+#[cfg(not(target_os = "ios"))]
 struct PendingUpdate(std::sync::Mutex<Option<Update>>);
 
+#[cfg(not(target_os = "ios"))]
 #[derive(Serialize, Clone)]
 struct UpdateInfo {
     version: String,
     notes: Option<String>,
 }
 
+#[cfg(not(target_os = "ios"))]
 fn show_update_state(app: &tauri::AppHandle, function: &str, arguments: &str) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.eval(&format!("window.{function}({arguments})"));
@@ -19,7 +26,7 @@ fn show_update_state(app: &tauri::AppHandle, function: &str, arguments: &str) {
 
 #[tauri::command]
 fn updates_enabled() -> bool {
-    !cfg!(debug_assertions) && option_env!("MINECORD_UPDATER_ENABLED") == Some("1")
+    !cfg!(target_os = "ios") && !cfg!(debug_assertions) && option_env!("MINECORD_UPDATER_ENABLED") == Some("1")
 }
 
 #[tauri::command]
@@ -67,6 +74,7 @@ async fn set_companion_overlay(app: tauri::AppHandle, visible: bool) -> Result<(
     }
 }
 
+#[cfg(not(target_os = "ios"))]
 #[tauri::command]
 async fn check_update(
     app: tauri::AppHandle,
@@ -88,6 +96,7 @@ async fn check_update(
     Ok(Some(info))
 }
 
+#[cfg(not(target_os = "ios"))]
 #[tauri::command]
 async fn install_update(
     app: tauri::AppHandle,
@@ -125,8 +134,13 @@ pub fn run() {
     let builder = builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_notification::init())
-        .manage(PendingUpdate(std::sync::Mutex::new(None)))
+        .plugin(tauri_plugin_notification::init());
+
+    #[cfg(target_os = "ios")]
+    let builder = builder.invoke_handler(tauri::generate_handler![updates_enabled, set_companion_overlay]);
+
+    #[cfg(not(target_os = "ios"))]
+    let builder = builder.manage(PendingUpdate(std::sync::Mutex::new(None)))
         .invoke_handler(tauri::generate_handler![
             updates_enabled,
             check_update,

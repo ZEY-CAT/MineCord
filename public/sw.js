@@ -1,5 +1,5 @@
-const CACHE_NAME = 'minecord-shell-v2';
-const SHELL = ['/app', '/app-theme.css', '/password-settings.js', '/manifest.json', '/calls.js', '/native-oauth.js', '/companion.js', '/companion.css', '/companion.html', '/notifications.js', '/sw.js', '/edition.js', '/features.js', '/desktop-updater.js', '/icons/icon-192.png', '/icons/icon-512.png'];
+const CACHE_NAME = 'minecord-shell-v4';
+const SHELL = ['/app', '/app-theme.css', '/password-settings.js', '/manifest.json', '/calls.js', '/native-oauth.js', '/companion.js', '/companion.css', '/companion.html', '/notifications.js', '/sw.js', '/edition.js', '/features.js', '/desktop-updater.js', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/minecord-icon.svg', '/icons/notification-badge.png'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(SHELL.map(path => new Request(path, { cache: 'reload' })))).then(() => self.skipWaiting()));

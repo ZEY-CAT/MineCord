@@ -1,0 +1,38 @@
+:root {
+  color-scheme: dark;
+  font: 18px system-ui, sans-serif;
+  color: #ecf5ed;
+  background: #101812;
+}
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 1100px; padding: clamp(16px, 4vw, 48px); }
+header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+header span, footer { color: #bacabd; }
+h1, h2 { margin: 8px 0; }
+main {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(0, 3fr);
+  gap: clamp(16px, 4vw, 48px);
+  margin: 24px 0;
+}
+nav, #items { display: grid; align-content: start; gap: 12px; }
+section { min-width: 0; }
+button {
+  min-height: 56px;
+  border: 2px solid transparent;
+  border-radius: 12px;
+  background: #24362b;
+  color: inherit;
+  padding: 10px 14px;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+button[aria-current] { background: #365641; }
+button:focus { outline: 3px solid #b8f8a5; outline-offset: 3px; }
+#detail { min-height: 3em; }
+@media (max-width: 480px) {
+  main { grid-template-columns: 1fr; }
+  nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  nav button { text-align: center; padding-inline: 4px; }
+}

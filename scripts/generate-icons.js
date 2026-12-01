@@ -5,16 +5,19 @@ const { createCanvas, loadImage } = require('canvas');
 const root = path.resolve(__dirname, '..');
 const svgPath = path.join(root, 'assets', 'minecord-icon.svg');
 const svgBytes = fs.readFileSync(svgPath);
+const master = svgBytes.toString('utf8');
+const [, background] = master.match(/<rect[^>]+fill="(#[0-9A-F]{6})"/i);
+const [, foreground, silhouette] = master.match(/<path fill="(#[0-9A-F]{6})" d="([^"]+)"/i);
+const foregroundSvg = Buffer.from(master.replace(/<rect[^>]*>/, ''));
 const imageCache = new Map();
 
-async function renderPng(size, maskable = false) {
+async function renderPng(size, foregroundOnly = false, opaque = false) {
   const canvas = createCanvas(size, size);
-  const context = canvas.getContext('2d');
-  const svg = maskable
-    ? Buffer.from(svgBytes.toString('utf8').replace('<rect width="512" height="512" rx="112"', '<rect width="512" height="512"'))
-    : svgBytes;
-  const key = maskable ? 'maskable' : 'standard';
-  if (!imageCache.has(key)) imageCache.set(key, await loadImage(svg));
+  const context = canvas.getContext('2d', { alpha: !opaque });
+  const key = foregroundOnly ? 'foreground' : 'standard';
+  if (!imageCache.has(key)) {
+    imageCache.set(key, await loadImage(foregroundOnly ? foregroundSvg : svgBytes));
+  }
   const image = imageCache.get(key);
   context.drawImage(image, 0, 0, size, size);
   return canvas.toBuffer('image/png');
@@ -64,16 +67,28 @@ function write(relativePath, contents) {
 async function main() {
   write('public/icons/minecord-icon.svg', svgBytes);
   const sizes = new Map();
-  for (const size of [16, 32, 48, 64, 72, 96, 128, 144, 180, 192, 256, 512, 1024]) {
+  for (const size of [16, 24, 32, 48, 64, 72, 96, 128, 144, 180, 192, 256, 512, 1024]) {
     sizes.set(size, await renderPng(size));
   }
   write('assets/minecord-icon.png', sizes.get(512));
   write('public/icons/icon-192.png', sizes.get(192));
   write('public/icons/icon-512.png', sizes.get(512));
   write('public/icons/apple-touch-icon.png', sizes.get(180));
-  write('public/icons/maskable-192.png', await renderPng(192, true));
-  write('public/icons/maskable-512.png', await renderPng(512, true));
+  write('public/icons/maskable-192.png', sizes.get(192));
+  write('public/icons/maskable-512.png', sizes.get(512));
   write('src-tauri/icons/icon.png', sizes.get(512));
+
+  // Tauri generates this catalog when the Apple project is initialized.
+  const appleIconSet = 'src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset';
+  const catalog = path.join(root, appleIconSet, 'Contents.json');
+  if (fs.existsSync(catalog)) {
+    const { images } = JSON.parse(fs.readFileSync(catalog, 'utf8'));
+    for (const { filename, size, scale } of images) {
+      if (!filename) continue;
+      const pixels = Number(size.split('x')[0]) * Number((scale || '1x').replace('x', ''));
+      write(`${appleIconSet}/${filename}`, await renderPng(pixels, false, true));
+    }
+  }
 
   const androidSizes = { mdpi: 48, hdpi: 72, xhdpi: 96, xxhdpi: 144, xxxhdpi: 192 };
   for (const [density, size] of Object.entries(androidSizes)) {
@@ -81,7 +96,26 @@ async function main() {
     write(`src-tauri/gen/android/app/src/main/res/mipmap-${density}/ic_launcher_round.png`, sizes.get(size));
   }
 
-  const icoImages = [16, 32, 48, 64, 128, 256].map(size => ({ size, png: sizes.get(size) }));
+  write('public/icons/notification-badge.png', await renderPng(96, true));
+  write('src-tauri/splash/minecord-icon.svg', svgBytes);
+  for (const size of [16, 32, 48, 128]) {
+    write(`browser-extension/icons/icon-${size}.png`, sizes.get(size));
+  }
+
+  const androidRes = 'src-tauri/gen/android/app/src/main/res';
+  write(`${androidRes}/drawable/ic_launcher_foreground.xml`, `<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="1024" android:viewportHeight="1024">
+    <group android:pivotX="512" android:pivotY="512" android:scaleX="0.8" android:scaleY="0.8">
+        <path android:fillColor="${foreground}" android:pathData="${silhouette}" />
+    </group>
+</vector>
+`);
+  const colorsPath = `${androidRes}/values/colors.xml`;
+  const colors = fs.readFileSync(path.join(root, colorsPath), 'utf8');
+  write(colorsPath, colors.replace(/(<color name="launcher_background">)#[0-9A-F]{6}/i, `$1${background}`));
+
+  const icoImages = [16, 24, 32, 48, 64, 128, 256].map(size => ({ size, png: sizes.get(size) }));
   const ico = makeIco(icoImages);
   write('public/favicon.ico', ico);
   write('assets/minecord.ico', ico);

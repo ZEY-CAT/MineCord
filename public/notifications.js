@@ -82,7 +82,7 @@
           await native.sendNotification({ title, body, group: `minecord-${kind}` });
         }
       } else if ('Notification' in window && Notification.permission === 'granted') {
-        const options = { body, tag, icon: '/icons/icon-192.png', silent: true };
+        const options = { body, tag, icon: '/icons/icon-192.png?v=white-cube-v1', badge: '/icons/notification-badge.png?v=white-cube-v1', silent: true };
         const registration = await navigator.serviceWorker?.getRegistration?.().catch(() => null);
         if (accountId !== notifiedAccount || !settings.enabled || nativeVisible()) return;
         if (registration?.active && registration.showNotification) {

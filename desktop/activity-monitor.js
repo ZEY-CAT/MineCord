@@ -6,7 +6,7 @@ const detectors = [
 const POLL_MS = 5000;
 const HEARTBEAT_MS = 15000;
 
-function startActivityMonitor(report, onError = console.error) {
+function startActivityMonitor(report, onError = console.error, isEnabled = async () => true) {
   const states = new Map();
   let stopped = false;
   let timer = null;
@@ -15,6 +15,17 @@ function startActivityMonitor(report, onError = console.error) {
 
   async function poll() {
     if (stopped) return;
+    let enabled = false;
+    try {
+      enabled = await isEnabled();
+    } catch (error) {
+      onError(`MINECORD could not check activity consent: ${error.message}`);
+    }
+    if (!enabled) {
+      states.clear();
+      if (!stopped) timer = setTimeout(startPoll, POLL_MS);
+      return;
+    }
     for (const detector of detectors) {
       if (stopped) return;
       try {

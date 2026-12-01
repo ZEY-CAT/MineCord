@@ -1726,8 +1726,45 @@ test('health endpoint, login and invite rate limits, origin checks, and session 
 test('Java and Eaglercraft activity pairing, presence, privacy, and unpairing', { timeout: 30000 }, async () => {
   const port = await availablePort();
   const running = await startServer(port);
+  const sockets = [];
   try {
     const cookie = await createAccount(running.origin, 'ActivityUser');
+    const post = (route, body) => fetch(`${running.origin}/api/activity/${route}`, {
+      method: 'POST',
+      headers: { Cookie: cookie, 'Content-Type': 'application/json', Origin: running.origin },
+      body: JSON.stringify(body)
+    });
+    const getProfile = async () => (await (await fetch(`${running.origin}/api/auth/me`, {
+      headers: { Cookie: cookie }
+    })).json()).user;
+    assert.equal((await getProfile()).showGameActivity, false);
+    assert.equal((await (await post('presence', { game: 'java', active: true })).json()).disabled, true);
+    assert.equal((await post('manual', { platform: 'switch' })).status, 403);
+    assert.equal((await post('pairing', {})).status, 403);
+    assert.equal((await post('settings', { enabled: true })).status, 200);
+    assert.equal((await post('presence', { game: 'switch', active: true })).status, 400);
+    assert.equal((await post('manual', { platform: 'unknown' })).status, 400);
+    const friendCookie = await createAccount(running.origin, 'ActivityFriend');
+    const strangerCookie = await createAccount(running.origin, 'ActivityStranger');
+    const owner = await openSocket(running.origin, cookie);
+    sockets.push(owner.socket);
+    const friend = await openSocket(running.origin, friendCookie);
+    sockets.push(friend.socket);
+    await sendAndWait(owner.socket, { type: 'friend_request', to: 'activityfriend' }, m => m.type === 'friend_status' && m.status === 'pending');
+    await sendAndWait(friend.socket, { type: 'friend_accept', with: 'activityuser' }, m => m.type === 'friend_status' && m.status === 'accepted');
+    const update = waitFor(friend.socket, m => m.type === 'activity_update' && m.username === owner.ready.me.username && m.activity?.manual);
+    const manual = await (await post('manual', { platform: 'switch2' })).json();
+    assert.equal(manual.activity.game, 'switch2');
+    assert.equal(manual.activity.manual, true);
+    assert.equal((await update).activity.game, 'switch2');
+    const stranger = await openSocket(running.origin, strangerCookie);
+    sockets.push(stranger.socket);
+    assert.equal(stranger.ready.activities[owner.ready.me.username], undefined);
+    const cleared = waitFor(friend.socket, m => m.type === 'activity_update' && m.username === owner.ready.me.username && m.activity === null);
+    assert.equal((await getProfile()).activity.game, 'switch2');
+    assert.equal((await (await post('manual', { platform: null })).json()).activity, null);
+    await cleared;
+
     const javaPresence = await fetch(`${running.origin}/api/activity/presence`, {
       method: 'POST',
       headers: { Cookie: cookie, 'Content-Type': 'application/json', Origin: running.origin },
@@ -1796,6 +1833,7 @@ test('Java and Eaglercraft activity pairing, presence, privacy, and unpairing', 
     const hiddenProfile = await (await fetch(`${running.origin}/api/auth/me`, { headers: { Cookie: cookie } })).json();
     assert.equal(hiddenProfile.user.activity, null);
 
+    assert.equal((await post('settings', { enabled: true })).status, 200);
     const pairingAgain = await fetch(`${running.origin}/api/activity/pairing`, {
       method: 'POST',
       headers: { Cookie: cookie, 'Content-Type': 'application/json', Origin: running.origin },
@@ -1820,6 +1858,7 @@ test('Java and Eaglercraft activity pairing, presence, privacy, and unpairing', 
     });
     assert.equal(afterUnpair.status, 401);
   } finally {
+    await Promise.all(sockets.map(closeSocket));
     await stopServer(running.child);
   }
 });
