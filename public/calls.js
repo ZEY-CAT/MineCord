@@ -952,30 +952,42 @@
   async function switchCallAudioInput(deviceId) {
     if (!activeCall || !deviceId || callUi.deviceBusy) return;
     callUi.deviceBusy = true;
+    const generation = callUi.mediaGeneration;
+    const replaced = [];
+    let track;
     try {
-      const audioStream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: { exact: deviceId } }, video: false });
-      const track = audioStream.getAudioTracks()[0];
+      const audioStream = await requestCallMedia({ audio: { deviceId: { exact: deviceId } }, video: false }, generation);
+      track = audioStream.getAudioTracks()[0];
       if (!track) throw new Error('No microphone was found for that device.');
       if (!activeCall) {
         track.stop();
         return;
       }
+      track.enabled = !muted;
+      for (const pc of [...callPeers.values(), ...serverPeers.values()]) {
+        const sender = pc.getSenders().find(item => item.track?.kind === 'audio');
+        if (sender) {
+          const previous = sender.track;
+          await sender.replaceTrack(track);
+          replaced.push({sender, previous});
+        }
+      }
+      if (!activeCall || callUi.mediaGeneration !== generation) throw new Error('The call ended while switching microphones.');
       if (!localStream) localStream = new MediaStream();
-      for (const old of [...localStream.getAudioTracks()]) {
+      for (const old of localStream.getAudioTracks()) {
         localStream.removeTrack(old);
         old.stop();
       }
       localStream.addTrack(track);
-      track.enabled = !muted;
-      for (const pc of [...callPeers.values(), ...serverPeers.values()]) {
-        const sender = pc.getSenders().find(item => item.track?.kind === 'audio');
-        if (sender) await sender.replaceTrack(track);
-      }
       callUi.mediaWarning = '';
       sendCallMediaState();
       renderCallBar();
     } catch (error) {
-      callUi.mediaWarning = activeCall ? voiceErrorMessage(error) : '';
+      if (callUi.mediaGeneration === generation) {
+        await Promise.allSettled(replaced.map(({sender, previous}) => sender.replaceTrack(previous)));
+        callUi.mediaWarning = activeCall ? voiceErrorMessage(error) : '';
+      }
+      track?.stop();
       renderCallBar();
     } finally {
       callUi.deviceBusy = false;

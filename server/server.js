@@ -36,10 +36,11 @@ const {
   invalidateMessageCaches, invalidateDMCaches, getAllCacheStats
 } = require('./cache');
 let data=database.loadState(DATA,blank); for(const k in blank) if(data[k]===undefined)data[k]=blank[k];
+let databaseObservation = {ok:true, time:Date.now()};
 bans.ensureBans(data);
 data.roleAudit ||= [];
 data.accountMergeAudit ||= [];
-function save(options){for(const user of Object.values(data.users))if(!user.role)user.role=user.onboardingCompletedAt?roles.ROLES.MEMBER:roles.ROLES.NEW_MEMBER;database.writeState(data,options);userCache.clear();serverCache.clear();channelCache.clear();messageCache.clear();friendCache.clear();activityCache.clear()} function id(p){return p+'-'+Date.now().toString(36)+'-'+crypto.randomBytes(4).toString('hex')} function clean(x,n=100){return String(x??'').trim().slice(0,n)} function reservedUsername(value){const name=String(value||'').toLowerCase();return name==='__proto__'||name==='constructor'||name==='prototype'} function cleanAvatar(value){const avatar=clean(value,500);if(!avatar)return '';try{const url=new URL(avatar);return url.protocol==='https:'&&!url.username&&!url.password?url.href:null}catch{return null}} function canonicalUsername(value){const raw=clean(value,32);if(!raw)return '';if(data.users[raw])return raw;const byId=Object.values(data.users).find(user=>user.id===raw);if(byId)return byId.username;const match=Object.keys(data.users).find(name=>name.toLowerCase()===raw.toLowerCase());return match||raw} function pair(a,b){return [canonicalUsername(a),canonicalUsername(b)].sort().join('::')} function canonicalizeFriends(){const original=data.friends||{},normalized={};let changed=false;for(const [key,friend] of Object.entries(original)){const a=canonicalUsername(friend?.a),b=canonicalUsername(friend?.b),by=canonicalUsername(friend?.by)||a;if(!a||!b||a===b||!data.users[a]||!data.users[b]){changed=true;continue}const left=a<b?a:b,right=a<b?b:a,status=friend?.status==='accepted'?'accepted':'pending',normalizedKey=pair(left,right),existing=normalized[normalizedKey];if(!existing||(status==='accepted'&&existing.status!=='accepted'))normalized[normalizedKey]={a:left,b:right,status,by:data.users[by]?by:left};if(key!==normalizedKey||friend?.a!==left||friend?.b!==right||friend?.by!==by||friend?.status!==status)changed=true}if(changed||Object.keys(original).length!==Object.keys(normalized).length){data.friends=normalized;save()}}
+function save(options){for(const user of Object.values(data.users))if(!user.role)user.role=user.onboardingCompletedAt?roles.ROLES.MEMBER:roles.ROLES.NEW_MEMBER;try{database.writeState(data,options);databaseObservation={ok:true,time:Date.now()}}catch(error){databaseObservation={ok:false,time:Date.now()};throw error}userCache.clear();serverCache.clear();channelCache.clear();messageCache.clear();friendCache.clear();activityCache.clear()} function id(p){return p+'-'+Date.now().toString(36)+'-'+crypto.randomBytes(4).toString('hex')} function clean(x,n=100){return String(x??'').trim().slice(0,n)} function reservedUsername(value){const name=String(value||'').toLowerCase();return name==='__proto__'||name==='constructor'||name==='prototype'} function cleanAvatar(value){const avatar=clean(value,500);if(!avatar)return '';try{const url=new URL(avatar);return url.protocol==='https:'&&!url.username&&!url.password?url.href:null}catch{return null}} function canonicalUsername(value){const raw=clean(value,32);if(!raw)return '';if(data.users[raw])return raw;const byId=Object.values(data.users).find(user=>user.id===raw);if(byId)return byId.username;const match=Object.keys(data.users).find(name=>name.toLowerCase()===raw.toLowerCase());return match||raw} function pair(a,b){return [canonicalUsername(a),canonicalUsername(b)].sort().join('::')} function canonicalizeFriends(){const original=data.friends||{},normalized={};let changed=false;for(const [key,friend] of Object.entries(original)){const a=canonicalUsername(friend?.a),b=canonicalUsername(friend?.b),by=canonicalUsername(friend?.by)||a;if(!a||!b||a===b||!data.users[a]||!data.users[b]){changed=true;continue}const left=a<b?a:b,right=a<b?b:a,status=friend?.status==='accepted'?'accepted':'pending',normalizedKey=pair(left,right),existing=normalized[normalizedKey];if(!existing||(status==='accepted'&&existing.status!=='accepted'))normalized[normalizedKey]={a:left,b:right,status,by:data.users[by]?by:left};if(key!==normalizedKey||friend?.a!==left||friend?.b!==right||friend?.by!==by||friend?.status!==status)changed=true}if(changed||Object.keys(original).length!==Object.keys(normalized).length){data.friends=normalized;save()}}
 let APP_OWNER_USER_ID=String(process.env.APP_OWNER_USER_ID||'').trim();
 const APP_OWNER_USERNAME=String(process.env.APP_OWNER_USERNAME===undefined?'ZEY-CAT':process.env.APP_OWNER_USERNAME).trim();
 function resolveOwnerAccount(){
@@ -97,10 +98,10 @@ function validRtcSignal(signal){
  return false;
 }
 function toServerMembers(serverId,message){const members=new Set(data.servers.find(item=>item.id===serverId)?.members||[]);for(const [client,username] of clients)if(members.has(username))send(client,message)}
-function pub(u){return {id:u.id,username:u.username,displayName:u.displayName,avatar:u.avatar||'',minecraft:u.minecraft||null,activity:activityPresenceFor(u.username),showGameActivity:u.showGameActivity===true,presence:presenceFor(u.username),manualPresence:manualPresenceFor(u.username),oauth:u.oauth?{provider:u.oauth.provider}:null,role:u.id===APP_OWNER_USER_ID?roles.ROLES.APP_OWNER:u.role||roles.ROLES.MEMBER,roleLabel:roles.ROLE_LABELS[u.id===APP_OWNER_USER_ID?roles.ROLES.APP_OWNER:u.role]||roles.ROLE_LABELS.member,onboardingCompletedAt:u.onboardingCompletedAt||null,createdAt:u.createdAt}}
+function pub(u,viewer=u.username){return {id:u.id,username:u.username,displayName:u.displayName,avatar:u.avatar||'',minecraft:u.minecraft||null,activity:activityPresenceFor(u.username,viewer),showGameActivity:u.showGameActivity===true,presence:presenceFor(u.username),manualPresence:manualPresenceFor(u.username),oauth:u.oauth?{provider:u.oauth.provider}:null,role:u.id===APP_OWNER_USER_ID?roles.ROLES.APP_OWNER:u.role||roles.ROLES.MEMBER,roleLabel:roles.ROLE_LABELS[u.id===APP_OWNER_USER_ID?roles.ROLES.APP_OWNER:u.role]||roles.ROLE_LABELS.member,onboardingCompletedAt:u.onboardingCompletedAt||null,createdAt:u.createdAt}}
 function send(ws,o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))} function toUser(name,o){for(const [ws,u] of clients)if(u===name)send(ws,o)} function disconnectUser(name,reason='Account unavailable.'){for(const [ws,u] of clients)if(u===name)try{ws.close(1008,reason)}catch{}}
 function onlineFor(username){return [...new Set(clients.values())].filter(subject=>subject===username||(isAcceptedFriend(username,subject)&&presenceFor(subject)!=='offline'))}
-function visibleProfilesFor(username){const names=new Set([username,...clients.values()]);for(const friendship of Object.values(data.friends||{}))if(friendship.status==='accepted'&&(friendship.a===username||friendship.b===username)){names.add(friendship.a);names.add(friendship.b)}return Object.fromEntries([...names].filter(name=>data.users[name]&&(name===username||isAcceptedFriend(username,name))).map(name=>[name,pub(data.users[name])]))}
+function visibleProfilesFor(username){const names=new Set([username,...clients.values()]);for(const friendship of Object.values(data.friends||{}))if(friendship.status==='accepted'&&(friendship.a===username||friendship.b===username)){names.add(friendship.a);names.add(friendship.b)}return Object.fromEntries([...names].filter(name=>data.users[name]&&(name===username||isAcceptedFriend(username,name))).map(name=>[name,pub(data.users[name],username)]))}
 function broadcastPresence(){for(const [client,username] of clients)send(client,{type:'presence',online:onlineFor(username),members:visibleProfilesFor(username)})}
 const BUILT_PUBLIC=process.env.MINECORD_PUBLIC_DIR?path.resolve(process.env.MINECORD_PUBLIC_DIR):path.join(__dirname,'../dist/web');
 const PUBLIC=fs.existsSync(path.join(BUILT_PUBLIC,'index.html'))?BUILT_PUBLIC:path.join(__dirname,'../public');
@@ -121,6 +122,8 @@ app.get('/sitemap.xml',(req,res)=>{
 app.get('/robots.txt',(req,res)=>{
   res.type('text/plain').sendFile(path.join(__dirname,'../public/robots.txt'));
 });
+
+app.get('/status', (_q, r) => r.sendFile(path.join(PUBLIC, 'status.html')));
 
 app.get('/privacy',(req,res)=>{
   res.sendFile(path.join(__dirname,'../public/privacy.html'));
@@ -286,6 +289,27 @@ app.post('/api/onboarding/complete',requireAuth,(req,res)=>{
  data.roleAudit.push({id:id('role'),accountId:req.minecordUser.id,actorId:req.minecordUser.id,previousRole,newRole:roles.ROLES.MEMBER,createdAt:Date.now()});
  save();
  res.json({user:pub(req.minecordUser)});
+});
+app.get('/api/status', (_q, r) => {
+  const recentDatabase = Date.now() - databaseObservation.time < 300000;
+  const databaseStatus = recentDatabase ? (databaseObservation.ok ? 'operational' : 'unavailable') : 'unknown';
+  const databaseNote = recentDatabase
+    ? (databaseObservation.ok ? 'A recent database load or write succeeded.' : 'The latest database write failed.')
+    : 'No database load or write has been observed in the last five minutes.';
+  r.set('Cache-Control', 'no-store').json({
+    checkedAt: new Date().toISOString(),
+    services: [
+      ['Website', 'operational', 'The website responded to this check.'],
+      ['Database', databaseStatus, databaseNote],
+      ['Authentication', 'unknown', 'Account sign-in and external providers require an authorized test.'],
+      ['Messaging', 'unknown', 'Message delivery requires an authenticated test.'],
+      ['WebSocket connections', wss.address() ? 'operational' : 'unavailable', 'This checks the server listener.'],
+      ['Voice and video signaling', 'unknown', 'Call setup and media paths require an authenticated call.'],
+      ['Notifications', 'unknown', 'Delivery depends on device permissions and push providers.'],
+      ['Rich Presence', 'unknown', 'Sharing requires an authenticated test with accepted friends.'],
+      ['Minecraft integrations', 'unknown', 'External services and paired clients require separate checks.']
+    ].map(([name, status, detail]) => ({name, status, detail}))
+  });
 });
 app.get('/health',(_q,r)=>{r.set('Cache-Control','no-store');r.json({ok:true,uptime:Math.floor(process.uptime()),commit:process.env.RENDER_GIT_COMMIT||null,service:'minecord'})});
 app.get('/api/config',(_q,r)=>r.json({google:!!(process.env.GOOGLE_CLIENT_ID&&process.env.GOOGLE_CLIENT_SECRET),microsoft:!!(process.env.MICROSOFT_CLIENT_ID&&process.env.MICROSOFT_CLIENT_SECRET),github:!!(process.env.GITHUB_CLIENT_ID&&process.env.GITHUB_CLIENT_SECRET),localAuth:true,appUrl:APP_URL,apiBaseUrl:APP_URL,websocketUrl:APP_URL.replace(/^https:/,'wss:').replace(/^http:/,'ws:')}));
@@ -548,7 +572,7 @@ app.post('/api/invite/friend', requireAuth, (req, res) => {
   res.json({ ok: true, code, url: inviteUrl(code), serverId: server.id, target, expiresAt: data.invites[code].expires });
 });
 
-const MANUAL_ACTIVITY_PLATFORMS = new Set(['switch', 'switch2']);
+const MANUAL_ACTIVITY_PLATFORMS = new Set(['switch', 'switch2', 'iphone', 'ipad']);
 const MANUAL_ACTIVITY_DURATION = 60 * 60 * 1000;
 
 function activityExpired(game, entry, now) {
@@ -573,7 +597,11 @@ function activityFor(username) {
     ? {game:'eaglercraft', active:false, startedAt:null, lastSeenAt:null}
     : null;
 }
-function activityPresenceFor(username){return data.users[username]?.showGameActivity===true?activityFor(username):null}
+function activityPresenceFor(username, viewer = username) {
+  if (data.users[username]?.showGameActivity !== true) return null;
+  if (viewer !== username && (manualPresenceFor(username) === 'offline' || !isAcceptedFriend(viewer, username))) return null;
+  return activityFor(username);
+}
 function canViewActivity(viewer,subject){return viewer===subject||Object.values(data.friends).some(f=>f.status==='accepted'&&((f.a===viewer&&f.b===subject)||(f.b===viewer&&f.a===subject)))}
 function acceptedFriendsFor(username){return [...new Set(Object.values(data.friends||{}).filter(friendship=>friendship?.status==='accepted'&&(canonicalUsername(friendship.a)===username||canonicalUsername(friendship.b)===username)).map(friendship=>canonicalUsername(canonicalUsername(friendship.a)===username?friendship.b:friendship.a)).filter(name=>name&&name!==username&&data.users[name]))].sort((a,b)=>a.localeCompare(b))}
 function pendingFriendRequestsFor(username){const incoming=new Set(),outgoing=new Set();for(const friendship of Object.values(data.friends||{})){if(friendship?.status!=='pending')continue;const a=canonicalUsername(friendship.a),b=canonicalUsername(friendship.b),by=canonicalUsername(friendship.by);if(a!==username&&b!==username)continue;const other=a===username?b:a;if(!other||other===username||!data.users[other])continue;(by===username?outgoing:incoming).add(other)}return{incoming:[...incoming].sort((a,b)=>a.localeCompare(b)),outgoing:[...outgoing].sort((a,b)=>a.localeCompare(b))}}
@@ -587,8 +615,8 @@ function groupUnreadSummary(username){return Object.fromEntries(groupDmsFor(user
 function groupLastMessages(username){return Object.fromEntries(groupDmsFor(username).map(group=>{const messages=data.messages['gdm:'+group.id]||[];return[group.id,messages[messages.length-1]||null]}))}
 function serverMemberProfiles(username){const names=new Set();for(const server of data.servers)if(server.members?.includes(username))for(const member of server.members)names.add(member);return Object.fromEntries([...names].filter(name=>data.users[name]).map(name=>[name,{username:name,displayName:data.users[name].displayName||name,avatar:data.users[name].avatar||''}]))}
 function decorateMessages(messages){return messages.map(message=>({...message,role:data.users[message.from]?.role||roles.ROLES.MEMBER}))}
-function sendReady(ws,username){const pending=pendingFriendRequestsFor(username),dmPeers=dmPeersFor(username),friends=acceptedFriendsFor(username);send(ws,{type:'ready',maxCallParticipants:MAX_CALL_PARTICIPANTS,me:pub(data.users[username]),servers:data.servers.filter(server=>server.members?.includes(username)),online:onlineFor(username),members:visibleProfilesFor(username),friends,activities:Object.fromEntries([username,...friends].map(name=>[name,activityPresenceFor(name)]).filter(([,activity])=>activity)),pendingInvites:Object.entries(data.invites).filter(([,inv])=>inviteIsUsable(inv)&&inv.target===username).map(([code,inv])=>{const s=data.servers.find(x=>x.id===inv.serverId);return{code,serverId:inv.serverId,serverName:s?.name||'Server',from:inv.createdBy,expires:inv.expires}}),dmPeers,dmUnread:dmUnreadSummary(username),pendingFriendRequests:pending.incoming,sentFriendRequests:pending.outgoing,dmLastMessages:Object.fromEntries(dmPeers.map(peer=>{const messages=data.messages[`dm:${pair(username,peer)}`]||[];return[peer,messages[messages.length-1]||null]})),groupDms:groupDmsFor(username),groupUnread:groupUnreadSummary(username),groupLastMessages:groupLastMessages(username),serverMemberProfiles:serverMemberProfiles(username)})}
-function broadcastActivity(username){const activity=activityPresenceFor(username);for(const [client,viewer] of clients)if(canViewActivity(viewer,username))send(client,{type:'activity_update',username,activity})}
+function sendReady(ws,username){const pending=pendingFriendRequestsFor(username),dmPeers=dmPeersFor(username),friends=acceptedFriendsFor(username);send(ws,{type:'ready',maxCallParticipants:MAX_CALL_PARTICIPANTS,me:pub(data.users[username]),servers:data.servers.filter(server=>server.members?.includes(username)),online:onlineFor(username),members:visibleProfilesFor(username),friends,activities:Object.fromEntries([username,...friends].map(name=>[name,activityPresenceFor(name,username)]).filter(([,activity])=>activity)),pendingInvites:Object.entries(data.invites).filter(([,inv])=>inviteIsUsable(inv)&&inv.target===username).map(([code,inv])=>{const s=data.servers.find(x=>x.id===inv.serverId);return{code,serverId:inv.serverId,serverName:s?.name||'Server',from:inv.createdBy,expires:inv.expires}}),dmPeers,dmUnread:dmUnreadSummary(username),pendingFriendRequests:pending.incoming,sentFriendRequests:pending.outgoing,dmLastMessages:Object.fromEntries(dmPeers.map(peer=>{const messages=data.messages[`dm:${pair(username,peer)}`]||[];return[peer,messages[messages.length-1]||null]})),groupDms:groupDmsFor(username),groupUnread:groupUnreadSummary(username),groupLastMessages:groupLastMessages(username),serverMemberProfiles:serverMemberProfiles(username)})}
+function broadcastActivity(username){for(const [client,viewer] of clients)if(canViewActivity(viewer,username))send(client,{type:'activity_update',username,activity:activityPresenceFor(username,viewer)})}
 function updateActivity(username,game,active,details={}){if(!data.gameActivities[username])data.gameActivities[username]={};if(!active){delete data.gameActivities[username][game];if(!Object.keys(data.gameActivities[username]).length)delete data.gameActivities[username]}else{const previous=data.gameActivities[username][game],now=Date.now();data.gameActivities[username][game]={startedAt:previous?.startedAt||now,lastSeenAt:now,source:game,playerName:details.playerName||null,serverName:details.serverName||null}}save();broadcastActivity(username)}
 const GAME_NAMES={java:'Minecraft Java',bedrock:'Minecraft Bedrock',eaglercraft:'Eaglercraft'};
 app.post('/api/activity/manual', requireAuth, (q, r) => {
@@ -786,8 +814,8 @@ function scheduleCallTimeout(call){
 }
 wss.on('connection',(ws,req)=>{const authenticated=authUser(req);if(!authenticated){ws.close(1008,'Sign in required.');return}const ban=bans.activeBan(data,authenticated);if(ban){ws.close(1008,bans.banMessage(ban));return}const username=authenticated.username;clients.set(ws,username);sendReady(ws,username);broadcastPresence();ws.on('message',raw=>{let m;try{m=JSON.parse(raw)}catch{return}if(!m||typeof m!=='object'||Array.isArray(m))return;if(m.type==='hello'){return sendReady(ws,username)}if(!username)return;const me=data.users[username];
   const wsTimer = process.hrtime.bigint();
-if(m.type==='profile'){const avatar=m.avatar===undefined?(me.avatar||''):cleanAvatar(m.avatar);if(avatar===null)return send(ws,{type:'error',message:'Avatar must be a valid HTTPS image URL without embedded credentials.'});me.displayName=clean(m.displayName,32)||username;me.avatar=avatar;save();const profile=pub(me);send(ws,{type:'profile',me:profile});for(const [client,viewer] of clients)if(viewer!==username&&isAcceptedFriend(viewer,username))send(client,{type:'friend_profile',user:profile});return}
-if(m.type==='presence_update'){const status=clean(m.status,20).toLowerCase();if(!MANUAL_PRESENCE_STATUSES.has(status))return send(ws,{type:'error',message:'Choose Online, Away, Do Not Disturb, or Offline.'});me.presenceStatus=status;save();send(ws,{type:'presence_updated',user:pub(me)});broadcastPresence();return}
+if(m.type==='profile'){const avatar=m.avatar===undefined?(me.avatar||''):cleanAvatar(m.avatar);if(avatar===null)return send(ws,{type:'error',message:'Avatar must be a valid HTTPS image URL without embedded credentials.'});me.displayName=clean(m.displayName,32)||username;me.avatar=avatar;save();const profile=pub(me);send(ws,{type:'profile',me:profile});for(const [client,viewer] of clients)if(viewer!==username&&isAcceptedFriend(viewer,username))send(client,{type:'friend_profile',user:pub(me,viewer)});return}
+if(m.type==='presence_update'){const status=clean(m.status,20).toLowerCase();if(!MANUAL_PRESENCE_STATUSES.has(status))return send(ws,{type:'error',message:'Choose Online, Away, Do Not Disturb, or Offline.'});me.presenceStatus=status;save();send(ws,{type:'presence_updated',user:pub(me)});broadcastActivity(username);broadcastPresence();return}
 if(m.type==='create_server'){const s={id:id('srv'),name:clean(m.name,32)||'New Server',icon:'',owner:username,members:[username],roles:[],memberRoles:{},channels:[{id:'general',name:'general',type:'text'},{id:'voice',name:'Voice',type:'voice'}]};data.servers.push(s);save();return send(ws,{type:'server_created',server:s})}
 if(m.type==='join_server'){const s=data.servers.find(x=>x.id===m.serverId);if(!s||!s.members?.includes(username))return send(ws,{type:'error',message:'Join this server with a valid invitation.'});return send(ws,{type:'server_joined',server:s})}
 if(m.type==='server_update'){const s=data.servers.find(x=>x.id===clean(m.serverId,80));if(!s||!s.members?.includes(username))return send(ws,{type:'error',message:'Server not found.'});if(!canServer(username,s,'manageServer'))return send(ws,{type:'error',message:'You need the Manage Server permission to change server settings.'});const name=clean(m.name,32);if(!name)return send(ws,{type:'error',message:'Server name cannot be empty.'});s.name=name;save();toServerMembers(s.id,{type:'server_updated',server:s});return}

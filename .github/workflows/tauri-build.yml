@@ -2,7 +2,7 @@ name: Tauri Build & Release
 
 on:
   push:
-    branches: [minecord-cloud-migration]
+    branches: [minecord-cloud-migration, dev/minecord-release-candidate]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -160,7 +160,9 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ matrix.target }}
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          brew install pkg-config cairo pango libpng jpeg giflib librsvg pixman
+          npm ci
 
       - name: Generate edition config (Tauri Lite)
         run: node scripts/generate-edition.js tauri-lite
@@ -169,7 +171,7 @@ jobs:
         run: npm run build
 
       - name: Import Apple certificates
-        if: ${{ env.APPLE_CERT_P12_BASE64 != '' && env.APPLE_CERT_PASSWORD != '' }}
+        if: ${{ github.ref == 'refs/heads/main' && env.APPLE_CERT_P12_BASE64 != '' && env.APPLE_CERT_PASSWORD != '' }}
         env:
           APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
           APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
@@ -215,7 +217,7 @@ jobs:
           echo "Found $APP_COUNT .app bundle(s)"
 
       - name: Notarize macOS artifacts
-        if: ${{ env.APPLE_ID != '' && env.APPLE_TEAM_ID != '' && env.APPLE_APP_PASSWORD != '' }}
+        if: ${{ github.ref == 'refs/heads/main' && env.APPLE_ID != '' && env.APPLE_TEAM_ID != '' && env.APPLE_APP_PASSWORD != '' }}
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}

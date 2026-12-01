@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const defaults = { enabled: false, messages: true, friendOnline: true, calls: true, invites: true };
+  const defaults = { enabled: false, messages: true, friendOnline: true, calls: true, invites: true, sound: false };
   let settings = { ...defaults };
   let accountId = 'guest';
   let previousOnline = null;
@@ -13,7 +13,7 @@
   function load() {
     try { settings = { ...defaults, ...(JSON.parse(localStorage.getItem(key()) || 'null') || {}) }; }
     catch { settings = { ...defaults }; }
-    for (const id of ['enabled', 'messages', 'friendOnline', 'calls', 'invites']) {
+    for (const id of ['enabled', 'messages', 'friendOnline', 'calls', 'invites', 'sound']) {
       const checkbox = document.getElementById(`minecordNotification${id}`);
       if (checkbox) checkbox.checked = Boolean(settings[id]);
     }
@@ -23,9 +23,9 @@
     if (!panel || document.getElementById('minecordNotificationSettings')) return;
     const section = document.createElement('section');
     section.id = 'minecordNotificationSettings';
-    section.innerHTML = `<h3>Notifications</h3><p class="muted">Choose what MineCord may notify you about while it is running. Message previews stay private.</p><label class="row"><input id="minecordNotificationenabled" type="checkbox" style="width:auto;margin:0"> Desktop notifications</label><label class="row"><input id="minecordNotificationmessages" type="checkbox" style="width:auto;margin:0"> New messages</label><label class="row"><input id="minecordNotificationfriendOnline" type="checkbox" style="width:auto;margin:0"> Friends coming online</label><label class="row"><input id="minecordNotificationcalls" type="checkbox" style="width:auto;margin:0"> Incoming and missed calls</label><label class="row"><input id="minecordNotificationinvites" type="checkbox" style="width:auto;margin:0"> Friend and server invitations</label><div id="minecordNotificationStatus" class="muted" role="status"></div>`;
+    section.innerHTML = `<h3>Notifications</h3><p class="muted">Choose what MineCord may notify you about while it is running. Message previews stay private.</p><label class="row"><input id="minecordNotificationenabled" type="checkbox" style="width:auto;margin:0"> Device notifications</label><label class="row"><input id="minecordNotificationsound" type="checkbox" style="width:auto;margin:0"> Notification sounds (where supported)</label><label class="row"><input id="minecordNotificationmessages" type="checkbox" style="width:auto;margin:0"> New messages</label><label class="row"><input id="minecordNotificationfriendOnline" type="checkbox" style="width:auto;margin:0"> Friends coming online</label><label class="row"><input id="minecordNotificationcalls" type="checkbox" style="width:auto;margin:0"> Incoming and missed calls</label><label class="row"><input id="minecordNotificationinvites" type="checkbox" style="width:auto;margin:0"> Friend and server invitations</label><div id="minecordNotificationStatus" class="muted" role="status"></div>`;
     panel.append(section);
-    for (const id of ['enabled', 'messages', 'friendOnline', 'calls', 'invites']) {
+    for (const id of ['enabled', 'messages', 'friendOnline', 'calls', 'invites', 'sound']) {
       document.getElementById(`minecordNotification${id}`).addEventListener('change', async event => {
         const changingAccount = accountId;
         const allowed = id !== 'enabled' || !event.target.checked || await requestNotificationPermission();
@@ -66,8 +66,13 @@
   function currentFriends() {
     return typeof friendsList !== 'undefined' && Array.isArray(friendsList) ? friendsList : [];
   }
+  function allowsNotification(account = accountId) {
+    return account === accountId && settings.enabled && !nativeVisible()
+      && (typeof me === 'undefined' || me?.manualPresence !== 'dnd');
+  }
+
   async function notify(kind, body) {
-    if (!settings.enabled || nativeVisible()) return;
+    if (!allowsNotification()) return;
     if (kind === 'message' && !settings.messages) return;
     if (kind === 'friendOnline' && !settings.friendOnline) return;
     if (kind === 'call' && !settings.calls) return;
@@ -78,13 +83,13 @@
     try {
       const native = window.__TAURI__?.notification;
       if (native?.isPermissionGranted && native?.sendNotification) {
-        if (await native.isPermissionGranted() && accountId === notifiedAccount && settings.enabled && !nativeVisible()) {
-          await native.sendNotification({ title, body, group: `minecord-${kind}` });
+        if (await native.isPermissionGranted() && allowsNotification(notifiedAccount)) {
+          await native.sendNotification({ title, body, group: `minecord-${kind}`, silent: !settings.sound });
         }
       } else if ('Notification' in window && Notification.permission === 'granted') {
-        const options = { body, tag, icon: '/icons/icon-192.png?v=white-cube-v1', badge: '/icons/notification-badge.png?v=white-cube-v1', silent: true };
+        const options = { body, tag, icon: '/icons/icon-192.png?v=white-cube-v1', badge: '/icons/notification-badge.png?v=white-cube-v1', silent: !settings.sound };
         const registration = await navigator.serviceWorker?.getRegistration?.().catch(() => null);
-        if (accountId !== notifiedAccount || !settings.enabled || nativeVisible()) return;
+        if (!allowsNotification(notifiedAccount)) return;
         if (registration?.active && registration.showNotification) {
           await registration.showNotification(title, options);
           return;
@@ -117,12 +122,12 @@
         previousOnline = nextOnline;
       }
       if (['message', 'dm', 'group_dm_message'].includes(message?.type)) {
-        const author = message.message?.sender || message.message?.from || message.from || message.sender;
+        const author = message.item?.from || message.message?.sender || message.message?.from || message.from || message.sender;
         if (author !== me?.username) void notify('message', 'You have a new message in MineCord.');
       }
       if (message?.type === 'incoming_call') void notify('call', 'You have an incoming voice call.');
       if (message?.type === 'call_cancelled' && message.reason === 'timeout') void notify('call', 'You missed a MineCord call.');
-      if (message?.type === 'friend_request' || message?.type === 'friend_invite') {
+      if (message?.type === 'friend_request' || message?.type === 'friend_invite' || message?.type === 'server_invite') {
         void notify('invite', 'You have a new friend or server invitation.');
       }
       return result;

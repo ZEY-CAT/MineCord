@@ -1757,6 +1757,13 @@ test('Java and Eaglercraft activity pairing, presence, privacy, and unpairing', 
     assert.equal(manual.activity.game, 'switch2');
     assert.equal(manual.activity.manual, true);
     assert.equal((await update).activity.game, 'switch2');
+    const hidden = waitFor(friend.socket, m => m.type === 'activity_update' && m.username === owner.ready.me.username && m.activity === null);
+    await sendAndWait(owner.socket, { type: 'presence_update', status: 'offline' }, m => m.type === 'presence_updated');
+    await hidden;
+    assert.equal((await getProfile()).activity.game, 'switch2');
+    const visible = waitFor(friend.socket, m => m.type === 'activity_update' && m.username === owner.ready.me.username && m.activity?.game === 'switch2');
+    await sendAndWait(owner.socket, { type: 'presence_update', status: 'online' }, m => m.type === 'presence_updated');
+    await visible;
     const stranger = await openSocket(running.origin, strangerCookie);
     sockets.push(stranger.socket);
     assert.equal(stranger.ready.activities[owner.ready.me.username], undefined);
@@ -1764,6 +1771,9 @@ test('Java and Eaglercraft activity pairing, presence, privacy, and unpairing', 
     assert.equal((await getProfile()).activity.game, 'switch2');
     assert.equal((await (await post('manual', { platform: null })).json()).activity, null);
     await cleared;
+    assert.equal((await (await post('manual', { platform: 'ipad' })).json()).activity.game, 'ipad');
+    assert.equal((await (await post('manual', { platform: 'iphone' })).json()).activity.game, 'iphone');
+    await post('manual', { platform: null });
 
     const javaPresence = await fetch(`${running.origin}/api/activity/presence`, {
       method: 'POST',
@@ -1971,6 +1981,26 @@ test('Eaglercraft extension download is assembled from current source and served
     assert.match(response.headers.get('content-disposition'), /attachment; filename="minecord-eaglercraft-extension\.zip"/);
     assert.equal(response.headers.get('cache-control'), 'no-cache');
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), createEaglercraftArchive());
+  } finally {
+    await stopServer(running.child);
+  }
+});
+
+test('public service status reports direct observations without claiming downstream uptime', { timeout: 30000 }, async () => {
+  const running = await startServer(await availablePort());
+  try {
+    const page = await fetch(running.origin + '/status');
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /Service status/);
+    const response = await fetch(running.origin + '/api/status');
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const { services } = await response.json();
+    const status = Object.fromEntries(services.map(service => [service.name, service.status]));
+    assert.equal(status.Website, 'operational');
+    assert.equal(status.Database, 'operational');
+    assert.equal(status['Voice and video signaling'], 'unknown');
+    assert.equal(status.Authentication, 'unknown');
+    assert.equal(services.length, 9);
   } finally {
     await stopServer(running.child);
   }
