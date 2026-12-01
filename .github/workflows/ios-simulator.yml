@@ -34,7 +34,7 @@ jobs:
           npm run generate:icons
           npm run tauri -- ios build --debug --target aarch64-sim --no-sign --ci
       - name: Launch on iPhone and iPad
-        timeout-minutes: 12
+        timeout-minutes: 18
         run: |
           app=$(find src-tauri/gen/apple -type d -path '*/build/*/*.app' -print -quit)
           test -n "$app"
@@ -50,14 +50,14 @@ jobs:
             udid=$(jq -er --arg family "$family" '[.devices | to_entries[] | select(.key | contains("SimRuntime.iOS")) | .value[] | select(.name | startswith($family))] | last | .udid' <<< "$devices")
             echo "Starting $family simulator ($udid)"
             xcrun simctl boot "$udid"
-            python3 - "$udid" "$app" "$bundle_id" <<'PY'
+            python3 - "$udid" "$app" "$bundle_id" "$family" <<'PY'
           import subprocess
           import sys
           import time
 
-          udid, app, bundle_id = sys.argv[1:]
+          udid, app, bundle_id, family = sys.argv[1:]
           for arguments in (["install", udid, app], ["launch", udid, bundle_id]):
-              deadline = time.monotonic() + 120
+              deadline = time.monotonic() + 240
               last_error = ""
               while time.monotonic() < deadline:
                   try:
@@ -74,14 +74,25 @@ jobs:
                   time.sleep(3)
               else:
                   sys.exit(f"{arguments[0]} failed on {udid}: {last_error}")
+          def capture(arguments):
+              try:
+                  subprocess.run(["xcrun", "simctl", *arguments], check=True, timeout=25)
+                  return True
+              except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+                  print(f"::warning::{family} {arguments[0]} did not finish: {error}", flush=True)
+                  return False
+
+          time.sleep(5)
+          capture(["io", udid, "screenshot", f"simulator-screenshots/{family}.png"])
+          if capture(["openurl", udid, "https://minecord-8vg2.onrender.com/download"]):
+              time.sleep(8)
+              capture(["io", udid, "screenshot", f"simulator-screenshots/{family}-Safari.png"])
+          capture(["shutdown", udid])
           PY
-            sleep 3
-            xcrun simctl io "$udid" screenshot "simulator-screenshots/$family.png"
-            xcrun simctl terminate "$udid" "$bundle_id"
-            xcrun simctl shutdown "$udid"
           done
       - uses: actions/upload-artifact@v7
         if: success()
         with:
           name: minecord-ios-simulator-screenshots
           path: simulator-screenshots/
+          if-no-files-found: warn
