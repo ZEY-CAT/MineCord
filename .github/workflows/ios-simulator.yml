@@ -24,10 +24,10 @@ jobs:
           cache: npm
       - name: Install build dependencies
         run: |
-          npm ci
           test "$(uname -m)" = arm64
+          brew install pkg-config cairo pango libpng jpeg giflib librsvg pixman xcodegen
+          npm ci
           rustup target add aarch64-apple-ios-sim aarch64-apple-ios
-          if ! command -v xcodegen >/dev/null; then brew install xcodegen; fi
       - name: Generate and build the simulator app
         run: |
           npm run tauri -- ios init --ci
