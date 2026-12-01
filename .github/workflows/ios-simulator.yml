@@ -49,34 +49,21 @@ jobs:
           for family in iPhone iPad; do
             udid=$(jq -er --arg family "$family" '[.devices | to_entries[] | select(.key | contains("SimRuntime.iOS")) | .value[] | select(.name | startswith($family))] | last | .udid' <<< "$devices")
             echo "Starting $family simulator ($udid)"
-            xcrun simctl boot "$udid"
             python3 - "$udid" "$app" "$bundle_id" "$family" <<'PY'
           import subprocess
           import sys
           import time
 
           udid, app, bundle_id, family = sys.argv[1:]
-          for arguments in (["install", udid, app], ["launch", udid, bundle_id]):
-              deadline = time.monotonic() + 240
-              last_error = ""
-              while time.monotonic() < deadline:
-                  try:
-                      result = subprocess.run(
-                          ["xcrun", "simctl", *arguments],
-                          capture_output=True, text=True, timeout=15
-                      )
-                      if result.returncode == 0:
-                          print(f"{arguments[0]} succeeded {result.stdout.strip()}", flush=True)
-                          break
-                      last_error = result.stderr.strip()
-                  except subprocess.TimeoutExpired:
-                      last_error = "simctl command timed out"
-                  time.sleep(3)
-              else:
-                  sys.exit(f"{arguments[0]} failed on {udid}: {last_error}")
+          def simulator(*arguments, timeout):
+              return subprocess.run(["xcrun", "simctl", *arguments], check=True, timeout=timeout)
+
+          simulator("bootstatus", udid, "-b", timeout=360)
+          simulator("install", udid, app, timeout=90)
+          simulator("launch", udid, bundle_id, timeout=90)
           def capture(arguments):
               try:
-                  subprocess.run(["xcrun", "simctl", *arguments], check=True, timeout=25)
+                  simulator(*arguments, timeout=25)
                   return True
               except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
                   print(f"::warning::{family} {arguments[0]} did not finish: {error}", flush=True)
