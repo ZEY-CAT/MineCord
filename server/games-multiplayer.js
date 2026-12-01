@@ -233,6 +233,10 @@ function handleGameAction(msg, context, username, send, toUser) {
     return;
   }
 
+  if (session.gameType === GAME_TYPES.CHESS && expireChessClock(session, Date.now())) {
+    broadcastGameState(session);
+    return;
+  }
   const result = processGameAction(session, player, action);
   if (result.error) {
     send({ type: 'error', message: result.error });
@@ -375,6 +379,25 @@ function processGameAction(session, player, action) {
   return { error: 'Unknown game type' };
 }
 
+function chessClock(gameData, now) {
+  const key = gameData.currentTurn === 'w' ? 'whiteTime' : 'blackTime';
+  if (!gameData.timersRunning || !Number.isFinite(gameData[key]) || !Number.isFinite(gameData.lastMoveTime)) return null;
+  return { key, remaining: Math.max(0, gameData[key] - Math.max(0, now - gameData.lastMoveTime) / 1000) };
+}
+
+function expireChessClock(session, now) {
+  const clock = chessClock(session.gameData, now);
+  if (!clock || clock.remaining > 0) return false;
+  session.gameData[clock.key] = 0;
+  session.gameData.timersRunning = false;
+  session.state = GAME_STATES.FINISHED;
+  session.winner = clock.key === 'whiteTime' ? 'black' : 'white';
+  session.finishReason = 'time expired';
+  session.finishedAt = now;
+  session.updatedAt = now;
+  return true;
+}
+
 function processChessAction(session, player, action) {
   if (!action || typeof action !== 'object' || Array.isArray(action)) {
     return { error: 'Invalid chess move.' };
@@ -431,8 +454,11 @@ function processChessAction(session, player, action) {
       : null;
     gameData.halfmoveClock = piece[1] === 'p' || applied.captured ? 0 : (gameData.halfmoveClock || 0) + 1;
     gameData.moveHistory.push({ from, to, piece, captured: applied.captured, promotion: reachesPromotionRank ? (promotion || 'q') : null, enPassant: applied.enPassant, castle: applied.castle });
+    const now = Date.now();
+    const clock = chessClock(gameData, now);
+    if (clock) gameData[clock.key] = clock.remaining;
     gameData.currentTurn = expectedColor === 'w' ? 'b' : 'w';
-    gameData.lastMoveTime = Date.now();
+    gameData.lastMoveTime = now;
 
     const key = chessPositionKey(gameData);
     gameData.positionCounts ||= {};
@@ -745,7 +771,9 @@ function updateGameLoops(now = Date.now()) {
   for (const session of gameSessions.values()) {
     if (session.state !== GAME_STATES.PLAYING) continue;
 
-    if (session.gameType === GAME_TYPES.SNAKE) {
+    if (session.gameType === GAME_TYPES.CHESS) {
+      expireChessClock(session, now);
+    } else if (session.gameType === GAME_TYPES.SNAKE) {
       if (now < session.gameData.nextTickAt) continue;
       session.gameData.nextTickAt = now + 100;
       updateSnakeLoop(session, now);

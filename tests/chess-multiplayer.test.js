@@ -199,3 +199,47 @@ test('Chess resignation ends the match for both players with the opponent as win
     assert.equal(messages[0].reason, 'resignation');
   } finally { deleteGameSession(session.id); }
 });
+
+test('accepted Chess matches enter multiplayer and keep both board orientations consistent', () => {
+  const vm = require('node:vm');
+  const html = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
+  const start = html.indexOf('  function getSquareFromCoords');
+  const end = html.indexOf('  function isValidMove', start);
+  for (const boardFlipped of [false, true]) {
+    const context = { boardFlipped, squareSize: 60 };
+    const { getCoordsFromSquare, getSquareFromCoords } = vm.runInNewContext(
+      html.slice(start, end) + '({getCoordsFromSquare, getSquareFromCoords})', context
+    );
+    const from = getCoordsFromSquare(6, 4);
+    assert.equal(from.y, (boardFlipped ? 1 : 6) * 60);
+    assert.equal(from.x, (boardFlipped ? 3 : 4) * 60);
+    assert.equal(getSquareFromCoords(from.x + 30, from.y + 30).row, 6);
+    assert.equal(getSquareFromCoords(from.x + 30, from.y + 30).col, 4);
+  }
+  assert.match(html, /onGameLeave: handleChessLeave,\s+onClose: leaveGame/);
+  assert.match(html, /if \(chessMode !== 'multi'\) setChessMode\('multi'\)/);
+  assert.match(html, /\(e\.clientX - rect\.left\) \* canvas\.width \/ rect\.width/);
+});
+
+test('the server charges the moving side and ends a match when that side runs out of time', () => {
+  const board = emptyBoard();
+  board[7][4] = 'wk'; board[0][4] = 'bk'; board[6][0] = 'wp'; board[1][0] = 'bp';
+  const session = makeChessSession(board, {
+    whiteTime: 60, blackTime: 60, timersRunning: true, lastMoveTime: Date.now() - 3000
+  });
+  try {
+    move(session, 'ChessWhite', { row: 6, col: 0 }, { row: 5, col: 0 });
+    assert.ok(session.gameData.whiteTime <= 57);
+    assert.equal(session.gameData.blackTime, 60);
+    assert.equal(session.gameData.currentTurn, 'b');
+    session.gameData.lastMoveTime -= 61_000;
+    const updates = move(session, 'ChessBlack', { row: 1, col: 0 }, { row: 2, col: 0 });
+    assert.equal(session.state, GAME_STATES.FINISHED);
+    assert.equal(session.winner, 'white');
+    assert.equal(session.gameData.blackTime, 0);
+    assert.ok(updates.every(message => message.reason === 'time expired'));
+    assert.equal(session.gameData.board[1][0], 'bp');
+  } finally {
+    deleteGameSession(session.id);
+  }
+});

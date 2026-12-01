@@ -2404,7 +2404,7 @@ function renderChess(container) {
         <div style="font-weight:600">White: <span id="chessWhiteTime">10:00</span></div>
         <div style="font-weight:600">Black: <span id="chessBlackTime">10:00</span></div>
       </div>
-      <canvas id="chessCanvas" width="480" height="480" style="background:#2c3e50;border:2px solid var(--panel-border);border-radius:8px;display:block;margin:0 auto;touch-action:none"></canvas>
+      <canvas id="chessCanvas" width="480" height="480" style="max-width:100%;height:auto;box-sizing:border-box;background:#2c3e50;border:2px solid var(--panel-border);border-radius:8px;display:block;margin:0 auto;touch-action:none"></canvas>
       <div style="margin-top:12px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
         <button class="primary" id="chessNewGame">New Game</button>
         <button class="secondary" id="chessUndo">Undo</button>
@@ -2459,6 +2459,7 @@ function renderChess(container) {
   const undoBtn = $('chessUndo');
   
   function setChessMode(mode) {
+    if (chessMode === mode) return;
     chessMode = mode;
     modeSoloBtn.classList.toggle('primary', mode === 'solo');
     modeSoloBtn.classList.toggle('secondary', mode !== 'solo');
@@ -2472,7 +2473,7 @@ function renderChess(container) {
     if (mode === 'solo' && gameId) {
       leaveGame();
     }
-    resetGame();
+    resetChessBoard();
   }
   
   modeSoloBtn.onclick = () => setChessMode('solo');
@@ -2506,13 +2507,18 @@ function renderChess(container) {
   
   function handleChessState(msg) {
     if (msg.gameType !== 'chess') return;
+    const enteringMatch = gameId !== msg.gameId || chessMode !== 'multi';
+    if (chessMode !== 'multi') setChessMode('multi');
     gameId = msg.gameId;
     opponentUsername = msg.players.find(p => p.username !== me.username)?.username;
     const ownPlayer = msg.players.find(p => p.username === me.username);
     myColor = ownPlayer?.color === 'black' ? 'b' : 'w';
+    if (enteringMatch) boardFlipped = myColor === 'b';
     if (msg.state === 'playing') {
       syncFromServer(msg.gameData);
-      startTimers();
+      if (gameLoopId) cancelAnimationFrame(gameLoopId);
+      lastTime = Date.now();
+      gameLoopId = timersRunning ? requestAnimationFrame(gameLoop) : null;
     } else if (msg.state === 'finished') {
       timersRunning = false;
       if (gameLoopId) { cancelAnimationFrame(gameLoopId); gameLoopId = null; }
@@ -2549,7 +2555,7 @@ function renderChess(container) {
       gameLoopId = null;
     }
     timersRunning = false;
-    resetGame();
+    resetChessBoard();
     draw();
   }
   
@@ -2600,7 +2606,7 @@ function renderChess(container) {
       send({ type: 'game_leave', gameId });
       gameId = null;
     }
-    resetGame();
+    resetChessBoard();
     draw();
   }
   
@@ -2612,14 +2618,14 @@ function renderChess(container) {
   
   function getSquareFromCoords(x, y) {
     const col = boardFlipped ? 7 - Math.floor(x / squareSize) : Math.floor(x / squareSize);
-    const row = boardFlipped ? Math.floor(y / squareSize) : 7 - Math.floor(y / squareSize);
+    const row = boardFlipped ? 7 - Math.floor(y / squareSize) : Math.floor(y / squareSize);
     if (col < 0 || col > 7 || row < 0 || row > 7) return null;
     return { row, col };
   }
   
   function getCoordsFromSquare(row, col) {
     const x = boardFlipped ? (7 - col) * squareSize : col * squareSize;
-    const y = boardFlipped ? row * squareSize : (7 - row) * squareSize;
+    const y = boardFlipped ? (7 - row) * squareSize : row * squareSize;
     return { x, y };
   }
   
@@ -2802,10 +2808,8 @@ function renderChess(container) {
       for (let i = 0; i < 8; i++) {
         const file = boardFlipped ? String.fromCharCode(97 + 7 - i) : String.fromCharCode(97 + i);
         const rank = boardFlipped ? (i + 1) : (8 - i);
-        const { x: fx, y: fy } = getCoordsFromSquare(boardFlipped ? 7 : 0, i);
-        ctx.fillText(file, fx + squareSize/2, fy + squareSize - 4);
-        const { x: rx, y: ry } = getCoordsFromSquare(boardFlipped ? i : 7-i, boardFlipped ? 7 : 0);
-        ctx.fillText(rank, rx + 4, ry + squareSize/2 + 4);
+        ctx.fillText(file, i * squareSize + squareSize / 2, canvas.height - 4);
+        ctx.fillText(rank, 4, i * squareSize + squareSize / 2 + 4);
       }
     }
   }
@@ -2848,8 +2852,9 @@ function renderChess(container) {
     if (chessMode === 'multi' && gameId && currentTurn !== myColor) return;
     
     const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+    if (!rect.width || !rect.height) return;
+    const x = (e.clientX - rect.left) * canvas.width / rect.width;
+    const y = (e.clientY - rect.top) * canvas.height / rect.height;
     const square = getSquareFromCoords(x, y);
     if (!square) return;
     
@@ -2873,7 +2878,9 @@ function renderChess(container) {
     draw();
   });
   
-  $('chessNewGame').onclick = () => {
+  function resetChessBoard(startClock = false) {
+    if (gameLoopId) cancelAnimationFrame(gameLoopId);
+    gameLoopId = null;
     board = [
       ['br','bn','bb','bq','bk','bb','bn','br'],
       ['bp','bp','bp','bp','bp','bp','bp','bp'],
@@ -2889,12 +2896,17 @@ function renderChess(container) {
     moveHistory = [];
     whiteTime = 600;
     blackTime = 600;
-    timersRunning = true;
+    timersRunning = startClock;
     lastTime = Date.now();
     updateStatus();
     updateTimers();
-    gameLoopId = requestAnimationFrame(gameLoop);
+    if (startClock) gameLoopId = requestAnimationFrame(gameLoop);
     draw();
+  }
+
+  $('chessNewGame').onclick = () => {
+    if (gameId && chessMode === 'multi') return;
+    resetChessBoard(true);
   };
   
   $('chessUndo').onclick = () => {
@@ -2933,7 +2945,8 @@ function renderChess(container) {
     onGameInvite: handleChessInvite,
     onGameState: handleChessState,
     onGameAction: handleChessAction,
-    onGameLeave: handleChessLeave
+    onGameLeave: handleChessLeave,
+    onClose: leaveGame
   });
 }
 
