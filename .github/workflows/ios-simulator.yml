@@ -34,6 +34,7 @@ jobs:
           npm run generate:icons
           npm run tauri -- ios build --debug --target aarch64-sim --no-sign --ci
       - name: Launch on iPhone and iPad
+        timeout-minutes: 12
         run: |
           app=$(find src-tauri/gen/apple -type d -path '*/build/*/*.app' -print -quit)
           test -n "$app"
@@ -47,9 +48,34 @@ jobs:
           devices=$(xcrun simctl list devices available -j)
           for family in iPhone iPad; do
             udid=$(jq -er --arg family "$family" '[.devices | to_entries[] | select(.key | contains("SimRuntime.iOS")) | .value[] | select(.name | startswith($family))] | last | .udid' <<< "$devices")
-            xcrun simctl bootstatus "$udid" -b
-            xcrun simctl install "$udid" "$app"
-            xcrun simctl launch "$udid" "$bundle_id"
+            echo "Starting $family simulator ($udid)"
+            xcrun simctl boot "$udid"
+            python3 - "$udid" "$app" "$bundle_id" <<'PY'
+          import subprocess
+          import sys
+          import time
+
+          udid, app, bundle_id = sys.argv[1:]
+          for arguments in (["install", udid, app], ["launch", udid, bundle_id]):
+              deadline = time.monotonic() + 120
+              last_error = ""
+              while time.monotonic() < deadline:
+                  try:
+                      result = subprocess.run(
+                          ["xcrun", "simctl", *arguments],
+                          capture_output=True, text=True, timeout=15
+                      )
+                      if result.returncode == 0:
+                          print(f"{arguments[0]} succeeded {result.stdout.strip()}", flush=True)
+                          break
+                      last_error = result.stderr.strip()
+                  except subprocess.TimeoutExpired:
+                      last_error = "simctl command timed out"
+                  time.sleep(3)
+              else:
+                  sys.exit(f"{arguments[0]} failed on {udid}: {last_error}")
+          PY
+            sleep 3
             xcrun simctl io "$udid" screenshot "simulator-screenshots/$family.png"
             xcrun simctl terminate "$udid" "$bundle_id"
             xcrun simctl shutdown "$udid"
