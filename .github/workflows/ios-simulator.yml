@@ -12,7 +12,12 @@ permissions:
 
 jobs:
   simulator:
-    runs-on: macos-15
+    name: Simulator (${{ matrix.family }})
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [iPhone, iPad]
     timeout-minutes: 50
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
@@ -33,8 +38,10 @@ jobs:
           npm run tauri -- ios init --ci
           npm run generate:icons
           npm run tauri -- ios build --debug --target aarch64-sim --no-sign --ci
-      - name: Launch on iPhone and iPad
-        timeout-minutes: 18
+      - name: Install and launch MineCord
+        timeout-minutes: 15
+        env:
+          DEVICE_FAMILY: ${{ matrix.family }}
         run: |
           app=$(find src-tauri/gen/apple -type d -path '*/build/*/*.app' -print -quit)
           test -n "$app"
@@ -46,10 +53,10 @@ jobs:
           grep -qx '[[:space:]]*2' <<< "$families"
           mkdir -p simulator-screenshots
           devices=$(xcrun simctl list devices available -j)
-          for family in iPhone iPad; do
-            udid=$(jq -er --arg family "$family" '[.devices | to_entries[] | select(.key | contains("SimRuntime.iOS")) | .value[] | select(.name | startswith($family))] | last | .udid' <<< "$devices")
-            echo "Starting $family simulator ($udid)"
-            python3 - "$udid" "$app" "$bundle_id" "$family" <<'PY'
+          family="$DEVICE_FAMILY"
+          udid=$(jq -er --arg family "$family" '[.devices | to_entries[] | select(.key | contains("SimRuntime.iOS")) | .value | map(select(.name | startswith($family))) | first | select(. != null)] | last | .udid' <<< "$devices")
+          echo "Starting $family simulator ($udid)"
+          python3 - "$udid" "$app" "$bundle_id" "$family" <<'PY'
           import subprocess
           import sys
           import time
@@ -76,10 +83,9 @@ jobs:
               capture(["io", udid, "screenshot", f"simulator-screenshots/{family}-Safari.png"])
           capture(["shutdown", udid])
           PY
-          done
       - uses: actions/upload-artifact@v7
-        if: success()
+        if: always()
         with:
-          name: minecord-ios-simulator-screenshots
+          name: minecord-ios-${{ matrix.family }}-screenshots
           path: simulator-screenshots/
           if-no-files-found: warn
