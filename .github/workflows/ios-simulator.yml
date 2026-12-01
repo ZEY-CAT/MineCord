@@ -13,11 +13,17 @@ permissions:
 jobs:
   simulator:
     name: Simulator (${{ matrix.family }})
-    runs-on: macos-26
+    runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        family: [iPhone, iPad]
+        include:
+          - family: iPhone
+            runner: macos-15
+            model: iPhone SE (3rd generation)
+          - family: iPad
+            runner: macos-26
+            model: iPad Pro
     timeout-minutes: 50
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
@@ -42,6 +48,7 @@ jobs:
         timeout-minutes: 15
         env:
           DEVICE_FAMILY: ${{ matrix.family }}
+          DEVICE_MODEL: ${{ matrix.model }}
         run: |
           app=$(find src-tauri/gen/apple -type d -path '*/build/*/*.app' -print -quit)
           test -n "$app"
@@ -54,7 +61,7 @@ jobs:
           mkdir -p simulator-screenshots
           devices=$(xcrun simctl list devices available -j)
           family="$DEVICE_FAMILY"
-          udid=$(jq -er --arg family "$family" '[.devices | to_entries[] | select(.key | contains("SimRuntime.iOS")) | .value | map(select(.name | startswith($family))) | first | select(. != null)] | last | .udid' <<< "$devices")
+          udid=$(jq -er --arg model "$DEVICE_MODEL" '[.devices | to_entries[] | select(.key | contains("SimRuntime.iOS")) | .value | map(select(.name | startswith($model))) | first | select(. != null)] | last | .udid' <<< "$devices")
           echo "Starting $family simulator ($udid)"
           python3 - "$udid" "$app" "$bundle_id" "$family" <<'PY'
           import subprocess
@@ -66,7 +73,7 @@ jobs:
               return subprocess.run(["xcrun", "simctl", *arguments], check=True, timeout=timeout)
 
           simulator("bootstatus", udid, "-b", timeout=360)
-          simulator("install", udid, app, timeout=90)
+          simulator("install", udid, app, timeout=180)
           simulator("launch", udid, bundle_id, timeout=90)
           def capture(arguments):
               try:
@@ -76,7 +83,7 @@ jobs:
                   print(f"::warning::{family} {arguments[0]} did not finish: {error}", flush=True)
                   return False
 
-          time.sleep(5)
+          time.sleep(20)
           capture(["io", udid, "screenshot", f"simulator-screenshots/{family}.png"])
           if capture(["openurl", udid, "https://minecord-8vg2.onrender.com/download"]):
               time.sleep(8)
