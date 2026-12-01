@@ -1038,10 +1038,10 @@ function renderIncomingCall(m){
   if(text)text.textContent=`${incomingLabel(m)} is calling you${m.typeName==='group'?' in a group call':''}.`;
   const hint=$('incomingHint');
   const dnd=(m.recipientPresence||me?.manualPresence)==='dnd';
-  if(hint){hint.textContent=dnd?'Do Not Disturb is on. Calls still ring; answer or decline.':'Ringing…';hint.classList.toggle('dnd',dnd)}
+  if(hint){hint.textContent=dnd?'Do Not Disturb is on. You can answer or decline.':'Ringing…';hint.classList.toggle('dnd',dnd)}
   const overlay=$('incoming');
   if(overlay){overlay.classList.remove('hidden');overlay.classList.add('ringing')}
-  playRingTone();
+  if(!dnd)playRingTone();
   const timeout=Math.max(1000,Math.min(120000,Number(m.expiresInMs)||60000));
   if(incomingTimer)clearTimeout(incomingTimer);
   incomingTimer=setTimeout(()=>{

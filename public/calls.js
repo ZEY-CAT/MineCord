@@ -1063,6 +1063,7 @@
       return true;
     }
     if (message.type === 'call_accepted') {
+      dismissIncomingCall(message.callId);
       dismissCallNotice();
       activeCall = {
         id: message.callId,
@@ -1127,6 +1128,7 @@
       return true;
     }
     if (message.type === 'call_ended') {
+      dismissIncomingCall(message.callId);
       if (!activeCall || message.callId !== activeCall.id) return true;
       const endedBy = message.by && message.by !== me?.username ? displayName(message.by) : '';
       let text = 'Call ended.';

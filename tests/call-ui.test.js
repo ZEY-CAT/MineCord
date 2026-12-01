@@ -223,3 +223,23 @@ test('microphone switching restores existing WebRTC tracks on a partial failure'
   assert.equal(callUi.mediaWarning, 'replace failed');
   assert.equal(stopped, true);
 });
+
+test('server call acceptance and termination clear only their matching incoming prompt', () => {
+  const start = calls.indexOf('  function handleCallMessage');
+  const end = calls.indexOf('  function enhanceIncomingCall', start);
+  const context = {
+    activeCall: null, me: { username: 'alice' }, callUi: {},
+    callMessageTypes: new Set(['call_accepted', 'call_ended']),
+    dismissCallNotice() {}, closeCallInviteModal() {}, startCall() {},
+    dismissIncomingCall(id) { dismissed.push(id); },
+    finishCall() { context.activeCall = null; },
+    showCallNotice() {}
+  };
+  const dismissed = [];
+  const handle = vm.runInNewContext(calls.slice(start, end) + '\nhandleCallMessage', context);
+  handle({ type: 'call_accepted', callId: 'voice-call', participants: ['alice'] });
+  assert.equal(context.activeCall.id, 'voice-call');
+  handle({ type: 'call_ended', callId: 'voice-call', by: 'alice' });
+  assert.equal(context.activeCall, null);
+  assert.deepEqual(dismissed, ['voice-call', 'voice-call']);
+});
