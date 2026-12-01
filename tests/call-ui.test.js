@@ -185,3 +185,41 @@ test('adding a camera during a pending WebRTC offer renegotiates after the answe
   assert.equal(messages[0].to, 'bob');
   assert.equal(messages[0].data.description.sdp, 'video');
 });
+
+test('microphone switching restores existing WebRTC tracks on a partial failure', async () => {
+  const assert = require('node:assert/strict');
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const source = fs.readFileSync(path.join(__dirname, '../public/calls.js'), 'utf8');
+  const start = source.indexOf('  async function switchCallAudioInput');
+  const end = source.indexOf('  function startPrivateCall', start);
+  assert.ok(start >= 0 && end > start);
+
+  const oldTrack = { kind: 'audio', stop: () => assert.fail('existing microphone must remain live') };
+  let stopped = false;
+  const newTrack = { kind: 'audio', stop: () => { stopped = true; } };
+  const sender = { track: oldTrack, async replaceTrack(track) { this.track = track; } };
+  const rejectingSender = { track: oldTrack, async replaceTrack() { throw new Error('replace failed'); } };
+  const callUi = { mediaGeneration: 1, deviceBusy: false };
+  const execute = vm.runInNewContext(source.slice(start, end) + '\nswitchCallAudioInput', {
+    activeCall: { id: 1 },
+    callUi,
+    requestCallMedia: async (_constraints, generation) => {
+      assert.equal(generation, 1);
+      return { getAudioTracks: () => [newTrack] };
+    },
+    localStream: { getAudioTracks: () => [oldTrack] },
+    muted: false,
+    callPeers: new Map([['a', { getSenders: () => [sender] }], ['b', { getSenders: () => [rejectingSender] }]]),
+    serverPeers: new Map(),
+    voiceErrorMessage: error => error.message,
+    renderCallBar() {},
+    refreshCallAudioDevices() {}
+  });
+  await execute('second-microphone');
+  assert.equal(sender.track, oldTrack);
+  assert.equal(callUi.deviceBusy, false);
+  assert.equal(callUi.mediaWarning, 'replace failed');
+  assert.equal(stopped, true);
+});

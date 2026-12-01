@@ -110,6 +110,7 @@ test('the service worker refreshes stale shell assets and falls back on an offli
 
 test('mobile browsers show private notifications through the active service worker', async () => {
   const notifications = [];
+  const identity = { username: 'Alice', manualPresence: 'online' };
   const loadPreferences = () => JSON.stringify({ enabled: true });
   let sent;
   const received = new Promise(resolve => { sent = resolve; });
@@ -122,7 +123,7 @@ test('mobile browsers show private notifications through the active service work
     window,
     document: { getElementById: () => null, visibilityState: 'hidden' },
     localStorage: { getItem: loadPreferences },
-    me: { username: 'Alice' },
+    me: identity,
     friendsList: ['Bob'],
     online: [],
     Notification,
@@ -146,4 +147,12 @@ test('mobile browsers show private notifications through the active service work
   assert.equal(notifications.length, 1, 'the initial presence snapshot is not a friend arrival');
   assert.equal(notifications[0].title, 'MineCord');
   assert.equal(notifications[0].options.body, 'You have a new message in MineCord.');
+  assert.equal(notifications[0].options.silent, true);
+
+  identity.manualPresence = 'dnd';
+  window.handle({ type: 'incoming_call' });
+  identity.manualPresence = 'online';
+  window.handle({ type: 'message', item: { from: 'Alice', text: 'PRIVATE' } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(notifications.length, 1, 'DND and messages sent by the account are silent');
 });
