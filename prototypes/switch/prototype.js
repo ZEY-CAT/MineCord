@@ -22,6 +22,8 @@ const detail = document.querySelector('#detail');
 const controllerStatus = document.querySelector('#controller-status');
 let activeTab = tabs[0];
 let previousInput = '';
+let waitForNeutral = true;
+const horizontalTabs = window.matchMedia('(max-width: 480px)');
 let controllerConnected = false;
 
 function openScreen(tab, focusItems = true) {
@@ -52,12 +54,18 @@ function move(input) {
     return;
   }
   if (input === 'select') return focused.click();
-  if (input === 'back' || (input === 'left' && inItems)) return activeTab.focus();
-  if (input === 'right' && inTabs) return openScreen(focused);
-  if (input !== 'up' && input !== 'down') return;
+  const compact = horizontalTabs.matches;
+  if (input === 'back' || (inItems && (compact ? input === 'up' && focused === items.firstElementChild : input === 'left'))) {
+    activeTab.focus();
+    return;
+  }
+  if (inTabs && input === (compact ? 'down' : 'right')) return openScreen(focused);
+  const directions = inTabs && compact ? ['left', 'right'] : ['up', 'down'];
+  const direction = directions.indexOf(input);
+  if (direction < 0) return;
   const group = inTabs ? tabs : [...items.children];
   const index = group.indexOf(focused);
-  group[(index + (input === 'up' ? -1 : 1) + group.length) % group.length].focus();
+  group[(index + (direction === 0 ? -1 : 1) + group.length) % group.length].focus();
 }
 
 const keys = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Escape: 'back' };
@@ -69,8 +77,12 @@ document.addEventListener('keydown', event => {
 });
 
 function pollGamepad() {
-  const gamepad = document.hidden ? null : Array.from(navigator.getGamepads?.() || [])
-    .find(pad => pad?.connected && pad.mapping === 'standard');
+  let gamepad = null;
+  try {
+    if (!document.hidden) gamepad = Array.from(navigator.getGamepads?.() || [])
+      .find(pad => pad?.connected && pad.mapping === 'standard') || null;
+  } catch {}
+
   if (Boolean(gamepad) !== controllerConnected) {
     controllerConnected = Boolean(gamepad);
     controllerStatus.textContent = controllerConnected
@@ -83,9 +95,14 @@ function pollGamepad() {
       : pressed(14) || gamepad?.axes[0] < -0.65 ? 'left'
         : pressed(15) || gamepad?.axes[0] > 0.65 ? 'right'
           : pressed(0) ? 'select' : pressed(1) ? 'back' : '';
-  if (input && input !== previousInput) move(input);
+  if (!input) waitForNeutral = false;
+  if (!waitForNeutral && input && input !== previousInput) move(input);
   previousInput = input;
   requestAnimationFrame(pollGamepad);
 }
 
+document.addEventListener('visibilitychange', () => {
+  waitForNeutral = true;
+  previousInput = '';
+});
 requestAnimationFrame(pollGamepad);

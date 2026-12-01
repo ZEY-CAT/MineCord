@@ -36,3 +36,9 @@ button:focus { outline: 3px solid #b8f8a5; outline-offset: 3px; }
   nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   nav button { text-align: center; padding-inline: 4px; }
 }
+
+@media (min-width: 1280px) {
+  :root { font-size: 21px; }
+  body { padding: 5vh 5vw; }
+  button { min-height: 64px; }
+}
