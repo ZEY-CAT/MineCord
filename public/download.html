@@ -181,8 +181,9 @@
         <img class="card-icon" src="/icons/apple-touch-icon.png?v=white-cube-v1" width="48" height="48" alt="">
         <div><h2>Native app for iPhone and iPad</h2><div class="meta">iOS and iPadOS</div></div>
       </div>
-      <p>The native MineCord app has passed simulator testing. Installation on an iPhone or iPad is pending Apple signing and private TestFlight distribution.</p>
-      <p class="meta">Native download unavailable</p>
+      <p>The native app has passed simulator testing. For personal testing, download the unsigned device IPA from GitHub Actions and sign it on your computer with your own Apple Account. Physical-device installation still needs verification.</p>
+      <a class="btn" href="https://github.com/ZEY-CAT/MineCord/actions/workflows/ios-device-unsigned.yml">Find unsigned iPhone and iPad builds</a>
+      <p class="meta">Choose a successful run and open its Artifacts section. Artifacts expire after seven days. Apple signing and provisioning are required before installation. TestFlight and App Store downloads are unavailable.</p>
     </article>
     <article class="card" id="appleInstall">
       <div class="card-head">
@@ -326,6 +327,7 @@
       var assets = Array.isArray(data.assets) ? data.assets : [];
       var groups = {}, keys = [];
       assets.forEach(function (asset) {
+        if (/\.ipa$/i.test(asset.name)) return;
         var info = classify(asset.name);
         if (info.key === 'other' && /web.*\.zip$/.test(asset.name.toLowerCase())) {
           info = { key: 'web', title: 'Web \u2014 Portable', note: 'Static web build' };
