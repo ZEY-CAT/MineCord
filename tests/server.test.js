@@ -365,6 +365,25 @@ test('accounts, server permissions, DM history, unread state, and reconnects', {
       body: JSON.stringify({ itemId: 'demo-theme-midnight', equipped: true })
     });
     assert.equal(notOwned.status, 403);
+    const titleHeaders = { Cookie: bobCookie, 'Content-Type': 'application/json', Origin: running.origin };
+    const changeTitle = (itemId, equipped) => fetch(`${running.origin}/api/shop/equip`, {
+      method: 'POST', headers: titleHeaders, body: JSON.stringify({ itemId, equipped })
+    });
+    for (const [slug, name] of [['president', 'PRESIDENT'], ['dictator', 'DICTATOR']]) {
+      const itemId = `demo-title-${slug}`;
+      assert.equal(shop.catalog.find(item => item.id === itemId)?.name, name);
+      const bought = await fetch(`${running.origin}/api/shop/purchase`, {
+        method: 'POST', headers: titleHeaders, body: JSON.stringify({ itemId, idempotencyKey: `minecord-title-${slug}` })
+      });
+      assert.equal(bought.status, 201);
+      assert.equal((await changeTitle(itemId, true)).status, 200);
+    }
+    const unequipped = await changeTitle('demo-title-president', false);
+    assert.equal(unequipped.status, 200);
+    const titleInventory = (await unequipped.json()).inventory;
+    assert.equal(titleInventory.find(item => item.itemId === 'demo-title-president').equipped, false);
+    assert.equal(titleInventory.find(item => item.itemId === 'demo-title-dictator').equipped, true);
+    assert.equal((await (await fetch(`${running.origin}/api/auth/me`, { headers: { Cookie: bobCookie } })).json()).user.role, 'member');
     assert.equal((await fetch(`${running.origin}/api/admin/users`, { headers: { Cookie: aliceCookie } })).status, 403);
     await stopServer(running.child);
     running = await startServer(port, aliceProfile.user.id);

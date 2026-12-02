@@ -6,7 +6,9 @@ const CATALOG = Object.freeze([
   { id: 'demo-theme-midnight', category: 'Themes', name: 'Midnight Theme', description: 'A darker accent palette for your client profile.', price: 250, preview: 'linear-gradient(135deg,#101522,#364b75)', slot: 'theme' },
   { id: 'demo-theme-forest', category: 'Themes', name: 'Forest Theme', description: 'A calm green accent palette for your client profile.', price: 250, preview: 'linear-gradient(135deg,#12291f,#3b8059)', slot: 'theme' },
   { id: 'demo-badge-builder', category: 'Badges', name: 'Builder Badge', description: 'A profile flair badge. This does not grant permissions.', price: 90, preview: 'linear-gradient(135deg,#687386,#aeb6c4)', slot: 'badge' },
-  { id: 'demo-badge-stargazer', category: 'Badges', name: 'Stargazer Badge', description: 'A starfield-inspired profile flair badge.', price: 110, preview: 'linear-gradient(135deg,#171b43,#a174fa)', slot: 'badge' }
+  { id: 'demo-badge-stargazer', category: 'Badges', name: 'Stargazer Badge', description: 'A starfield-inspired profile flair badge.', price: 110, preview: 'linear-gradient(135deg,#171b43,#a174fa)', slot: 'badge' },
+  { id: 'demo-title-president', category: 'Titles', name: 'PRESIDENT', description: 'A cosmetic title for your inventory.', price: 200, preview: 'linear-gradient(135deg,#143e64,#97752c)', slot: 'title' },
+  { id: 'demo-title-dictator', category: 'Titles', name: 'DICTATOR', description: 'A cosmetic title for your inventory.', price: 200, preview: 'linear-gradient(135deg,#412238,#973f42)', slot: 'title' }
 ]);
 const CATALOG_BY_ID = new Map(CATALOG.map(item => [item.id, item]));
 const DEMO_CURRENCY = Object.freeze({ id: 'demo_credits', name: 'Demo Credits', label: 'TEST CURRENCY · NO REAL-WORLD VALUE' });
@@ -122,9 +124,11 @@ function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, can
     const owned = inventory.find(entry => entry.itemId === item.id);
     if (!owned) return res.status(403).json({ error: 'You must own this cosmetic before equipping it.' });
     const before = structuredClone(data.shop);
-    for (const entry of inventory) {
-      const other = CATALOG_BY_ID.get(entry.itemId);
-      if (other?.slot === item.slot) entry.equipped = false;
+    if (equipped) {
+      for (const entry of inventory) {
+        const other = CATALOG_BY_ID.get(entry.itemId);
+        if (other?.slot === item.slot) entry.equipped = false;
+      }
     }
     owned.equipped = equipped;
     if (!persistShop(res, before)) return;
