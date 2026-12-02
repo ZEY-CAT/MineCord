@@ -271,3 +271,27 @@ test('server call acceptance and termination clear only their matching incoming 
   assert.equal(context.activeCall, null);
   assert.deepEqual(dismissed, ['voice-call', 'voice-call']);
 });
+
+test('call relay diagnostics prefer the selected audio transport over a stale nominated relay', () => {
+  const start = html.indexOf('function selectedCallRoute(');
+  const end = html.indexOf('\nfunction monitorPeer(', start);
+  assert.ok(start >= 0 && end > start);
+  const route = vm.runInNewContext('(' + html.slice(start, end) + ')');
+  const stats = new Map([
+    ['audio', {type:'inbound-rtp',kind:'audio',transportId:'transport'}],
+    ['transport',{type:'transport',selectedCandidatePairId:'active'}],
+    ['active',{type:'candidate-pair',state:'succeeded',localCandidateId:'host',remoteCandidateId:'reflexive',bytesSent:23,bytesReceived:31}],
+    ['stale',{type:'candidate-pair',state:'succeeded',nominated:true,localCandidateId:'relay',remoteCandidateId:'reflexive'}],
+    ['host',{candidateType:'host'}],['reflexive',{candidateType:'srflx'}],['relay',{candidateType:'relay'}],
+  ]);
+  assert.deepEqual({...route(stats)},{type:'direct',bytesSent:23,bytesReceived:31});
+  stats.get('transport').selectedCandidatePairId='stale';
+  assert.equal(route(stats).type,'relay');
+  stats.get('transport').selectedCandidatePairId='unavailable';
+  assert.equal(route(stats),null);
+  stats.delete('transport');
+  assert.equal(route(stats).type,'relay');
+  stats.get('active').nominated=true;
+  assert.equal(route(stats),null);
+  assert.match(html,/peer\.route=selectedCallRoute\(stats\)/);
+});

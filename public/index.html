@@ -924,6 +924,27 @@ function setVoiceStatus(message,kind=''){if(kind==='error')voiceFailure=message;
 async function joinServerVoice(){const room=scope();if(!room||ws?.readyState!==1){show('callBar');setVoiceStatus('Reconnect to MineCord before joining voice.','error');return}try{if(voiceRoom&&voiceRoom!==room)leaveServerVoice();const rejoining=voiceRoom===room;if(rejoining)for(const peer of serverPeers.keys())closePeer(peer);await mic();voiceFailure='';voiceRoom=room;voiceMembers=new Set([me.username]);send({type:'voice_join',room});renderCallBar()}catch(error){show('callBar');setVoiceStatus(voiceErrorMessage(error),'error')}}
 function leaveServerVoice(notify=true){const room=voiceRoom;if(room&&notify)send({type:'voice_leave',room});voiceRoom=null;voiceMembers.clear();for(const user of serverPeers.keys())closePeer(user);if(!activeCall)stopMic();renderCallBar()}
 async function restartPeer(pc,user,sendDescription){if(!shouldInitiatePeer(user)||pc.signalingState!=='stable')return;await pc.setLocalDescription(await pc.createOffer({iceRestart:true}));sendDescription(pc.localDescription)}
+function selectedCallRoute(stats){
+  const nominated=[];
+  const transports=[];
+  const audioTransports=[];
+  stats.forEach(report=>{
+    if(report.type==='transport')transports.push(report);
+    if(report.type==='inbound-rtp'&&report.kind==='audio'&&report.transportId)audioTransports.push(stats.get(report.transportId));
+    if(report.type==='candidate-pair'&&report.state==='succeeded'&&(report.selected||report.nominated))nominated.push(report);
+  });
+  const hasExplicitPair=transports.some(transport=>transport.selectedCandidatePairId);
+  const chosen=(audioTransports.length?audioTransports:transports)
+    .map(transport=>stats.get(transport?.selectedCandidatePairId))
+    .find(pair=>pair?.type==='candidate-pair'&&pair.state==='succeeded');
+  const pair=chosen||(!hasExplicitPair&&nominated.length===1?nominated[0]:null);
+  if(!pair)return null;
+  const localType=stats.get(pair.localCandidateId)?.candidateType;
+  const remoteType=stats.get(pair.remoteCandidateId)?.candidateType;
+  const relay=localType==='relay'||remoteType==='relay';
+  if(!relay&&(!localType||!remoteType))return null;
+  return {type:relay?'relay':'direct',bytesSent:Number(pair.bytesSent)||0,bytesReceived:Number(pair.bytesReceived)||0};
+}
 function monitorPeer(pc,user,restart){
   connectionStates.set(user,'connecting');
   let lastRestartAt=0;
@@ -939,6 +960,7 @@ function monitorPeer(pc,user,restart){
     const state=pc.connectionState||pc.iceConnectionState||'connecting';
     connectionStates.set(user,state);
     if(state!=='disconnected')disconnectedAt=null;
+    if(state!=='connected'&&state!=='completed')relayStates.delete(user);
     if(state==='failed'){
       setVoiceStatus(`Could not connect to ${user}. Check network access or configure TURN.`,'error');
       retry();
@@ -959,15 +981,15 @@ function monitorPeer(pc,user,restart){
     if(disconnectedAt!==null&&Date.now()-disconnectedAt>=4000)retry();
     try{
       const stats=await pc.getStats();
-      let selectedPair=null,speaking=false;
+      if(!peerMonitorTimers.has(pc))return;
+      let speaking=false;
       stats.forEach(report=>{
-        if(report.type==='candidate-pair'&&report.state==='succeeded'&&(report.selected||report.nominated))selectedPair=report;
         if(report.type==='inbound-rtp'&&report.kind==='audio'&&typeof report.audioLevel==='number'&&report.audioLevel>0.025)speaking=true;
       });
-      if(selectedPair){
-        const local=stats.get(selectedPair.localCandidateId),remote=stats.get(selectedPair.remoteCandidateId);
-        relayStates.set(user,local?.candidateType==='relay'||remote?.candidateType==='relay'?'TURN relay selected':'Direct candidate pair');
-      }
+      const state=connectionStates.get(user);
+      const route=state==='connected'||state==='completed'?selectedCallRoute(stats):null;
+      if(route)relayStates.set(user,route.type==='relay'?'TURN relay selected':'Direct candidate pair');
+      else relayStates.delete(user);
       if(speaking)speakingPeers.add(user);else speakingPeers.delete(user);
       renderCallBar();
     }catch(error){console.warn('Could not inspect voice connection statistics:',error.message)}
@@ -1076,6 +1098,7 @@ async function callStatsSnapshot(){
     const peer={user,connectionState:pc.connectionState,iceConnectionState:pc.iceConnectionState,inbound:{bytesReceived:0,packetsReceived:0,audioLevel:0}};
     try{
       const stats=await pc.getStats();
+      peer.route=selectedCallRoute(stats);
       stats.forEach(report=>{
         if(report.type==='inbound-rtp'&&report.kind==='audio'){
           peer.inbound.bytesReceived=Math.max(peer.inbound.bytesReceived,Number(report.bytesReceived)||0);
