@@ -45,7 +45,7 @@ jobs:
           npm run generate:icons
           npm run tauri -- ios build --debug --target aarch64-sim --no-sign --ci
       - name: Install and launch MineCord
-        timeout-minutes: 15
+        timeout-minutes: 18
         env:
           DEVICE_FAMILY: ${{ matrix.family }}
           DEVICE_MODEL: ${{ matrix.model }}
@@ -74,7 +74,6 @@ jobs:
 
           simulator("bootstatus", udid, "-b", timeout=360)
           simulator("install", udid, app, timeout=180)
-          simulator("launch", udid, bundle_id, timeout=90)
           def capture(arguments):
               try:
                   simulator(*arguments, timeout=25)
@@ -83,12 +82,24 @@ jobs:
                   print(f"::warning::{family} {arguments[0]} did not finish: {error}", flush=True)
                   return False
 
-          time.sleep(20)
-          capture(["io", udid, "screenshot", f"simulator-screenshots/{family}.png"])
-          if capture(["openurl", udid, "https://minecord-8vg2.onrender.com/download"]):
-              time.sleep(8)
-              capture(["io", udid, "screenshot", f"simulator-screenshots/{family}-Safari.png"])
-          capture(["shutdown", udid])
+          try:
+              try:
+                  simulator("launch", udid, bundle_id, timeout=90)
+              except subprocess.TimeoutExpired:
+                  print(f"::warning::{family} launch timed out; collecting simulator state and retrying once.", flush=True)
+                  capture(["list", "devices", "booted"])
+                  capture(["get_app_container", udid, bundle_id, "app"])
+                  capture(["io", udid, "screenshot", f"simulator-screenshots/{family}-launch-timeout.png"])
+                  # A timed-out simctl client may already have started MineCord.
+                  simulator("launch", "--terminate-running-process", udid, bundle_id, timeout=90)
+
+              time.sleep(20)
+              capture(["io", udid, "screenshot", f"simulator-screenshots/{family}.png"])
+              if capture(["openurl", udid, "https://minecord-8vg2.onrender.com/download"]):
+                  time.sleep(8)
+                  capture(["io", udid, "screenshot", f"simulator-screenshots/{family}-Safari.png"])
+          finally:
+              capture(["shutdown", udid])
           PY
       - uses: actions/upload-artifact@v7
         if: always()
