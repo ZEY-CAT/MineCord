@@ -38,13 +38,14 @@ function availablePort() {
   });
 }
 
-async function startServer(port, ownerUserId = '', developerLoginsPath = '') {
+async function startServer(port, ownerUserId = '', developerLoginsPath = '', ringTimeout = '') {
   const origin = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ['server/server.js'], {
     cwd: path.resolve(__dirname, '..'),
     env: {
       ...process.env,
       PORT: String(port),
+      CALL_RING_TIMEOUT_MS: ringTimeout,
       HOST: '127.0.0.1',
       APP_URL: origin,
       DATABASE_URL: databaseFile,
@@ -1108,6 +1109,36 @@ test('call signaling validates call membership', { timeout: 30000 }, async () =>
     if (charlieSocket) await closeSocket(charlieSocket).catch(() => {});
     await stopServer(running.child);
     rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
+test('missed call history survives restart and belongs to the intended recipient', { timeout: 30000 }, async () => {
+  const port = await availablePort();
+  let running = await startServer(port, '', '', '1800');
+  const sockets = [];
+  try {
+    const caller = await createAccount(running.origin, 'missed_caller');
+    const recipient = await createAccount(running.origin, 'missed_recipient');
+    const left = (await openSocket(running.origin, caller)).socket;
+    const right = (await openSocket(running.origin, recipient)).socket;
+    sockets.push(left, right);
+    await sendAndWait(left, { type: 'friend_request', to: 'missed_recipient' }, m => m.type === 'friend_status' && m.status === 'pending');
+    await sendAndWait(right, { type: 'friend_accept', with: 'missed_caller' }, m => m.type === 'friend_status' && m.status === 'accepted');
+    const missed = waitFor(right, m => m.type === 'call_cancelled' && m.reason === 'timeout');
+    left.send(JSON.stringify({ type: 'call_start', to: 'missed_recipient', mediaType: 'video' }));
+    const { callId } = await missed;
+    await Promise.all(sockets.splice(0).map(closeSocket));
+    await stopServer(running.child);
+    running = await startServer(port);
+    const history = await httpJson(running.origin, '/api/calls/missed', { cookie: recipient });
+    assert.equal(history.response.status, 200);
+    assert.equal(history.response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(history.json.calls.map(({ at, ...call }) => call), [{ callId, from: 'missed_caller', mediaType: 'video' }]);
+    assert.deepEqual((await httpJson(running.origin, '/api/calls/missed', { cookie: caller })).json.calls, []);
+    assert.equal((await httpJson(running.origin, '/api/calls/missed')).response.status, 401);
+  } finally {
+    await Promise.allSettled(sockets.map(closeSocket));
+    await stopServer(running.child);
   }
 });
 

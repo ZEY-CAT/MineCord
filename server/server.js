@@ -800,6 +800,18 @@ function scheduleCallTimeout(call){
   current.ringTimer=null;
   const timedOut=[...current.ringing];
   current.ringing.clear();
+  const previous=data.missedCalls;
+  const missed={callId:current.id,from:current.startedBy,mediaType:current.mediaType,at:Date.now()};
+  const history={...previous};
+  for(const target of timedOut){
+   const userId=data.users[target]?.id;
+   if(userId)history[userId]=[missed,...(history[userId]||[])].slice(0,25);
+  }
+  data.missedCalls=history;
+  try{save()}catch{
+   data.missedCalls=previous;
+   console.error('Missed call history could not be saved.');
+  }
   for(const target of timedOut){
    toUser(target,{type:'call_cancelled',callId:current.id,reason:'timeout'});
    for(const participant of current.participants)toUser(participant,{type:'call_declined',callId:current.id,user:target,reason:'timeout'});
@@ -812,6 +824,9 @@ function scheduleCallTimeout(call){
  },CALL_RING_TIMEOUT_MS);
  call.ringTimer.unref?.();
 }
+app.get('/api/calls/missed',requireAuth,(req,res)=>{
+ res.set('Cache-Control','no-store').json({calls:data.missedCalls?.[req.minecordUser.id]||[]});
+});
 wss.on('connection',(ws,req)=>{const authenticated=authUser(req);if(!authenticated){ws.close(1008,'Sign in required.');return}const ban=bans.activeBan(data,authenticated);if(ban){ws.close(1008,bans.banMessage(ban));return}const username=authenticated.username;clients.set(ws,username);sendReady(ws,username);broadcastPresence();ws.on('message',raw=>{let m;try{m=JSON.parse(raw)}catch{return}if(!m||typeof m!=='object'||Array.isArray(m))return;if(m.type==='hello'){return sendReady(ws,username)}if(!username)return;const me=data.users[username];
   const wsTimer = process.hrtime.bigint();
 if(m.type==='profile'){const avatar=m.avatar===undefined?(me.avatar||''):cleanAvatar(m.avatar);if(avatar===null)return send(ws,{type:'error',message:'Avatar must be a valid HTTPS image URL without embedded credentials.'});me.displayName=clean(m.displayName,32)||username;me.avatar=avatar;save();const profile=pub(me);send(ws,{type:'profile',me:profile});for(const [client,viewer] of clients)if(viewer!==username&&isAcceptedFriend(viewer,username))send(client,{type:'friend_profile',user:pub(me,viewer)});return}

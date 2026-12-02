@@ -25,6 +25,36 @@
     section.id = 'minecordNotificationSettings';
     section.innerHTML = `<h3>Notifications</h3><p class="muted">Choose what MineCord may notify you about while it is running. Message previews stay private.</p><label class="row"><input id="minecordNotificationenabled" type="checkbox" style="width:auto;margin:0"> Device notifications</label><label class="row"><input id="minecordNotificationsound" type="checkbox" style="width:auto;margin:0"> Notification sounds (where supported)</label><label class="row"><input id="minecordNotificationmessages" type="checkbox" style="width:auto;margin:0"> New messages</label><label class="row"><input id="minecordNotificationfriendOnline" type="checkbox" style="width:auto;margin:0"> Friends coming online</label><label class="row"><input id="minecordNotificationcalls" type="checkbox" style="width:auto;margin:0"> Incoming and missed calls</label><label class="row"><input id="minecordNotificationinvites" type="checkbox" style="width:auto;margin:0"> Friend and server invitations</label><div id="minecordNotificationStatus" class="muted" role="status"></div>`;
     panel.append(section);
+    const history = document.createElement('details');
+    history.id = 'minecordMissedCalls';
+    history.innerHTML = '<summary>Missed calls</summary><div role="status"></div>';
+    section.append(history);
+    history.addEventListener('toggle', async () => {
+      const output = history.querySelector('[role="status"]');
+      output.textContent = '';
+      if (!history.open) return;
+      const requestedAccount = accountId;
+      output.textContent = 'Loading missed calls…';
+      try {
+        const response = await fetch('/api/calls/missed', { cache: 'no-store' });
+        if (!response.ok) throw new Error('Unavailable');
+        const { calls } = await response.json();
+        if (requestedAccount !== accountId || !history.open) return;
+        if (!calls.length) {
+          output.textContent = 'No missed calls.';
+          return;
+        }
+        const list = document.createElement('ul');
+        for (const call of calls) {
+          const row = document.createElement('li');
+          row.textContent = `${call.from} · ${call.mediaType === 'video' ? 'Video' : 'Voice'} · ${new Date(call.at).toLocaleString()}`;
+          list.append(row);
+        }
+        output.replaceChildren(list);
+      } catch {
+        if (requestedAccount === accountId && history.open) output.textContent = 'Could not load missed calls.';
+      }
+    });
     for (const id of ['enabled', 'messages', 'friendOnline', 'calls', 'invites', 'sound']) {
       document.getElementById(`minecordNotification${id}`).addEventListener('change', async event => {
         const changingAccount = accountId;
@@ -111,6 +141,11 @@
       const result = originalHandle.apply(this, arguments);
       if (message?.type === 'ready' && message.me?.id && String(message.me.id) !== accountId) {
         accountId = String(message.me.id);
+        const history = document.getElementById('minecordMissedCalls');
+        if (history) {
+          history.open = false;
+          history.querySelector('[role="status"]').textContent = '';
+        }
         load();
       }
       if (message?.type === 'presence' || message?.type === 'ready') {
