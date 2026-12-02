@@ -157,3 +157,14 @@ test('browser sign-in and copy-link buttons independently perform their advertis
   assert.equal(made[0].className, 'loginBrowserActions');
   assert.match(made[1].textContent, /Browser and app sessions are separate/);
 });
+
+test('Apple downloads distinguish the native app from optional Safari installation', () => {
+  const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/download.html'), 'utf8');
+  const native = html.match(/<article[^>]*id="appleNative"[\s\S]*?<\/article>/)?.[0];
+  const web = html.match(/<article[^>]*id="appleInstall"[\s\S]*?<\/article>/)?.[0];
+  assert.match(native, /Native app for iPhone and iPad/);
+  assert.match(native, /pending Apple signing and private TestFlight/);
+  assert.doesNotMatch(native, /<a\b|\.ipa\b/);
+  assert.match(web, /Optional Safari installation/);
+  assert.match(web, /href="\/app"/);
+});

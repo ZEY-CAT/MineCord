@@ -1,0 +1,82 @@
+name: MineCord signed Apple distribution
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Apple operation
+        type: choice
+        options: [validate, registered-device-ipa, testflight-internal]
+        default: validate
+      build_number:
+        description: Unique positive Apple build number for signing operations
+        type: string
+        required: false
+  push:
+    branches: [dev/minecord-apple-signing]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check signing scripts and Xcode export support
+        run: |
+          bash -n scripts/archive-ios.sh
+          bash -n scripts/ci-ios-distribution.sh
+          xcodebuild -help > "$RUNNER_TEMP/xcode-help.txt" 2>&1
+          for key in testFlightInternalTestingOnly release-testing app-store-connect; do
+            grep -Fq "$key" "$RUNNER_TEMP/xcode-help.txt"
+          done
+          plutil -lint src-tauri/Info.ios.plist
+
+  signed:
+    if: github.event_name == 'workflow_dispatch' && inputs.operation != 'validate'
+    needs: validate
+    runs-on: macos-26
+    timeout-minutes: 45
+    environment: apple-ios-private
+    concurrency: minecord-apple-ios-private
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install build dependencies
+        run: |
+          brew install pkg-config cairo pango libpng jpeg giflib librsvg pixman xcodegen age
+          npm ci
+          rustup target add aarch64-apple-ios
+      - name: Sign and distribute
+        run: bash scripts/ci-ios-distribution.sh
+        env:
+          APPLE_OPERATION: ${{ inputs.operation }}
+          APPLE_BUILD_NUMBER: ${{ inputs.build_number }}
+          APPLE_DEVELOPMENT_TEAM: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_IPA_AGE_RECIPIENT: ${{ vars.APPLE_IPA_AGE_RECIPIENT }}
+          APPLE_DISTRIBUTION_P12_BASE64: ${{ secrets.APPLE_DISTRIBUTION_P12_BASE64 }}
+          APPLE_DISTRIBUTION_P12_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_P12_PASSWORD }}
+          APPLE_AD_HOC_PROFILE_BASE64: ${{ secrets.APPLE_AD_HOC_PROFILE_BASE64 }}
+          APPLE_APP_STORE_PROFILE_BASE64: ${{ secrets.APPLE_APP_STORE_PROFILE_BASE64 }}
+          APPLE_ASC_KEY_ID: ${{ vars.APPLE_ASC_KEY_ID }}
+          APPLE_ASC_ISSUER_ID: ${{ vars.APPLE_ASC_ISSUER_ID }}
+          APPLE_ASC_KEY_P8_BASE64: ${{ secrets.APPLE_ASC_KEY_P8_BASE64 }}
+      - name: Upload encrypted registered-device IPA
+        if: inputs.operation == 'registered-device-ipa'
+        uses: actions/upload-artifact@v7
+        with:
+          name: minecord-registered-device-ipa-encrypted
+          path: ${{ runner.temp }}/MineCord.ipa.age
+          if-no-files-found: error
+          retention-days: 3
