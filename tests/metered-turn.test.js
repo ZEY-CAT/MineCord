@@ -195,26 +195,34 @@ test('Metered per-credential usage query uses the server secret and only the sig
   assert.deepEqual(usage, { usageInGB: 1.25, checkedAt: 1_800_000_100_000, expiresAt: 1_800_086_400_000 });
 });
 
-test('Metered API errors are sanitized and malformed ICE configuration is rejected', async () => {
+test('Metered API errors and malformed ICE data fall back without exposing secrets', async () => {
   const database = mockDatabase();
   const secretKey = 'never-return-this-test-secret';
+  const errors = [];
   const rejected = createMeteredTurnService({
     env: { METERED_SECRET_KEY: secretKey },
     database,
-    fetchImpl: async () => response({ error: secretKey }, 401)
+    fetchImpl: async () => response({ error: secretKey }, 401),
+    onConfigError: message => errors.push(message)
   });
-  await assert.rejects(rejected.configForUser('user-1'), error => {
-    assert.equal(error.message, 'Metered TURN service rejected the request (HTTP 401).');
-    assert.equal(error.message.includes(secretKey), false);
-    return true;
-  });
+  const stun = await rejected.configForUser('user-1');
+  assert.equal(stun.turn.configured, false);
+  assert.match(stun.iceServers[0].urls[0], /^stun:/);
+  assert.match(stun.warnings[0], /temporarily unavailable/);
+  assert.equal(errors.length, 1);
+  assert.equal(JSON.stringify({ errors, stun }).includes(secretKey), false);
 
   const malformed = createMeteredTurnService({
-    env: { METERED_SECRET_KEY: 'another-test-secret' },
+    env: { METERED_SECRET_KEY: 'another-test-secret', TURN_URL: 'turn:relay.example.org', TURN_SHARED_SECRET: secretKey },
     database: mockDatabase(),
+    onConfigError: message => errors.push(message),
     fetchImpl: async url => new URL(url).pathname.endsWith('/credential')
       ? response({ username: 'user', apiKey: 'key' })
       : response([{ urls: 'https://untrusted.example', username: 'x', credential: 'y' }])
   });
-  await assert.rejects(malformed.configForUser('user-2'), /invalid ICE server configuration/);
+  const relay = await malformed.configForUser('user-2');
+  assert.equal(relay.turn.configured, true);
+  assert.deepEqual(relay.iceServers[1].urls, ['turn:relay.example.org']);
+  assert.notEqual(relay.iceServers[1].credential, secretKey);
+  assert.equal(errors.length, 2);
 });

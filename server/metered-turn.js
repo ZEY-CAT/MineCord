@@ -40,7 +40,7 @@ function validateIceServers(value) {
   return iceServers;
 }
 
-function createMeteredTurnService({ env = process.env, database, fetchImpl = fetch, now = Date.now }) {
+function createMeteredTurnService({ env = process.env, database, fetchImpl = fetch, now = Date.now, onConfigError = console.error }) {
   const appName = safeAppName(env.METERED_APP_NAME);
   const secretKey = String(env.METERED_SECRET_KEY || '').trim();
   const ttlSeconds = CREDENTIAL_TTL_SECONDS;
@@ -136,7 +136,18 @@ function createMeteredTurnService({ env = process.env, database, fetchImpl = fet
 
   async function configForUser(userId) {
     if (!isMeteredConfigured) return fallbackConfig(userId);
-    let credential = await ensureCredential(userId);
+    try {
+      return await meteredConfigForUser(userId);
+    } catch {
+      onConfigError('Metered TURN configuration failed. Using the fallback ICE configuration.');
+      const config = fallbackConfig(userId);
+      config.warnings.unshift('The managed voice relay is temporarily unavailable.');
+      return config;
+    }
+  }
+
+  async function meteredConfigForUser(userId) {
+    const credential = await ensureCredential(userId);
     if (!credential.iceServers) {
       credential.iceServers = await fetchIceServers(credential.apiKey);
       database.saveMeteredTurnCredential(userId, credential);
