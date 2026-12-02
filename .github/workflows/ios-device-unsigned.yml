@@ -1,0 +1,76 @@
+name: MineCord unsigned Apple device build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev/minecord-apple-device]
+
+permissions:
+  contents: read
+
+jobs:
+  device-archive:
+    runs-on: macos-26
+    timeout-minutes: 35
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install build dependencies
+        run: |
+          brew install pkg-config cairo pango libpng jpeg giflib librsvg pixman xcodegen
+          npm ci
+          rustup target add aarch64-apple-ios
+      - name: Build for physical iPhone and iPad without provisioning
+        run: |
+          npm run tauri -- ios init --ci
+          npm run generate:icons
+          npm run tauri -- ios build --target aarch64 --no-sign --archive-only --ci
+      - name: Verify and package unsigned device input
+        run: |
+          set -euo pipefail
+          archives=(src-tauri/gen/apple/build/*.xcarchive)
+          test "${#archives[@]}" -eq 1
+          test -d "${archives[0]}"
+          apps=("${archives[0]}"/Products/Applications/*.app)
+          test "${#apps[@]}" -eq 1
+          app="${apps[0]}"
+          plist="$app/Info.plist"
+          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = com.minecord.app
+          families=$(/usr/libexec/PlistBuddy -c 'Print UIDeviceFamily' "$plist")
+          grep -qx '[[:space:]]*1' <<< "$families"
+          grep -qx '[[:space:]]*2' <<< "$families"
+          executable="$app/$(plutil -extract CFBundleExecutable raw "$plist")"
+          xcrun lipo -verify_arch arm64 "$executable"
+          xcrun vtool -show-build "$executable" | grep -Eq 'platform[[:space:]]+IOS[[:space:]]*$'
+          test ! -f "$app/embedded.mobileprovision"
+          if codesign -dv --verbose=4 "$app" 2>&1 | grep -Eq '^TeamIdentifier=[A-Z0-9]{10}$'; then
+            echo 'Unexpected signing identity in the unsigned device build.' >&2
+            exit 1
+          fi
+          output="$RUNNER_TEMP/minecord-device"
+          mkdir -p "$output/Payload"
+          ditto "$app" "$output/Payload/MineCord.app"
+          (
+            cd "$output"
+            ditto -c -k --keepParent Payload MineCord-device-UNSIGNED.ipa
+            shasum -a 256 MineCord-device-UNSIGNED.ipa > MineCord-device-UNSIGNED.ipa.sha256
+          )
+          {
+            echo '### Unsigned device build'
+            echo 'Built for physical iPhone and iPad. This file requires signing and provisioning with your own authorized Apple Account before installation.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: minecord-ios-device-unsigned-signing-input
+          path: |
+            ${{ runner.temp }}/minecord-device/MineCord-device-UNSIGNED.ipa
+            ${{ runner.temp }}/minecord-device/MineCord-device-UNSIGNED.ipa.sha256
+          if-no-files-found: error
+          retention-days: 7
