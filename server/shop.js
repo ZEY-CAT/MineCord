@@ -20,7 +20,15 @@ function initializeShop(data) {
   data.shop.transactions ||= [];
 }
 
-function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, canUseShop, hasUnlimitedCredits = () => false }) {
+function equippedTitle(data, userId) {
+  for (const entry of data.shop?.inventory?.[userId] || []) {
+    const item = CATALOG_BY_ID.get(entry.itemId);
+    if (entry.equipped && item?.slot === 'title') return item.name;
+  }
+  return null;
+}
+
+function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, canUseShop, hasUnlimitedCredits = () => false, onTitleChanged }) {
   initializeShop(data);
 
   function grantDemoCredits(user) {
@@ -132,8 +140,9 @@ function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, can
     }
     owned.equipped = equipped;
     if (!persistShop(res, before)) return;
-    res.json({ inventory: data.shop.inventory[userId] });
+    if (item.slot === 'title') onTitleChanged?.(req.minecordUser);
+    res.json({ inventory: data.shop.inventory[userId], title: equippedTitle(data, userId) });
   });
 }
 
-module.exports = { CATALOG, DEMO_CURRENCY, INITIAL_DEMO_CREDITS, initializeShop, shopRoutes };
+module.exports = { CATALOG, DEMO_CURRENCY, INITIAL_DEMO_CREDITS, initializeShop, equippedTitle, shopRoutes };

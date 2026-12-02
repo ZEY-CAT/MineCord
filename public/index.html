@@ -569,6 +569,7 @@ body.presence-dnd .count{display:none!important}
    <div class="callButtons">
     <button id="muteBtn" type="button" class="callControl" title="Mute microphone" aria-label="Mute microphone" aria-pressed="false"><svg class="uiIcon" aria-hidden="true"><use href="#icon-mic"></use></svg><span class="callControlLabel">Mute</span></button>
     <button id="cameraBtn" type="button" class="callControl" title="Turn camera off" aria-label="Turn camera off" aria-pressed="true" hidden><svg class="uiIcon" aria-hidden="true"><use href="#icon-video"></use></svg><span class="callControlLabel">Camera off</span></button>
+    <button id="shareCallScreen" type="button" class="callControl" aria-pressed="false" hidden>Share screen</button>
     <button id="addCallPeopleBtn" type="button" class="callControl" title="Add people to call" aria-label="Add people to call"><svg class="uiIcon" aria-hidden="true"><use href="#icon-user-plus"></use></svg><span class="callControlLabel">Add people</span></button>
     <button id="deafenBtn" type="button" class="callControl" title="Deafen" aria-label="Deafen" aria-pressed="false"><svg class="uiIcon" aria-hidden="true"><use href="#icon-deafen"></use></svg><span class="callControlLabel">Deafen</span></button>
     <button id="endCall" type="button" class="danger callEnd" title="End call" aria-label="End call"><svg class="uiIcon" aria-hidden="true"><use href="#icon-hangup"></use></svg><span class="callControlLabel">End call</span></button>
@@ -926,19 +927,23 @@ async function restartPeer(pc,user,sendDescription){if(!shouldInitiatePeer(user)
 function monitorPeer(pc,user,restart){
   connectionStates.set(user,'connecting');
   let lastRestartAt=0;
+  let disconnectedAt=null;
+  const retry=()=>{
+    if(!restart||Date.now()-lastRestartAt<=10000)return;
+    lastRestartAt=Date.now();
+    Promise.resolve(restart()).catch(()=>{
+      setVoiceStatus(`Could not restart the connection to ${user}. Leave and rejoin voice.`,'error');
+    });
+  };
   const updateState=()=>{
     const state=pc.connectionState||pc.iceConnectionState||'connecting';
     connectionStates.set(user,state);
+    if(state!=='disconnected')disconnectedAt=null;
     if(state==='failed'){
       setVoiceStatus(`Could not connect to ${user}. Check network access or configure TURN.`,'error');
-      if(restart&&Date.now()-lastRestartAt>10000){
-        lastRestartAt=Date.now();
-        Promise.resolve(restart()).catch(error=>{
-          console.warn('Could not restart voice ICE:',error.message);
-          setVoiceStatus(`Could not restart the connection to ${user}. Leave and rejoin voice.`,'error');
-        });
-      }
+      retry();
     }else if(state==='disconnected'){
+      disconnectedAt??=Date.now();
       setVoiceStatus(`Connection to ${user} was interrupted; attempting to reconnect.`,'warning');
     }
     renderCallBar();
@@ -951,6 +956,7 @@ function monitorPeer(pc,user,restart){
       peerMonitorTimers.delete(pc);
       return;
     }
+    if(disconnectedAt!==null&&Date.now()-disconnectedAt>=4000)retry();
     try{
       const stats=await pc.getStats();
       let selectedPair=null,speaking=false;

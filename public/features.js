@@ -15,6 +15,7 @@
   };
   const roleClass = role => `role-${labels[role] ? role : 'member'}`;
   const badge = role => `<span class="roleBadge ${roleClass(role)}">${esc(labels[role] || labels.member)}</span>`;
+  const titleBadge = title => title ? ` <span class="cosmeticTitle">${esc(title)}</span>` : '';
   const presenceLabels = { online: 'Online', away: 'Away', dnd: 'Do Not Disturb', in_call: 'In Call', offline: 'Offline' };
   const presenceDotClass = status => presenceLabels[status] ? status : 'offline';
   const presenceLabel = status => presenceLabels[status] || presenceLabels.offline;
@@ -62,6 +63,7 @@
   const style = document.createElement('style');
   style.textContent = `
     .roleBadge{display:inline-flex;align-items:center;border:1px solid #5865f2;border-radius:999px;padding:1px 7px;color:#cdd0ff;background:#292b48;font-size:10px;font-weight:700;line-height:1.5;white-space:nowrap}
+    .cosmeticTitle{display:inline-block;border-radius:4px;padding:1px 6px;background:#3a3020;color:#ffe0a7;font-size:10px;font-weight:700;line-height:1.5}
     .role-new_member{border-color:#60646c;color:#c2c6ce;background:#303238}.role-developer{border-color:#43b581;color:#93e4b5;background:#19382b}
     .role-moderator{border-color:#55a9ea;color:#9ad2ff;background:#183249}.role-administrator,.role-app_owner{border-color:#efaa56;color:#ffd09a;background:#3a2c1b}
     .featureModal{z-index:120}.featureCard{width:min(1040px,96vw);max-height:94vh;padding:0;overflow:hidden;display:flex;flex-direction:column}
@@ -184,9 +186,10 @@
   }
   async function equipItem(itemId, equipped) {
     try {
-      await fetchJson('/api/shop/equip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ itemId, equipped }) });
+      const result = await fetchJson('/api/shop/equip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ itemId, equipped }) });
+      if (me) me.title = result.title;
       await loadShop();
-      applyEquippedCosmetics();
+      renderUser();
     } catch (error) {
       showShopStatus(error.message, true);
     }
@@ -404,7 +407,7 @@
       row.tabIndex = 0;
       row.setAttribute('role', 'button');
       row.setAttribute('aria-label', `Open conversation with ${profile.displayName || username}, ${presenceLabel(status)}`);
-      row.innerHTML = `${presenceDot(status)}<span class="friendName">${esc(profile.displayName || username)}</span><span class="friendState status-${presenceDotClass(status)}">${presenceLabel(status)}</span>`;
+      row.innerHTML = `${presenceDot(status)}<span class="friendName">${esc(profile.displayName || username)}${titleBadge(profile.title)}</span><span class="friendState status-${presenceDotClass(status)}">${presenceLabel(status)}</span>`;
       row.addEventListener('click', () => openDM(username));
       row.addEventListener('keydown', event => {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -480,7 +483,7 @@
       roleBadge.style.marginTop = '8px';
       container.appendChild(roleBadge);
     }
-    roleBadge.innerHTML = badge(me?.role);
+    roleBadge.innerHTML = badge(me?.role) + titleBadge(me?.title);
     if ($('onboardingDisplayName')) $('onboardingDisplayName').value = me?.displayName || me?.username || '';
     renderOwnPresence();
     applyEquippedCosmetics();

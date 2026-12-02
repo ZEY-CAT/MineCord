@@ -148,7 +148,8 @@ test('adding a camera during a pending WebRTC offer renegotiates after the answe
   const messages = [];
   const peer = {
     signalingState: 'have-local-offer',
-    addTrack(track) { this.track = track; },
+    getSenders() { return []; },
+    addTrack(track) { this.track = track; return { track }; },
     async createOffer() { return { type: 'offer', sdp: this.track.kind }; },
     async setLocalDescription(description) {
       this.localDescription = description;
@@ -184,6 +185,33 @@ test('adding a camera during a pending WebRTC offer renegotiates after the answe
   assert.equal(messages[0].callId, 'call-one');
   assert.equal(messages[0].to, 'bob');
   assert.equal(messages[0].data.description.sdp, 'video');
+});
+
+test('screen sharing replaces camera video and restores it when sharing stops', async () => {
+  const updates = [];
+  const makeTrack = () => ({ kind: 'video', readyState: 'live', enabled: true, stop() { this.readyState = 'ended'; }, addEventListener() {} });
+  const camera = makeTrack();
+  const display = makeTrack();
+  const sender = { track: camera, async replaceTrack(track) { this.track = track; } };
+  const context = {
+    window: {}, activeCall: { id: 'screen-test', mediaType: 'video' }, me: { username: 'alice' },
+    callPeers: new Map([['bob', { getSenders: () => [sender] }]]),
+    localStream: { getVideoTracks: () => [camera], getAudioTracks: () => [] },
+    navigator: { mediaDevices: { getDisplayMedia: async () => ({ getVideoTracks: () => [display], getTracks: () => [display] }) } },
+    send: message => updates.push(message)
+  };
+  const startup = calls.lastIndexOf('  enhanceIncomingCall();');
+  vm.runInNewContext(calls.slice(0, startup)
+    .replace('function renderCallBar() {', 'function unusedRenderCallBar() {') +
+    'function renderCallBar() {}\nwindow.toggleDisplaySharing = toggleDisplaySharing;\n})();', context);
+  await context.window.toggleDisplaySharing();
+  assert.equal(sender.track, display);
+  assert.equal(camera.readyState, 'live');
+  assert.equal(updates.at(-1).video, true);
+  await context.window.toggleDisplaySharing();
+  assert.equal(display.readyState, 'ended');
+  assert.equal(sender.track, camera);
+  assert.equal(updates.at(-1).video, false);
 });
 
 test('microphone switching restores existing WebRTC tracks on a partial failure', async () => {

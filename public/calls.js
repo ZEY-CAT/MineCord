@@ -29,6 +29,8 @@
     inviteBusy: false,
     inviteMessage: '',
     cameraEnabled: false,
+    displayStream: null,
+    displayBusy: false,
     mediaWarning: '',
     acquiring: false,
     mediaGeneration: 0,
@@ -138,7 +140,7 @@
   function sendCallMediaState() {
     if (!activeCall) return;
     const audio = Boolean(localStream?.getAudioTracks().some(track => track.readyState === 'live' && track.enabled));
-    const video = Boolean(isVideoCall() && callUi.cameraEnabled && localStream?.getVideoTracks().some(track => track.readyState === 'live' && track.enabled));
+    const video = Boolean(callUi.displayStream || (isVideoCall() && callUi.cameraEnabled && localStream?.getVideoTracks().some(track => track.readyState === 'live' && track.enabled)));
     callUi.mediaState[me?.username] = { audio, video };
     send({ type: 'call_media', callId: activeCall.id, audio, video });
   }
@@ -226,9 +228,7 @@
     }
     localStream.addTrack(track);
     for (const [user, pc] of callPeers) {
-      pc.addTrack(track, localStream);
-      pc._cameraOfferPending = true;
-      await flushCameraOffer(user, pc);
+      await setPeerVideo(user, pc, track);
     }
     callUi.cameraEnabled = true;
     callUi.mediaWarning = '';
@@ -236,7 +236,7 @@
   }
 
   async function toggleCallCamera() {
-    if (!activeCall || !isVideoCall()) return;
+    if (!activeCall || !isVideoCall() || callUi.displayStream || callUi.displayBusy) return;
     const button = $('cameraBtn');
     if (button) button.disabled = true;
     try {
@@ -262,6 +262,68 @@
     } finally {
       if (button) button.disabled = false;
       renderCallBar();
+    }
+  }
+
+  async function setPeerVideo(user, pc, track) {
+    const sender = pc._callVideoSender || pc.getSenders().find(entry => entry.track?.kind === 'video');
+    if (sender) {
+      pc._callVideoSender = sender;
+      await sender.replaceTrack(track);
+    } else if (track && localStream) {
+      pc._callVideoSender = pc.addTrack(track, localStream);
+      pc._cameraOfferPending = true;
+      await flushCameraOffer(user, pc);
+    }
+  }
+
+  async function stopDisplaySharing() {
+    const stream = callUi.displayStream;
+    if (!stream) return;
+    callUi.displayStream = null;
+    stream.getTracks().forEach(track => track.stop());
+    const camera = localStream?.getVideoTracks().find(track => track.readyState === 'live') || null;
+    await Promise.allSettled([...callPeers].map(([user, pc]) => setPeerVideo(user, pc, camera)));
+    sendCallMediaState();
+    renderCallBar();
+  }
+
+  async function toggleDisplaySharing() {
+    if (!activeCall || !isVideoCall() || callUi.acquiring || callUi.displayBusy || !navigator.mediaDevices?.getDisplayMedia) return;
+    const generation = callUi.mediaGeneration;
+    callUi.displayBusy = true;
+    callUi.mediaWarning = '';
+    renderCallBar();
+    try {
+      if (callUi.displayStream) {
+        await stopDisplaySharing();
+        return;
+      }
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      const track = stream.getVideoTracks()[0];
+      if (!track || !activeCall || generation !== callUi.mediaGeneration) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      callUi.displayStream = stream;
+      track.addEventListener('ended', () => {
+        if (callUi.displayStream === stream) void stopDisplaySharing();
+      }, { once: true });
+      const results = await Promise.allSettled([...callPeers].map(([user, pc]) => setPeerVideo(user, pc, track)));
+      if (results.some(result => result.status === 'rejected') && callUi.displayStream === stream) {
+        await stopDisplaySharing();
+        throw new Error('Could not send the shared screen to every participant.');
+      }
+      sendCallMediaState();
+    } catch (error) {
+      if (generation === callUi.mediaGeneration && error.name !== 'NotAllowedError') {
+        callUi.mediaWarning = 'Screen sharing could not start on this call.';
+      }
+    } finally {
+      if (generation === callUi.mediaGeneration) {
+        callUi.displayBusy = false;
+        renderCallBar();
+      }
     }
   }
 
@@ -342,8 +404,13 @@
     monitorPeer(pc, user, () => restartCallPeer(pc, user));
 
     if (localStream) {
-      for (const track of localStream.getTracks()) {
-        try { pc.addTrack(track, localStream); } catch (error) { console.warn('Could not add local call track:', error.message); }
+      const display = callUi.displayStream?.getVideoTracks()[0];
+      const tracks = display ? [...localStream.getAudioTracks(), display] : localStream.getTracks();
+      for (const track of tracks) {
+        try {
+          const sender = pc.addTrack(track, localStream);
+          if (track.kind === 'video') pc._callVideoSender = sender;
+        } catch (error) { console.warn('Could not add local call track:', error.message); }
       }
     }
     pc.onicecandidate = event => {
@@ -446,6 +513,9 @@
 
   function finishCall(notify = true) {
     callUi.mediaGeneration += 1;
+    callUi.displayStream?.getTracks().forEach(track => track.stop());
+    callUi.displayStream = null;
+    callUi.displayBusy = false;
     if (notify && activeCall) send({ type: 'call_end', callId: activeCall.id });
     for (const user of [...callPeers.keys()]) closeCallPeer(user);
     activeCall = null;
@@ -601,6 +671,7 @@
     const mute = $('muteBtn');
     const deafen = $('deafenBtn');
     const camera = $('cameraBtn');
+    const share = $('shareCallScreen');
     const addPeople = $('addCallPeopleBtn');
     const end = $('endCall');
     const deviceWrap = $('callAudioDeviceWrap');
@@ -623,6 +694,7 @@
     if (camera) {
       const visible = Boolean(activeCall && isVideoCall() && !onlyNotice);
       camera.hidden = !visible;
+      camera.disabled = Boolean(callUi.displayStream || callUi.displayBusy);
       if (visible) {
         camera.classList.toggle('active', !callUi.cameraEnabled);
         const cameraIcon = callUi.cameraEnabled ? 'video' : 'video-off';
@@ -631,6 +703,12 @@
         camera.setAttribute('aria-label', camera.title);
         camera.setAttribute('aria-pressed', String(!callUi.cameraEnabled));
       }
+    }
+    if (share) {
+      share.hidden = Boolean(onlyNotice || !activeCall || !isVideoCall() || !navigator.mediaDevices?.getDisplayMedia);
+      share.disabled = Boolean(callUi.displayBusy || callUi.acquiring);
+      share.textContent = callUi.displayStream ? 'Stop sharing' : 'Share screen';
+      share.setAttribute('aria-pressed', String(Boolean(callUi.displayStream)));
     }
     if (addPeople) {
       const visible = Boolean(activeCall && !onlyNotice);
@@ -714,13 +792,14 @@
         const localTrack = localStream?.getVideoTracks().find(track => track.readyState === 'live');
         const showLocal = Boolean(localTrack && callUi.cameraEnabled && localTrack.enabled);
         if (localVideo) {
-          if (localVideo.srcObject !== localStream) localVideo.srcObject = localStream || null;
-          localVideo.hidden = !showLocal;
+          const preview = callUi.displayStream || localStream || null;
+          if (localVideo.srcObject !== preview) localVideo.srcObject = preview;
+          localVideo.hidden = !showLocal && !callUi.displayStream;
         }
         const placeholder = $('callLocalPlaceholder');
-        if (placeholder) placeholder.hidden = showLocal;
+        if (placeholder) placeholder.hidden = showLocal || Boolean(callUi.displayStream);
         const localStatus = $('callLocalStatus');
-        if (localStatus) localStatus.textContent = showLocal ? 'Camera on' : 'Camera off';
+        if (localStatus) localStatus.textContent = callUi.displayStream ? 'Sharing screen' : showLocal ? 'Camera on' : 'Camera off';
       } else {
         const users = activeCall ? activeUsers() : [...voiceMembers];
         if (videoGrid) videoGrid.hidden = true;
@@ -1250,6 +1329,7 @@
       renderCallBar();
     });
     bindClick('cameraBtn', toggleCallCamera);
+    bindClick('shareCallScreen', toggleDisplaySharing);
     bindClick('addCallPeopleBtn', () => openCallInviteModal('active'));
     bindClick('endCall', () => {
       if (callUi.notice && !activeCall && !voiceRoom) {

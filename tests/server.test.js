@@ -383,7 +383,9 @@ test('accounts, server permissions, DM history, unread state, and reconnects', {
     const titleInventory = (await unequipped.json()).inventory;
     assert.equal(titleInventory.find(item => item.itemId === 'demo-title-president').equipped, false);
     assert.equal(titleInventory.find(item => item.itemId === 'demo-title-dictator').equipped, true);
-    assert.equal((await (await fetch(`${running.origin}/api/auth/me`, { headers: { Cookie: bobCookie } })).json()).user.role, 'member');
+    const titleProfile = (await (await fetch(`${running.origin}/api/auth/me`, { headers: { Cookie: bobCookie } })).json()).user;
+    assert.equal(titleProfile.role, 'member');
+    assert.equal(titleProfile.title, 'DICTATOR');
     assert.equal((await fetch(`${running.origin}/api/admin/users`, { headers: { Cookie: aliceCookie } })).status, 403);
     await stopServer(running.child);
     running = await startServer(port, aliceProfile.user.id);

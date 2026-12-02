@@ -210,6 +210,7 @@ test('Metered API errors and malformed ICE data fall back without exposing secre
   assert.match(stun.iceServers[0].urls[0], /^stun:/);
   assert.match(stun.warnings[0], /temporarily unavailable/);
   assert.equal(errors.length, 1);
+  assert.match(errors[0], /credential creation.*HTTP 401/);
   assert.equal(JSON.stringify({ errors, stun }).includes(secretKey), false);
 
   const malformed = createMeteredTurnService({
@@ -225,4 +226,5 @@ test('Metered API errors and malformed ICE data fall back without exposing secre
   assert.deepEqual(relay.iceServers[1].urls, ['turn:relay.example.org']);
   assert.notEqual(relay.iceServers[1].credential, secretKey);
   assert.equal(errors.length, 2);
+  assert.match(errors[1], /ICE lookup.*unauthenticated/);
 });

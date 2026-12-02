@@ -5,6 +5,12 @@ const DEFAULT_APP_NAME = 'minecord';
 const DEFAULT_STUN = 'stun:stun.relay.metered.ca:80';
 const METERED_HOST = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
 
+class MeteredDiagnostic extends Error {
+  constructor(stage, reason, status) {
+    super(`Metered TURN ${stage}: ${reason}${status ? ` (HTTP ${status})` : ''}`);
+  }
+}
+
 function safeAppName(value) {
   const appName = String(value || DEFAULT_APP_NAME).trim();
   if (!METERED_HOST.test(appName)) return null;
@@ -54,7 +60,7 @@ function createMeteredTurnService({ env = process.env, database, fetchImpl = fet
     return createRtcConfig(userId, env, now());
   }
 
-  async function requestJson(url, options) {
+  async function requestJson(url, options, stage) {
     if (!isMeteredConfigured) {
       throw new Error('Metered TURN service is not configured');
     }
@@ -62,16 +68,14 @@ function createMeteredTurnService({ env = process.env, database, fetchImpl = fet
     try {
       response = await fetchImpl(url, { ...options, redirect: 'error', signal: AbortSignal.timeout(15000) });
     } catch (error) {
-      throw new Error(`Metered TURN service request failed: ${error.name === 'TimeoutError' ? 'request timed out' : 'network error'}`);
+      throw new MeteredDiagnostic(stage, error.name === 'TimeoutError' ? 'request timed out' : 'network or redirect failure');
     }
-    let body;
+    if (!response.ok) throw new MeteredDiagnostic(stage, 'request rejected', response.status);
     try {
-      body = await response.json();
+      return await response.json();
     } catch {
-      throw new Error('Metered TURN service returned an invalid response.');
+      throw new MeteredDiagnostic(stage, 'invalid JSON response');
     }
-    if (!response.ok) throw new Error(`Metered TURN service rejected the request (HTTP ${response.status}).`);
-    return body;
   }
 
   async function fetchIceServers(apiKey) {
@@ -80,7 +84,12 @@ function createMeteredTurnService({ env = process.env, database, fetchImpl = fet
     }
     const url = new URL(`https://${appName}.metered.live/api/v1/turn/credentials`);
     url.searchParams.set('apiKey', apiKey);
-    return validateIceServers(await requestJson(url, { method: 'GET' }));
+    const body = await requestJson(url, { method: 'GET' }, 'ICE lookup');
+    try {
+      return validateIceServers(body);
+    } catch {
+      throw new MeteredDiagnostic('ICE lookup', 'invalid or unauthenticated relay configuration');
+    }
   }
 
   async function createCredential(userId) {
@@ -95,13 +104,13 @@ function createMeteredTurnService({ env = process.env, database, fetchImpl = fet
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ expiryInSeconds: ttlSeconds, label })
-    });
-    if (result.expiryInSeconds !== undefined && result.expiryInSeconds !== ttlSeconds) {
-      throw new Error('Metered created a TURN credential with an unexpected expiry.');
+    }, 'credential creation');
+    if (result?.expiryInSeconds !== undefined && result.expiryInSeconds !== ttlSeconds) {
+      throw new MeteredDiagnostic('credential creation', 'unexpected credential expiry');
     }
-    if (typeof result.username !== 'string' || !result.username
+    if (typeof result?.username !== 'string' || !result.username
       || typeof result.apiKey !== 'string' || !result.apiKey) {
-      throw new Error('Metered returned incomplete TURN credential metadata.');
+      throw new MeteredDiagnostic('credential creation', 'incomplete credential metadata');
     }
     const credential = {
       username: result.username,
@@ -138,8 +147,9 @@ function createMeteredTurnService({ env = process.env, database, fetchImpl = fet
     if (!isMeteredConfigured) return fallbackConfig(userId);
     try {
       return await meteredConfigForUser(userId);
-    } catch {
-      onConfigError('Metered TURN configuration failed. Using the fallback ICE configuration.');
+    } catch (error) {
+      const reason = error instanceof MeteredDiagnostic ? error.message : 'Metered TURN credential storage or internal failure';
+      onConfigError(`${reason}. Using fallback ICE configuration.`);
       const config = fallbackConfig(userId);
       config.warnings.unshift('The managed voice relay is temporarily unavailable.');
       return config;
@@ -168,7 +178,7 @@ function createMeteredTurnService({ env = process.env, database, fetchImpl = fet
     const url = new URL(`https://${appName}.metered.live/api/v1/turn/current_usage_for_user`);
     url.searchParams.set('secretKey', secretKey);
     url.searchParams.set('username', credential.username);
-    const result = await requestJson(url, { method: 'GET' });
+    const result = await requestJson(url, { method: 'GET' }, 'usage lookup');
     if (typeof result.usageInGB !== 'number' || !Number.isFinite(result.usageInGB) || result.usageInGB < 0) {
       throw new Error('Metered returned invalid usage data.');
     }
