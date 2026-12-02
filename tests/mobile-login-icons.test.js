@@ -163,8 +163,11 @@ test('Apple downloads distinguish the native app from optional Safari installati
   const native = html.match(/<article[^>]*id="appleNative"[\s\S]*?<\/article>/)?.[0];
   const web = html.match(/<article[^>]*id="appleInstall"[\s\S]*?<\/article>/)?.[0];
   assert.match(native, /Native app for iPhone and iPad/);
-  assert.match(native, /pending Apple signing and private TestFlight/);
-  assert.doesNotMatch(native, /<a\b|\.ipa\b/);
+  assert.match(native, /unsigned device IPA/);
+  assert.match(native, /signing and provisioning are required before installation/i);
+  assert.match(native, /actions\/workflows\/ios-device-unsigned\.yml/);
+  assert.match(native, /TestFlight and App Store downloads are unavailable/);
+  assert.doesNotMatch(native, /href="[^"]+\.ipa(?:[?#"][^\s]*)/i);
   assert.match(web, /Optional Safari installation/);
   assert.match(web, /href="\/app"/);
 });
