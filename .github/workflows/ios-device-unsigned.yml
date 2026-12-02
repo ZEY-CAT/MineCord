@@ -47,7 +47,7 @@ jobs:
           grep -qx '[[:space:]]*1' <<< "$families"
           grep -qx '[[:space:]]*2' <<< "$families"
           executable="$app/$(plutil -extract CFBundleExecutable raw "$plist")"
-          xcrun lipo -verify_arch arm64 "$executable"
+          xcrun lipo "$executable" -verify_arch arm64
           xcrun vtool -show-build "$executable" | grep -Eq 'platform[[:space:]]+IOS[[:space:]]*$'
           test ! -f "$app/embedded.mobileprovision"
           if codesign -dv --verbose=4 "$app" 2>&1 | grep -Eq '^TeamIdentifier=[A-Z0-9]{10}$'; then
