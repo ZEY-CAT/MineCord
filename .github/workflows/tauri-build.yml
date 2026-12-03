@@ -120,12 +120,16 @@ jobs:
 
   macos:
     name: macOS (Tauri)
-    runs-on: macos-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        target: [x86_64-apple-darwin, aarch64-apple-darwin]
+        include:
+          - target: x86_64-apple-darwin
+            runner: macos-26-intel
+          - target: aarch64-apple-darwin
+            runner: macos-latest
     env:
       APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
       APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
@@ -157,7 +161,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             src-tauri/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ matrix.target }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ matrix.target }}
 
       - name: Install dependencies
         run: |
@@ -204,17 +208,30 @@ jobs:
           fi
           echo "Found $DMG_COUNT DMG file(s)"
 
-      - name: Verify macOS App bundle exists
+      - name: Verify macOS app and executable architecture
+        shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.target }}
         run: |
-          set -e
-          echo "Checking for .app bundles..."
-          find src-tauri/target -name "*.app" -type d | head -5
-          APP_COUNT=$(find src-tauri/target -name "*.app" -type d | wc -l)
-          if [ "$APP_COUNT" -eq 0 ]; then
-            echo "ERROR: No .app bundles found!"
+          set -euo pipefail
+          case "$RUST_TARGET" in
+            x86_64-apple-darwin) expected=x86_64 ;;
+            aarch64-apple-darwin) expected=arm64 ;;
+            *) echo "Unsupported macOS target: $RUST_TARGET" >&2; exit 1 ;;
+          esac
+          shopt -s nullglob
+          apps=(src-tauri/target/"$RUST_TARGET"/release/bundle/macos/*.app)
+          if [ "${#apps[@]}" -ne 1 ]; then
+            echo "Expected exactly one .app bundle for $RUST_TARGET" >&2
             exit 1
           fi
-          echo "Found $APP_COUNT .app bundle(s)"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "${apps[0]}/Contents/Info.plist")
+          actual=$(lipo -archs "${apps[0]}/Contents/MacOS/$executable")
+          if [ "$actual" != "$expected" ]; then
+            echo "Expected $expected executable, found $actual" >&2
+            exit 1
+          fi
+          echo "Verified $actual macOS application executable"
 
       - name: Notarize macOS artifacts
         if: ${{ github.ref == 'refs/heads/main' && env.APPLE_ID != '' && env.APPLE_TEAM_ID != '' && env.APPLE_APP_PASSWORD != '' }}
