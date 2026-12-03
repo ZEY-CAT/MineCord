@@ -164,6 +164,7 @@ test('Metered credential provisioning is serialized across simultaneous requests
   releaseCreation();
   await Promise.all([first, second]);
   assert.equal(requests.filter(url => url.pathname.endsWith('/credential')).length, 1);
+  assert.equal(requests.filter(url => url.pathname.endsWith('/credentials')).length, 1);
 });
 
 test('Metered per-credential usage query uses the server secret and only the signed-in credential', async () => {
@@ -227,4 +228,56 @@ test('Metered API errors and malformed ICE data fall back without exposing secre
   assert.notEqual(relay.iceServers[1].credential, secretKey);
   assert.equal(errors.length, 2);
   assert.match(errors[1], /ICE lookup.*unauthenticated/);
+});
+
+test('Metered replaces a revoked saved lookup key once for simultaneous requests', async () => {
+  const database = mockDatabase();
+  const now = 1_800_000_200_000;
+  database.saveMeteredTurnCredential('user-1', {
+    username: 'old-user', apiKey: 'revoked-key', iceServers: null,
+    createdAt: now - 180_000, expiresAt: now + 3_000_000
+  });
+  const requests = [];
+  const service = createMeteredTurnService({
+    env: { METERED_SECRET_KEY: 'test-metered-secret' },
+    database,
+    now: () => now,
+    fetchImpl: async (url, { method }) => {
+      const key = url.searchParams.get('apiKey');
+      requests.push([method, key]);
+      if (method === 'POST') return response({ username: 'new-user', apiKey: 'new-key' });
+      return key === 'revoked-key' ? response({}, 404) : response(TURN_ICE_SERVERS);
+    }
+  });
+  const configs = await Promise.all([service.configForUser('user-1'), service.configForUser('user-1')]);
+  assert.ok(configs.every(config => config.turn.configured));
+  assert.deepEqual(requests, [['GET', 'revoked-key'], ['POST', null], ['GET', 'new-key']]);
+  assert.equal(database.records.get('user-1').api_key, 'new-key');
+  assert.equal(JSON.stringify(configs).includes('new-key'), false);
+  assert.equal((await service.configForUser('user-1')).turn.configured, true);
+  assert.equal(requests.length, 3);
+});
+
+test('Metered does not recreate a young key or replace a key for a transient upstream error', async () => {
+  const now = 1_800_000_200_000;
+  for (const [age, status] of [[60_000, 404], [180_000, 429], [180_000, 503]]) {
+    const database = mockDatabase();
+    database.saveMeteredTurnCredential('user-1', {
+      username: 'old-user', apiKey: 'saved-key', iceServers: null,
+      createdAt: now - age, expiresAt: now + 3_000_000
+    });
+    const methods = [];
+    const errors = [];
+    const service = createMeteredTurnService({
+      env: { METERED_SECRET_KEY: 'test-metered-secret' },
+      database,
+      now: () => now,
+      onConfigError: value => errors.push(value),
+      fetchImpl: async (_, { method }) => { methods.push(method); return response({}, status); }
+    });
+    assert.equal((await service.configForUser('user-1')).turn.configured, false);
+    assert.deepEqual(methods, ['GET']);
+    assert.match(errors[0], new RegExp('HTTP ' + status));
+    assert.equal(database.records.get('user-1').api_key, 'saved-key');
+  }
 });

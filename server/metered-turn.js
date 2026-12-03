@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 
 const CREDENTIAL_TTL_SECONDS = 24 * 60 * 60;
+const PROPAGATION_WINDOW_MS = 120_000;
 const DEFAULT_APP_NAME = 'minecord';
 const DEFAULT_STUN = 'stun:stun.relay.metered.ca:80';
 const METERED_HOST = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
@@ -8,6 +9,8 @@ const METERED_HOST = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i;
 class MeteredDiagnostic extends Error {
   constructor(stage, reason, status) {
     super(`Metered TURN ${stage}: ${reason}${status ? ` (HTTP ${status})` : ''}`);
+    this.stage = stage;
+    this.status = status;
   }
 }
 
@@ -50,7 +53,7 @@ function createMeteredTurnService({ env = process.env, database, fetchImpl = fet
   const appName = safeAppName(env.METERED_APP_NAME);
   const secretKey = String(env.METERED_SECRET_KEY || '').trim();
   const ttlSeconds = CREDENTIAL_TTL_SECONDS;
-  const pendingCredentials = new Map();
+  const pendingConfigs = new Map();
 
   // Check if Metered credentials are properly configured
   const isMeteredConfigured = Boolean(appName && secretKey);
@@ -137,35 +140,44 @@ function createMeteredTurnService({ env = process.env, database, fetchImpl = fet
         expiresAt: saved.expires_at
       };
     }
-    if (pendingCredentials.has(userId)) return pendingCredentials.get(userId);
-    const pending = createCredential(userId).finally(() => pendingCredentials.delete(userId));
-    pendingCredentials.set(userId, pending);
-    return pending;
+    return createCredential(userId);
   }
 
   async function configForUser(userId) {
     if (!isMeteredConfigured) return fallbackConfig(userId);
-    try {
-      return await meteredConfigForUser(userId);
-    } catch (error) {
+    const existing = pendingConfigs.get(userId);
+    if (existing) return existing;
+    const pending = meteredConfigForUser(userId).catch(error => {
       const reason = error instanceof MeteredDiagnostic ? error.message : 'Metered TURN credential storage or internal failure';
       onConfigError(`${reason}. Using fallback ICE configuration.`);
       const config = fallbackConfig(userId);
       config.warnings.unshift('The managed voice relay is temporarily unavailable.');
       return config;
-    }
+    }).finally(() => pendingConfigs.delete(userId));
+    pendingConfigs.set(userId, pending);
+    return pending;
   }
 
   async function meteredConfigForUser(userId) {
-    const credential = await ensureCredential(userId);
+    let credential = await ensureCredential(userId);
     if (!credential.iceServers) {
-      credential.iceServers = await fetchIceServers(credential.apiKey);
+      try {
+        credential.iceServers = await fetchIceServers(credential.apiKey);
+      } catch (error) {
+        // A revoked key can be rejected before its saved expiry. Replace it once,
+        // but do not churn through keys that are still within their propagation window.
+        if (!(error instanceof MeteredDiagnostic) || error.stage !== 'ICE lookup'
+          || ![401, 404].includes(error.status)
+          || now() - credential.createdAt < PROPAGATION_WINDOW_MS) throw error;
+        credential = await createCredential(userId);
+        credential.iceServers = await fetchIceServers(credential.apiKey);
+      }
       database.saveMeteredTurnCredential(userId, credential);
     }
     return {
       iceServers: credential.iceServers,
       turn: { configured: true, expiresAt: credential.expiresAt },
-      warnings: now() - credential.createdAt < 120_000
+      warnings: now() - credential.createdAt < PROPAGATION_WINDOW_MS
         ? ['New Metered TURN credentials can take up to 2 minutes to propagate.']
         : []
     };
