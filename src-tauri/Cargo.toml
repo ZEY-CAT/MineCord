@@ -1,6 +1,6 @@
 [package]
 name = "minecord-desktop"
-version = "1.0.2"
+version = "1.1.0"
 description = "MINECORD cross-platform desktop and mobile application"
 authors = ["MINECORD"]
 edition = "2021"

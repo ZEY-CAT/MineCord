@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const { startActivityMonitor } = require('./activity-monitor');
 const MineCordUpdater = require('./updater-bridge');
+const { waitForMineCord } = require('./startup');
 
 const configFile = path.join(__dirname, 'config.json');
 let savedServerUrl = '';
@@ -261,10 +262,28 @@ function createWindow() {
   });
   mainWindow = win;
 
-  if (!serverUrl) {
-    win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent('<h2>MINECORD server is not configured</h2><p>Set MINECORD_SERVER_URL or update desktop/config.json before building.</p>'));
-  } else {
-    win.loadURL(new URL('/app', serverUrl).toString());
+  const splash = path.join(__dirname, '../src-tauri/splash/index.html');
+  const startupStatus = message => {
+    if (win.isDestroyed()) return;
+    win.webContents.executeJavaScript(`window.showMinecordStartupStatus?.(${JSON.stringify(message)})`)
+      .catch(() => {});
+  };
+  // Load local branding first, even when the hosted service has gone idle.
+  void win.loadFile(splash).then(async () => {
+    if (!serverUrl) {
+      startupStatus('No MineCord server is configured for this build.');
+      return;
+    }
+    const ready = await waitForMineCord(serverUrl, {
+      cancelled: () => win.isDestroyed(),
+      onWaiting: startupStatus
+    });
+    if (ready && !win.isDestroyed()) await win.loadURL(new URL('/app', serverUrl).toString());
+  }).catch(() => {
+    startupStatus('MineCord could not open. Close and reopen the app to try again.');
+  });
+
+  if (serverUrl) {
     const previousStop = stopActivityMonitor?.();
     const monitor = startActivityMonitor(async activity => {
       await previousStop;

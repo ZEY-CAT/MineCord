@@ -40,3 +40,17 @@ test('release updater accepts only HTTPS endpoints when fully configured', () =>
     fs.rmSync(temporaryDirectory, { recursive: true, force: true });
   }
 });
+
+test('release updater accepts inline Tauri key content without exposing it on error', () => {
+  const settings = {
+    MINECORD_UPDATER_PUBKEY: 'configured-public-key',
+    MINECORD_UPDATER_ENDPOINT: 'https://updates.example.invalid/latest.json'
+  };
+  assert.equal(resolveUpdaterConfig({
+    ...settings,
+    TAURI_SIGNING_PRIVATE_KEY: Buffer.from('untrusted comment: minisign encrypted secret key\nfixture\n').toString('base64')
+  }).enabled, true);
+  const invalidKey = 'unused-invalid-inline-key';
+  assert.throws(() => resolveUpdaterConfig({ ...settings, TAURI_SIGNING_PRIVATE_KEY: invalidKey }),
+    error => /must contain a Tauri key/.test(error.message) && !error.message.includes(invalidKey));
+});

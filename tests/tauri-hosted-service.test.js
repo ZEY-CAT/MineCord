@@ -8,10 +8,18 @@ const tauri = JSON.parse(fs.readFileSync(path.join(root, 'src-tauri', 'tauri.con
 const capability = JSON.parse(fs.readFileSync(path.join(root, 'src-tauri', 'capabilities', 'default.json'), 'utf8'));
 const hostedOrigin = 'https://minecord-8vg2.onrender.com';
 
-test('Tauri desktop opens the same hosted service in development and release', () => {
-  assert.equal(tauri.build.devUrl, hostedOrigin);
-  assert.equal(tauri.app.windows.find(window => window.label === 'main').url, `${hostedOrigin}/app`);
-  assert.equal(new URL(tauri.build.devUrl).origin, new URL(tauri.app.windows[0].url).origin);
+test('Tauri shows its bundled splash and opens the official app only after readiness', () => {
+  assert.equal(tauri.build.devUrl, undefined);
+  assert.equal(tauri.build.frontendDist, 'splash');
+  assert.equal(tauri.app.windows.find(window => window.label === 'main').url, 'index.html');
+  const splash = fs.readFileSync(path.join(root, 'src-tauri', 'splash', 'index.html'), 'utf8');
+  assert.match(splash, /src="minecord-icon\.svg"/);
+  assert.match(splash, /Connecting to MineCord/);
+  const startup = fs.readFileSync(path.join(root, 'src-tauri', 'src', 'startup.rs'), 'utf8');
+  assert.ok(startup.includes(hostedOrigin + '/app'));
+  assert.match(startup, /redirect\(Policy::none\(\)\)/);
+  assert.match(startup, /status\.ok && status\.service == "minecord"/);
+  assert.match(startup, /ready\(&client, &health\)[\s\S]*window\.navigate\(app_url\.clone\(\)\)/);
 });
 
 test('Tauri remote APIs and native sign-in plugins are scoped to the official hosted origin', () => {

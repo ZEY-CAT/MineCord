@@ -2,25 +2,36 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>MineCord</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Starting MineCord</title>
   <style>
-    *{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#1e1f22;color:#f2f4f7;font:22px VT323,Consolas,monospace}
-    main{width:min(560px,90vw);padding:34px;border:1px solid #383a40;border-radius:12px;background:#25262a;text-align:center}
-    h1{margin:0 0 12px;color:#b9beff;font-size:44px}p{color:#b5bac1}#error{color:#ff858b;white-space:pre-wrap;overflow-wrap:anywhere}
+    * { box-sizing: border-box; }
+    html { color-scheme: dark; background: #151719; }
+    body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; color: #f3f5f4;
+      background: radial-gradient(ellipse at 50% 12%, #26342b, transparent 58%), #151719;
+      padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right))
+        max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+      font: 16px/1.5 system-ui, sans-serif; }
+    main { width: min(100%, 420px); text-align: center; }
+    img { display: block; margin: 0 auto; border-radius: 18px; }
+    h1 { margin: 14px 0 8px; font-size: clamp(30px, 8vw, 42px); letter-spacing: -.05em; }
+    p { margin: 0 auto; max-width: 34ch; color: #bccbc1; }
+    .pulse { height: 3px; width: 76px; margin: 24px auto 0; border-radius: 999px; background: #33483b; overflow: hidden; }
+    .pulse::after { content: ""; display: block; width: 30px; height: 100%; border-radius: inherit; background: #88dea5; animation: slide 1.3s ease-in-out infinite alternate; }
+    @keyframes slide { to { transform: translateX(46px); } }
+    @media (prefers-reduced-motion: reduce) { .pulse::after { animation: none; } }
   </style>
 </head>
 <body>
   <main>
     <img src="minecord-icon.svg" width="80" height="80" alt="">
     <h1>MineCord</h1>
-    <p id="message">Starting your private MineCord service…</p>
-    <p id="error" role="alert"></p>
+    <p id="message" role="status" aria-live="polite">Connecting to MineCord…</p>
+    <div class="pulse" aria-hidden="true"></div>
   </main>
   <script>
-    window.showMinecordStartupError = message => {
-      document.getElementById('message').textContent = 'MineCord could not start.';
-      document.getElementById('error').textContent = message;
+    window.showMinecordStartupStatus = function (message) {
+      document.getElementById('message').textContent = message;
     };
   </script>
 </body>

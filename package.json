@@ -1,6 +1,6 @@
 {
   "name": "minecraft-friends",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "private": true,
   "description": "Minecraft-themed private friends chat with accounts, servers, channels, DMs and WebRTC voice.",
   "main": "desktop/main.js",
@@ -49,6 +49,7 @@
     },
     "files": [
       "desktop/**",
+      "src-tauri/splash/**",
       "public/**",
       "package.json",
       "!desktop/**/*.map",
