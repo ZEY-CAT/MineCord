@@ -444,6 +444,18 @@ function loadState(legacyFile, fallback) {
       userIdToUsername.set(u.id, u.username);
     }
 
+    // Normalized rows own message bodies and membership. Keep edit metadata
+    // from the same transactional snapshot only when the author and body match.
+    const savedEdits = new Map();
+    for (const [scope, messages] of Object.entries(state.messages || {})) {
+      for (const message of Array.isArray(messages) ? messages : []) {
+        if (typeof message?.id === 'string' && Number.isSafeInteger(message.editedAt) && message.editedAt > 0) {
+          if (!savedEdits.has(scope)) savedEdits.set(scope, new Map());
+          savedEdits.get(scope).set(message.id, message);
+        }
+      }
+    }
+
     // Build conversation -> messages map
     const messagesByScope = new Map();
     for (const row of messageRows) {
@@ -460,11 +472,14 @@ function loadState(legacyFile, fallback) {
         messagesByScope.set(scope, []);
       }
 
+      const snapshot = savedEdits.get(scope)?.get(row.id);
       messagesByScope.get(scope).push({
         id: row.id,
         from: row.sender_username,
         text: row.text,
-        at: row.created_at
+        at: row.created_at,
+        ...(snapshot?.from === row.sender_username && snapshot.text === row.text
+          ? { editedAt: snapshot.editedAt } : {})
       });
     }
 

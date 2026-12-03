@@ -60,13 +60,26 @@
   const userBar = document.querySelector('.userBar');
   const profile = document.getElementById('profileBtn');
   if (userBar && profile) userBar.insertBefore(toggle, profile);
+  const mobileToggle = document.createElement('button');
+  mobileToggle.id = 'minecordCompanionMobileToggle';
+  mobileToggle.type = 'button';
+  mobileToggle.className = 'navItem';
+  mobileToggle.textContent = 'Companion Pets';
+  if (!overlayMode) document.querySelector('#sideDrawer .sidebarScroll')?.prepend(mobileToggle);
+  const toggles = [toggle, mobileToggle];
+  for (const button of toggles) {
+    button.setAttribute('aria-controls', 'minecordCompanionMenu');
+    button.setAttribute('aria-expanded', 'false');
+  }
+
 
   const widget = document.createElement('section');
   widget.id = 'minecordCompanion';
   widget.hidden = true;
   widget.setAttribute('aria-label', 'MineCord Companion');
   widget.innerHTML = `<div class="mc-pet-bubble" id="minecordPetBubble" role="status" aria-live="polite"></div><div class="mc-pet-card"><button class="mc-pet-art mc-pet-animation-idle" id="minecordPetArt" type="button" aria-label="Pet your companion"></button><span class="mc-pet-name" id="minecordPetName"></span></div><div id="minecordCompanionMenu" hidden><h3>Companion</h3><label class="mc-pet-field">Name<input id="minecordPetNameInput" type="text" maxlength="24" autocomplete="off"></label><label class="mc-pet-field">Appearance<select id="minecordPetSkin"><option value="slime">Moss Slime</option><option value="fox">Ember Fox</option><option value="bee">Honey Bee</option><option value="axolotl">Bubble Axolotl</option></select></label><label class="mc-pet-field">Animation<select id="minecordPetAnimation"><option value="idle">Idle</option><option value="walking">Walking</option><option value="sleeping">Sleeping</option><option value="happy">Happy</option><option value="excited">Excited</option><option value="playful">Playful</option></select></label><label><input id="minecordPetVisible" type="checkbox"> Show pet in MineCord</label><label><input id="minecordPetReactions" type="checkbox"> React to MineCord activity</label><label><input id="minecordPetAnimations" type="checkbox"> Enable animations</label><label id="minecordOverlayRow"><input id="minecordPetOverlay" type="checkbox"> Show small desktop pet</label><button id="minecordPetClose" type="button">Done</button></div>`;
-  document.body.append(widget);
+  const menu = widget.querySelector('#minecordCompanionMenu');
+  document.body.append(widget, menu);
 
   function storageKey() { return `minecord.companion.v1.${accountId}`; }
   function save() {
@@ -84,7 +97,7 @@
     render();
   }
   function setPosition() {
-    if (overlayMode) return;
+    if (overlayMode || widget.hidden) return;
     const maxX = Math.max(4, innerWidth - widget.offsetWidth - 8);
     const maxY = Math.max(4, innerHeight - widget.offsetHeight - 8);
     if (!Number.isFinite(preferences.x)) preferences.x = maxX - 18;
@@ -97,15 +110,20 @@
     widget.style.bottom = 'auto';
   }
   function render() {
-    widget.hidden = !preferences.enabled;
+    widget.hidden = overlayMode
+      ? !preferences.overlayEnabled
+      : !preferences.enabled && menu.hidden;
     document.getElementById('minecordPetName').textContent = preferences.name;
-    document.getElementById('minecordPetNameInput').value = preferences.name;
-    document.getElementById('minecordPetSkin').value = preferences.skin;
-    document.getElementById('minecordPetAnimation').value = preferences.animation;
-    document.getElementById('minecordPetVisible').checked = preferences.enabled;
-    document.getElementById('minecordPetReactions').checked = preferences.reactionsEnabled;
-    document.getElementById('minecordPetAnimations').checked = preferences.animationsEnabled;
-    document.getElementById('minecordPetOverlay').checked = preferences.overlayEnabled;
+    if (!overlayMode) {
+      const nameField = document.getElementById('minecordPetNameInput');
+      if (document.activeElement !== nameField) nameField.value = preferences.name;
+      document.getElementById('minecordPetSkin').value = preferences.skin;
+      document.getElementById('minecordPetAnimation').value = preferences.animation;
+      document.getElementById('minecordPetVisible').checked = preferences.enabled;
+      document.getElementById('minecordPetReactions').checked = preferences.reactionsEnabled;
+      document.getElementById('minecordPetAnimations').checked = preferences.animationsEnabled;
+      document.getElementById('minecordPetOverlay').checked = preferences.overlayEnabled;
+    }
     document.getElementById('minecordPetArt').innerHTML = petSvg(preferences.skin);
     document.getElementById('minecordPetArt').setAttribute('aria-label', `Pet ${preferences.name}`);
     const animation = temporaryAnimation || preferences.animation;
@@ -122,7 +140,7 @@
     bubbleTimer = setTimeout(() => node.classList.remove('is-visible'), 2300);
   }
   function react(kind) {
-    if (!preferences.enabled || !preferences.reactionsEnabled) return;
+    if (!(overlayMode ? preferences.overlayEnabled : preferences.enabled) || !preferences.reactionsEnabled) return;
     const choices = reactions[kind] || reactions.happy;
     const next = kind === 'missed' ? 'sleeping' : kind === 'invite' ? 'playful' : kind;
     temporaryAnimation = animations.includes(next) ? next : 'happy';
@@ -145,22 +163,33 @@
     return typeof friendsList !== 'undefined' && Array.isArray(friendsList) ? friendsList : [];
   }
 
-  toggle.addEventListener('click', () => {
-    const menu = document.getElementById('minecordCompanionMenu');
+  let lastToggle = toggle;
+  function openSettings(button) {
+    if (overlayMode) return;
+    lastToggle = button;
+    if (button === mobileToggle && typeof closeDrawer === 'function') closeDrawer('side');
     menu.hidden = !menu.hidden;
-    if (!menu.hidden) {
-      widget.hidden = false;
-      document.getElementById('minecordPetNameInput').focus();
-    } else if (!preferences.enabled && !preferences.overlayEnabled) {
-      widget.hidden = true;
-    }
-  });
-  document.getElementById('minecordPetClose').addEventListener('click', () => {
-    document.getElementById('minecordCompanionMenu').hidden = true;
-    if (!preferences.enabled && !preferences.overlayEnabled) widget.hidden = true;
+    for (const control of toggles) control.setAttribute('aria-expanded', String(!menu.hidden));
+    render();
+    if (!menu.hidden) document.getElementById('minecordPetNameInput').focus();
+  }
+  function closeSettings() {
+    menu.hidden = true;
+    for (const control of toggles) control.setAttribute('aria-expanded', 'false');
+    render();
+    if (lastToggle === mobileToggle && typeof openDrawer === 'function') openDrawer('side');
+    lastToggle.focus();
+  }
+  for (const button of toggles) button.addEventListener('click', () => openSettings(button));
+  document.getElementById('minecordPetClose').addEventListener('click', closeSettings);
+  menu.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeSettings(); }
   });
   document.getElementById('minecordPetNameInput').addEventListener('input', event => {
-    preferences.name = event.target.value.trim().slice(0, 24) || 'Sprout'; save(); render();
+    preferences.name = event.target.value.slice(0, 24).trim() || 'Sprout';
+    save();
+    document.getElementById('minecordPetName').textContent = preferences.name;
+    document.getElementById('minecordPetArt').setAttribute('aria-label', `Pet ${preferences.name}`);
   });
   document.getElementById('minecordPetSkin').addEventListener('change', event => { preferences.skin = event.target.value; save(); render(); });
   document.getElementById('minecordPetAnimation').addEventListener('change', event => { preferences.animation = event.target.value; temporaryAnimation = ''; save(); render(); });
@@ -170,15 +199,19 @@
   document.getElementById('minecordPetOverlay').addEventListener('change', async event => {
     const row = document.getElementById('minecordOverlayRow');
     if (!window.__TAURI__?.core?.invoke) { event.target.checked = false; return; }
+    const visible = event.target.checked;
+    event.target.disabled = true;
     try {
-      await window.__TAURI__.core.invoke('set_companion_overlay', { visible: event.target.checked });
-      preferences.overlayEnabled = event.target.checked;
+      await window.__TAURI__.core.invoke('set_companion_overlay', { visible });
+      preferences.overlayEnabled = visible;
       save();
     } catch (error) {
       event.target.checked = false;
       preferences.overlayEnabled = false;
       save();
       bubble(error?.message || 'Desktop pet is unavailable on this device.');
+    } finally {
+      event.target.disabled = false;
     }
     if (!window.__TAURI__ || /Android|iPhone|iPad/i.test(navigator.userAgent)) row.hidden = true;
   });
@@ -187,9 +220,9 @@
     clearTimeout(returnTimer); returnTimer = setTimeout(() => { temporaryAnimation = ''; render(); }, 1600);
   });
   document.getElementById('minecordPetArt').addEventListener('pointerdown', event => {
-    if (event.button !== 0) return;
+    if (overlayMode || event.button !== 0) return;
     dragging = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, x: preferences.x, y: preferences.y };
-    event.currentTarget.setPointerCapture(event.pointerId);
+    event.currentTarget.setPointerCapture?.(event.pointerId);
   });
   document.getElementById('minecordPetArt').addEventListener('pointermove', event => {
     if (!dragging || dragging.pointerId !== event.pointerId) return;
@@ -201,6 +234,7 @@
     if (!dragging || dragging.pointerId !== event.pointerId) return;
     dragging = null; save();
   });
+  document.getElementById('minecordPetArt').addEventListener('pointercancel', () => { dragging = null; });
   window.addEventListener('resize', setPosition, { passive: true });
   document.addEventListener('visibilitychange', render);
   window.addEventListener('minecord:pet-reaction', event => react(event.detail?.kind));
@@ -229,7 +263,7 @@
         if ([...incoming].some(name => !oldOnline.has(name) && friends.has(name))) announce('excited');
       }
       if (['message', 'dm', 'group_dm_message'].includes(message?.type)) {
-        const author = message.message?.sender || message.message?.from || message.from || message.sender;
+        const author = message.item?.from || message.message?.sender || message.message?.from || message.from || message.sender;
         if (author !== me?.username) announce('happy');
       }
       if (message?.type === 'incoming_call') announce('excited');
@@ -240,9 +274,7 @@
   }
 
   if (overlayMode) {
-    const menu = document.getElementById('minecordCompanionMenu');
     menu.remove(); toggle.remove();
-    widget.hidden = false;
     widget.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;display:grid;place-items:center;filter:none;';
     widget.querySelector('.mc-pet-card').style.cssText = 'border:0;background:transparent;filter:drop-shadow(0 3px 4px #0008);';
     widget.addEventListener('pointerdown', () => window.__TAURI__?.window?.getCurrentWindow?.().startDragging?.().catch?.(() => {}));
@@ -250,13 +282,11 @@
     channel?.addEventListener('message', event => {
       if (event.data?.type !== 'state') return;
       preferences = { ...defaults, ...event.data.state };
-      preferences.enabled = Boolean(preferences.enabled || preferences.overlayEnabled);
+      preferences.enabled = Boolean(preferences.overlayEnabled);
       accountId = event.data.state.accountId || accountId;
       render();
-      widget.hidden = false;
     });
     widget.addEventListener('click', () => channel?.postMessage({ type: 'reaction', kind: 'playful' }));
-    widget.hidden = false;
   } else {
     const row = document.getElementById('minecordOverlayRow');
     if (!window.__TAURI__?.core?.invoke || /Android|iPhone|iPad/i.test(navigator.userAgent)) row.hidden = true;

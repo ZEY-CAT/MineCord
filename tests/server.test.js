@@ -487,7 +487,15 @@ test('accounts, server permissions, DM history, unread state, and reconnects', {
     assert.equal(joined.server.id, serverId);
     const serverDelivery = waitFor(bobSocket, message => message.type === 'message' && message.scope === channelScope);
     aliceSocket.send(JSON.stringify({ type: 'message', scope: channelScope, text: 'channel message' }));
-    assert.equal((await serverDelivery).item.text, 'channel message');
+    const firstChannelMessage = (await serverDelivery).item;
+    assert.equal(firstChannelMessage.text, 'channel message');
+    const channelEdit = { type: 'edit_message', scope: channelScope, messageId: firstChannelMessage.id, text: 'edited channel message' };
+    const notOwner = await sendAndWait(bobSocket, channelEdit, message => message.type === 'error');
+    assert.match(notOwner.message, /own messages/);
+    const updateToBob = waitFor(bobSocket, message => message.type === 'message_edited' && message.messageId === firstChannelMessage.id);
+    const updateToAlice = await sendAndWait(aliceSocket, channelEdit, message => message.type === 'message_edited');
+    assert.equal((await updateToBob).text, 'edited channel message');
+    assert.ok(updateToAlice.editedAt);
 
     const friendRequest = waitFor(bobSocket, message => message.type === 'friend_request');
     aliceSocket.send(JSON.stringify({ type: 'friend_request', to: 'bob' }));
@@ -560,7 +568,11 @@ test('accounts, server permissions, DM history, unread state, and reconnects', {
 
     const delivered = waitFor(bobSocket, message => message.type === 'dm' && message.message.text === 'first DM');
     aliceSocket.send(JSON.stringify({ type: 'dm', to: 'bob', text: 'first DM' }));
-    assert.equal((await delivered).unread, 1);
+    const firstDm = await delivered;
+    assert.equal(firstDm.unread, 1);
+    const bobEdit = waitFor(bobSocket, m => m.type === 'message_edited' && m.messageId === firstDm.message.id);
+    await sendAndWait(aliceSocket, { type: 'edit_message', scope: 'dm:alice::bob', messageId: firstDm.message.id, text: 'corrected first DM' }, m => m.type === 'message_edited');
+    assert.equal((await bobEdit).text, 'corrected first DM');
     await closeSocket(bobSocket);
     bobSocket = null;
     aliceSocket.send(JSON.stringify({ type: 'dm', to: 'bob', text: 'second DM while offline' }));
@@ -579,7 +591,8 @@ test('accounts, server permissions, DM history, unread state, and reconnects', {
     assert.equal(bobReconnect.ready.dmUnread.alice, 2);
     assert.equal(bobReconnect.ready.dmLastMessages.alice.text, 'second DM while offline');
     const dmHistory = await sendAndWait(bobSocket, { type: 'dm_history', username: 'alice' }, message => message.type === 'dm_history');
-    assert.deepEqual(dmHistory.messages.map(message => message.text), ['first DM', 'second DM while offline']);
+    assert.deepEqual(dmHistory.messages.map(message => message.text), ['corrected first DM', 'second DM while offline']);
+    assert.ok(dmHistory.messages[0].editedAt);
     await sendAndWait(bobSocket, { type: 'dm_read', username: 'alice' }, message => message.type === 'dm_unread' && message.count === 0);
     await closeSocket(bobSocket);
     bobSocket = null;
@@ -1532,6 +1545,13 @@ test('group DM creation, membership, realtime messages, unread state, and persis
     assert.equal(sent.message.text, 'hello group');
     assert.equal((await bobMessage).message.text, 'hello group');
     assert.equal((await carolMessage).message.text, 'hello group');
+    const scope = 'gdm:' + group.id;
+    const request = { type: 'edit_message', scope, messageId: sent.message.id, text: 'hello build crew' };
+    const deniedEdit = await sendAndWait(dave.socket, request, m => m.type === 'error');
+    assert.match(deniedEdit.message, /not found/);
+    const carolEdit = waitFor(carol.socket, m => m.type === 'message_edited');
+    await sendAndWait(alice.socket, request, m => m.type === 'message_edited');
+    assert.equal((await carolEdit).text, 'hello build crew');
 
     const read = await sendAndWait(bob.socket, { type: 'group_dm_read', groupId: group.id }, message => message.type === 'group_dm_unread' && message.groupId === group.id);
     assert.equal(read.count, 0);
@@ -1565,7 +1585,7 @@ test('group DM creation, membership, realtime messages, unread state, and persis
     sockets.push(aliceReconnected.socket);
     const persisted = aliceReconnected.ready.groupDms.find(item => item.id === group.id);
     assert.ok(persisted, 'group conversations must survive reconnects');
-    assert.equal(aliceReconnected.ready.groupLastMessages[group.id]?.text, 'hello group');
+    assert.equal(aliceReconnected.ready.groupLastMessages[group.id]?.text, 'hello build crew');
   } finally {
     for (const socket of sockets) {
       try { await closeSocket(socket); } catch {}

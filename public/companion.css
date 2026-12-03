@@ -9,7 +9,7 @@
 .mc-pet-bubble{position:absolute;bottom:calc(100% + 7px);left:50%;max-width:210px;padding:7px 10px;border:1px solid #ffffff24;border-radius:12px;background:#fff;color:#282a31;font-size:12px;text-align:center;transform:translateX(-50%);opacity:0;pointer-events:none;transition:opacity .16s ease}
 .mc-pet-bubble::after{content:"";position:absolute;top:100%;left:calc(50% - 5px);border:5px solid transparent;border-top-color:#fff}
 .mc-pet-bubble.is-visible{opacity:1}
-#minecordCompanionMenu{position:absolute;right:0;bottom:calc(100% + 9px);width:244px;padding:14px;border:1px solid #ffffff20;border-radius:14px;background:#1e2028f7;color:#f2f3f5;box-shadow:0 12px 34px #0008;backdrop-filter:blur(14px)}
+#minecordCompanionMenu{position:fixed;z-index:1250;right:12px;bottom:max(12px,env(safe-area-inset-bottom));width:min(264px,calc(100vw - 24px));max-height:calc(100dvh - 28px);overflow:auto;overscroll-behavior:contain;padding:14px;border:1px solid #ffffff20;border-radius:14px;background:#1e2028f7;color:#f2f3f5;box-shadow:0 12px 34px #0008;backdrop-filter:blur(14px)}
 #minecordCompanionMenu h3{margin:0 0 10px;font-size:15px}
 #minecordCompanionMenu label{display:flex;align-items:center;gap:8px;margin:9px 0;color:#d8dbe2;font-size:12px}
 #minecordCompanionMenu label.mc-pet-field{display:block}
@@ -29,5 +29,5 @@
 @keyframes mc-pet-hop{50%{transform:translateY(-13px) scale(1.04)}}
 @keyframes mc-pet-excited{50%{transform:translateY(-7px) rotate(-5deg)}}
 @keyframes mc-pet-play{25%{transform:rotate(-10deg) translateY(-4px)}75%{transform:rotate(10deg) translateY(-4px)}}
-@media(max-width:600px){#minecordCompanion{width:126px}#minecordCompanionMenu{width:min(240px,calc(100vw - 40px))}.mc-pet-art{width:64px;height:64px}.mc-pet-card{min-height:110px}}
+@media(max-width:600px){#minecordCompanion{width:126px}#minecordCompanionMenu{width:min(264px,calc(100vw - 24px))}.mc-pet-art{width:64px;height:64px}.mc-pet-card{min-height:110px}}
 @media(prefers-reduced-motion:reduce){#minecordCompanion *{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition:none!important}}

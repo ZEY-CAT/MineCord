@@ -161,6 +161,7 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             src-tauri/target
+            !src-tauri/target/**/release/bundle/**
           key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('**/Cargo.lock') }}-${{ matrix.target }}
 
       - name: Install dependencies
@@ -183,6 +184,18 @@ jobs:
           echo "$APPLE_CERT_P12_BASE64" | base64 -d > cert.p12
           security import cert.p12 -k ~/Library/Keychains/login.keychain-db -P "$APPLE_CERT_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "$APPLE_CERT_PASSWORD" ~/Library/Keychains/login.keychain-db
+
+      - name: Clear restored macOS bundles before building
+        shell: bash
+        env:
+          RUST_TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          case "$RUST_TARGET" in
+            x86_64-apple-darwin|aarch64-apple-darwin) ;;
+            *) echo "Unsupported macOS target: $RUST_TARGET" >&2; exit 1 ;;
+          esac
+          rm -rf -- "src-tauri/target/$RUST_TARGET/release/bundle"
 
       - name: Build Tauri macOS
         env:
@@ -256,7 +269,6 @@ jobs:
           done
 
       - name: Package macOS app bundle
-        if: ${{ always() }}
         run: |
           set -e
           for app in src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app; do
@@ -269,7 +281,6 @@ jobs:
           done
 
       - name: Rename macOS artifacts for release
-        if: ${{ always() }}
         run: |
           set -e
           if [[ "${{ matrix.target }}" == aarch64* ]]; then

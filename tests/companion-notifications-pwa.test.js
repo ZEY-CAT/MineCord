@@ -20,7 +20,7 @@ test('MineCord Companion offers original pets, persistent preferences, and all r
   assert.match(script, /minecord:pet-reaction/);
   assert.match(script, /overlay-ready/);
   assert.match(script, /set_companion_overlay/);
-  assert.match(script, /if \(!menu\.hidden\) \{\s*widget\.hidden = false;/);
+  assert.match(script, /!preferences.enabled && menu.hidden/);
   assert.match(script, /typeof online !== 'undefined'/);
   assert.match(html, /src="\/companion\.js"/);
   assert.match(read('public/companion.html'), /companion\.js/);

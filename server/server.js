@@ -831,7 +831,7 @@ app.get('/api/calls/missed',requireAuth,(req,res)=>{
  res.set('Cache-Control','no-store').json({calls:data.missedCalls?.[req.minecordUser.id]||[]});
 });
 const GUIDELINES_REQUIRED_EVENTS=new Set([
- 'message','dm','group_dm_create','group_dm_message',
+ 'message','dm','group_dm_create','group_dm_message','edit_message',
  'voice_join','voice_signal','call_start','call_accept','call_invite','call_media','call_signal'
 ]);
 wss.on('connection',(ws,req)=>{const authenticated=authUser(req);if(!authenticated){ws.close(1008,'Sign in required.');return}const ban=bans.activeBan(data,authenticated);if(ban){ws.close(1008,bans.banMessage(ban));return}const username=authenticated.username;clients.set(ws,username);sendReady(ws,username);broadcastPresence();ws.on('message',raw=>{let m;try{m=JSON.parse(raw)}catch{return}if(!m||typeof m!=='object'||Array.isArray(m))return;if(m.type==='hello'){return sendReady(ws,username)}if(!username)return;const me=data.users[username];
@@ -853,6 +853,41 @@ if(m.type==='role_assign'){const s=data.servers.find(x=>x.id===clean(m.serverId,
 if(m.type==='server_member_kick'){const s=data.servers.find(x=>x.id===clean(m.serverId,80));if(!s||!s.members?.includes(username))return send(ws,{type:'error',message:'Server not found.'});if(!canServer(username,s,'kickMembers'))return send(ws,{type:'error',message:'You need the Kick Members permission to remove members.'});const target=clean(m.username,32);if(!s.members.includes(target))return send(ws,{type:'error',message:'That member is not in this server.'});if(target===s.owner)return send(ws,{type:'error',message:'The server owner cannot be kicked.'});if(target===username)return send(ws,{type:'error',message:'Use Leave Server to leave this server.'});s.members=s.members.filter(member=>member!==target);delete s.memberRoles?.[target];save();toUser(target,{type:'server_removed',serverId:s.id,reason:'You were removed from the server.'});toServerMembers(s.id,{type:'server_updated',server:s});return}
 if(m.type==='server_leave'){const s=data.servers.find(x=>x.id===clean(m.serverId,80));if(!s||!s.members?.includes(username))return send(ws,{type:'error',message:'Server not found.'});if(s.owner===username)return send(ws,{type:'error',message:'The owner cannot leave the server. Delete the server or transfer ownership first.'});s.members=s.members.filter(member=>member!==username);delete s.memberRoles?.[username];save();send(ws,{type:'server_removed',serverId:s.id,reason:'You left the server.'});toServerMembers(s.id,{type:'server_updated',server:s});return}
 if(m.type==='server_delete'){const s=data.servers.find(x=>x.id===clean(m.serverId,80));if(!s||!s.members?.includes(username))return send(ws,{type:'error',message:'Server not found.'});if(s.owner!==username&&data.users[username]?.id!==APP_OWNER_USER_ID)return send(ws,{type:'error',message:'Only the server owner can delete this server.'});const members=[...(s.members||[])];data.servers=data.servers.filter(server=>server.id!==s.id);for(const scope of Object.keys(data.messages))if(scope.startsWith(s.id+':'))delete data.messages[scope];for(const [code,inv] of Object.entries(data.invites))if(inv.serverId===s.id)delete data.invites[code];save();for(const member of members)toUser(member,{type:'server_removed',serverId:s.id,reason:'The server was deleted.'});return}
+if(m.type==='edit_message'){
+ const scope=clean(m.scope,120),messageId=clean(m.messageId,80);
+ const text=typeof m.text==='string'?m.text.trim():'';
+ if(!messageId||!text||text.length>2000)return send(ws,{type:'error',message:'Enter a message of 1–2,000 characters.'});
+ let recipients;
+ if(scope.startsWith('dm:')){
+  const names=scope.slice(3).split('::');
+  const peer=names.find(name=>name!==username);
+  if(names.length!==2||!names.includes(username)||!peer||scope!=='dm:'+pair(username,peer)||!canAccessDM(username,peer))
+    return send(ws,{type:'error',message:'Conversation not found.'});
+  recipients=[username,peer];
+ }else if(scope.startsWith('gdm:')){
+  const group=groupForUser(username,scope.slice(4));
+  if(!group||scope!=='gdm:'+group.id)return send(ws,{type:'error',message:'Conversation not found.'});
+  recipients=group.members;
+ }else{
+  const access=channelForUser(username,scope,'text');
+  if(!access)return send(ws,{type:'error',message:'Conversation not found.'});
+  recipients=access.server.members;
+ }
+ const original=(data.messages[scope]||[]).find(item=>item.id===messageId);
+ if(!original||original.from!==username)return send(ws,{type:'error',message:'You can only edit your own messages.'});
+ if(original.text===text)return;
+ const previousText=original.text,previousEditTime=original.editedAt;
+ original.text=text;
+ original.editedAt=Date.now();
+ try{save()}catch{
+  original.text=previousText;
+  if(previousEditTime===undefined)delete original.editedAt;else original.editedAt=previousEditTime;
+  return send(ws,{type:'error',message:'The edit could not be saved. Try again.'});
+ }
+ const updated={type:'message_edited',scope,messageId,text,editedAt:original.editedAt};
+ for(const member of new Set(recipients))toUser(member,updated);
+ return;
+}
 if(m.type==='delete_message'){const scope=clean(m.scope,120),messageId=clean(m.messageId,80),access=channelForUser(username,scope,'text');if(!access)return send(ws,{type:'error',message:'Channel not found.'});if(!canServer(username,access.server,'manageMessages'))return send(ws,{type:'error',message:'You need the Manage Messages permission to delete messages.'});const messages=data.messages[scope]||[],index=messages.findIndex(message=>message.id===messageId);if(index<0)return send(ws,{type:'error',message:'Message not found.'});messages.splice(index,1);save();toServerMembers(access.server.id,{type:'message_deleted',scope,messageId});return}
 if(m.type==='history'){const scope=clean(m.scope,120);if(!channelForUser(username,scope))return send(ws,{type:'error',message:'You do not have access to that channel.'});return send(ws,{type:'history',scope,messages:decorateMessages(data.messages[scope]||[])})}
 if(m.type==='message'){const scope=clean(m.scope,120),text=clean(m.text,2000);if(!scope||!text)return;if(!channelForUser(username,scope,'text'))return send(ws,{type:'error',message:'You do not have permission to post in that channel.'});const item={id:id('msg'),from:username,text,at:Date.now(),role:me.role||roles.ROLES.MEMBER};data.messages[scope]??=[];data.messages[scope].push(item);save();const serverId=scope.slice(0,scope.indexOf(':'));return toServerMembers(serverId,{type:'message',scope,item})}

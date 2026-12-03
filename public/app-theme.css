@@ -344,3 +344,13 @@ button:disabled { cursor: not-allowed; }
 .sidebarScroll > * { flex-shrink: 0; }
 .sidebarScroll .nav { overflow: visible; }
 .sidebarScroll:focus-visible { outline: 2px solid #9fe4af; outline-offset: -2px; }
+
+.msgEdit {
+  margin-left: 4px;
+  min-height: 26px;
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.msgEdited { margin-left: 6px; color: var(--muted); font-size: 11px; }
+.minecordMessageText { white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (pointer: coarse) { .msgEdit { min-height: 42px; } }
