@@ -33,6 +33,7 @@
     displayBusy: false,
     mediaWarning: '',
     acquiring: false,
+    mediaReady: null,
     mediaGeneration: 0,
     deviceBusy: false
   };
@@ -388,8 +389,56 @@
     }
   }
 
+  let rtcRefresh = null;
+  let rtcRefreshOwner = null;
+  let rtcRefreshAt = null;
+  let rtcRefreshAfter = 0;
+
+  async function refreshPrivateCallIce({ force = false } = {}) {
+    const owner = me?.username;
+    if (!owner) return;
+    if (rtcRefreshOwner !== owner) {
+      rtcRefresh = null;
+      rtcRefreshOwner = owner;
+      rtcRefreshAt = null;
+      rtcRefreshAfter = 0;
+    }
+    if (rtcRefresh) return rtcRefresh;
+    const now = Date.now();
+    if (force ? rtcRefreshAt !== null && now - rtcRefreshAt < 30000 : now < rtcRefreshAfter) return;
+    rtcRefreshAt = now;
+    rtcRefreshAfter = now + 30000;
+    const pending = (async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const response = await fetch('/api/rtc-config', { cache: 'no-store', signal: controller.signal });
+        if (!response.ok) return;
+        const config = await response.json();
+        if (me?.username !== owner || !Array.isArray(config.iceServers) || !config.iceServers.length) return;
+        rtcConfig = { ...rtcConfig, iceServers: config.iceServers };
+        rtcWarnings = Array.isArray(config.warnings) ? config.warnings : [];
+        const expiry = Number(config.turn?.expiresAt);
+        const expiryMs = expiry < 1e12 ? expiry * 1000 : expiry;
+        if (config.turn?.configured && expiryMs > Date.now() + 60000) rtcRefreshAfter = expiryMs - 60000;
+      } catch {
+        // Keep the last usable config when the app is offline or the lookup stalls.
+      } finally {
+        clearTimeout(timer);
+      }
+    })();
+    rtcRefresh = pending;
+    try { await pending; } finally { if (rtcRefresh === pending) rtcRefresh = null; }
+  }
+
   async function restartCallPeer(pc, user) {
-    if (!activeCall || !callPeers.has(user) || pc.signalingState !== 'stable') return;
+    if (!activeCall || callPeers.get(user) !== pc || pc.signalingState !== 'stable') return;
+    const callId = activeCall.id;
+    await refreshPrivateCallIce({ force: true });
+    if (activeCall?.id !== callId || callPeers.get(user) !== pc || pc.signalingState !== 'stable') return;
+    if (typeof pc.setConfiguration === 'function') {
+      pc.setConfiguration({ ...pc.getConfiguration(), iceServers: rtcConfig.iceServers });
+    }
     await createCallOffer(user, pc, { iceRestart: true });
   }
 
@@ -440,6 +489,12 @@
 
   async function callSignal(message) {
     if (!activeCall || message.callId !== activeCall.id || !message.from) return;
+    // Permission prompts may outlast the other participant's first offer.
+    const generation = callUi.mediaGeneration;
+    if (callUi.mediaReady) {
+      try { await callUi.mediaReady; } catch { return; }
+      if (generation !== callUi.mediaGeneration || message.callId !== activeCall?.id) return;
+    }
     const pc = await makeCallPeer(message.from, false);
     if (!pc) return;
     const data = message.data || {};
@@ -478,22 +533,26 @@
   async function startCall() {
     if (!activeCall || callUi.acquiring) return;
     const wantsVideo = isVideoCall();
+    const callId = activeCall.id;
+    const generation = callUi.mediaGeneration;
     callUi.acquiring = true;
     renderCallBar();
+    const mediaReady = Promise.all([acquireCallMedia(wantsVideo), refreshPrivateCallIce()]);
+    callUi.mediaReady = mediaReady;
     try {
-      await acquireCallMedia(wantsVideo);
+      await mediaReady;
     } catch (error) {
-      callUi.acquiring = false;
-      failCall(voiceErrorMessage(error));
+      if (activeCall?.id === callId && callUi.mediaGeneration === generation) {
+        failCall(voiceErrorMessage(error));
+      }
       return;
+    } finally {
+      if (callUi.mediaReady === mediaReady) {
+        callUi.mediaReady = null;
+        callUi.acquiring = false;
+      }
     }
-    callUi.acquiring = false;
-    if (!activeCall) {
-      if (voiceRoom) stopCallCamera();
-      else stopMic();
-      renderCallBar();
-      return;
-    }
+    if (activeCall?.id !== callId || callUi.mediaGeneration !== generation) return;
     startCallTimer();
     for (const user of activeCall.participants) {
       if (user !== me?.username) await makeCallPeer(user, shouldInitiatePeer(user));
@@ -522,6 +581,7 @@
     callUi.cameraEnabled = false;
     callUi.mediaWarning = '';
     callUi.acquiring = false;
+    callUi.mediaReady = null;
     callUi.mediaState = {};
     callUi.declinedReasons.clear();
     callUi.remoteStreams.clear();

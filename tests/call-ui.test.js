@@ -295,3 +295,74 @@ test('call relay diagnostics prefer the selected audio transport over a stale no
   assert.equal(route(stats),null);
   assert.match(html,/peer\.route=selectedCallRoute\(stats\)/);
 });
+
+test('early SDP waits for mobile media permission before creating or answering a peer', async () => {
+  const outbound = [];
+  const peers = new Map();
+  const audio = { kind: 'audio', readyState: 'live' };
+  const camera = { kind: 'video', readyState: 'live' };
+  let grant;
+  const getPermission = new Promise(resolve => { grant = resolve; });
+  const stream = { getTracks: () => [audio, camera] };
+  const context = {
+    window: {}, activeCall: { id: 'call-race', mediaType: 'video', participants: new Set(['zane', 'alex']) },
+    me: { username: 'zane' }, callPeers: peers, rtcConfig: { iceServers: [] }, rtcWarnings: [],
+    localStream: null, send: message => outbound.push(message), monitorPeer() {},
+    shouldInitiatePeer: () => false, AbortController, setTimeout, clearTimeout, console,
+    fetch: async () => ({ ok: true, json: async () => ({ iceServers: [{ urls: 'stun:example.invalid' }] }) }),
+    setRemoteDescription: async (pc, description) => { pc.remoteDescription = description; },
+    RTCPeerConnection: class {
+      constructor(config) { this.config = config; this.signalingState = 'stable'; this.tracks = []; }
+      addTrack(track) { this.tracks.push(track); }
+      async createAnswer() { return { type: 'answer', sdp: this.tracks.map(track => track.kind).join(',') }; }
+      async setLocalDescription(answer) { this.localDescription = answer; }
+    },
+    getPermission
+  };
+  const source = calls.slice(0, calls.lastIndexOf('  enhanceIncomingCall();'));
+  vm.runInNewContext(source
+    .replace('function renderCallBar() {', 'function unusedRenderCallBar() {')
+    .replace('function startCallTimer() {', 'function unusedStartCallTimer() {')
+    .replace('function sendCallMediaState() {', 'function unusedSendCallMediaState() {')
+    .replace('function refreshCallAudioDevices() {', 'function unusedRefreshCallAudioDevices() {')
+    .replace('function acquireCallMedia(wantsVideo) {', 'function unusedAcquireCallMedia(wantsVideo) {') +
+    'function renderCallBar(){} function startCallTimer(){} function sendCallMediaState(){} async function refreshCallAudioDevices(){}\n' +
+    'async function acquireCallMedia(){localStream=await getPermission;}\n' +
+    'Object.assign(window,{startCall,callSignal});})();', context);
+  const startup = context.window.startCall();
+  const signal = context.window.callSignal({callId:'call-race',from:'alex',data:{description:{type:'offer'}}});
+  assert.equal(peers.size, 0);
+  assert.equal(outbound.length, 0);
+  grant(stream);
+  await Promise.all([startup, signal]);
+  assert.equal(outbound[0].data.description.sdp, 'audio,video');
+  assert.equal(peers.get('alex').config.iceServers[0].urls, 'stun:example.invalid');
+});
+
+test('call ICE refresh deduplicates and renews before expiry without losing transport policy', async () => {
+  const now = 1800000000000;
+  let time = now;
+  let requests = 0;
+  class TestDate extends Date { static now() { return time; } }
+  const context = {
+    window: {}, me: { username: 'alice' }, Date: TestDate, AbortController, setTimeout, clearTimeout,
+    rtcConfig: { iceTransportPolicy: 'relay', iceServers: [] }, rtcWarnings: [],
+    fetch: async (_url, options) => {
+      requests += 1;
+      assert.equal(options.cache, 'no-store');
+      return { ok: true, json: async () => ({
+        iceServers: [{ urls: 'turn:example.invalid', username: 'fixture', credential: 'fixture-only' }],
+        turn: { configured: true, expiresAt: (time + 3600000) / 1000 }
+      }) };
+    }
+  };
+  const source = calls.slice(0, calls.lastIndexOf('  enhanceIncomingCall();'));
+  vm.runInNewContext(source + 'window.refreshPrivateCallIce=refreshPrivateCallIce;})();', context);
+  const refresh = context.window.refreshPrivateCallIce;
+  await Promise.all([refresh(), refresh()]);
+  assert.equal(requests, 1);
+  assert.equal(context.rtcConfig.iceTransportPolicy, 'relay');
+  time = now + 3590000;
+  await refresh();
+  assert.equal(requests, 2);
+});
