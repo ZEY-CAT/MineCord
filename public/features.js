@@ -91,14 +91,12 @@
   const nav = document.createElement('div');
   nav.className = 'nav';
   nav.innerHTML = '<div class="navItem" id="shopNav" role="button" tabindex="0"><svg class="uiIcon"><use href="#icon-shop"></use></svg> Shop</div>';
-  const sidePanel = document.querySelector('.side');
-  const sideUserBar = document.querySelector('.side .userBar');
-  if (sidePanel && sideUserBar) {
+  const sideScroll = $('sidebarScroll');
+  if (sideScroll) {
     const shopSection = document.createElement('div');
     shopSection.className = 'section';
     shopSection.textContent = 'SHOP';
-    sidePanel.insertBefore(shopSection, sideUserBar);
-    sidePanel.insertBefore(nav, sideUserBar);
+    sideScroll.append(shopSection, nav);
   } else {
     $('dms').insertAdjacentElement('afterend', nav);
   }

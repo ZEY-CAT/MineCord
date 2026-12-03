@@ -101,3 +101,21 @@ test('LIVE opens separately, returns to the same conversation, and Back restores
   assert.equal(get('worldsPage').hidden, true);
   assert.equal(c.currentDM, null);
 });
+
+test('desktop and mobile share a single scroll container, with account controls pinned', () => {
+  const desktopStart = html.indexOf('id="sidebarScroll"');
+  const accountBar = html.indexOf('class="userBar"', desktopStart);
+  assert.ok(desktopStart > 0 && accountBar > desktopStart);
+  const scrollable = html.slice(desktopStart, accountBar);
+  assert.match(scrollable, /tabindex="0" role="region"/);
+  for (const id of ['channels', 'dms', 'groupDms', 'friendList', 'worldsTabMy']) {
+    assert.ok(scrollable.includes('id="' + id + '"'));
+  }
+  assert.match(html, /class="side sidebarScroll"[^>]*aria-label="Mobile chat and server navigation"/);
+  const css = readFileSync(join(__dirname, '../public/app-theme.css'), 'utf8');
+  const features = readFileSync(join(__dirname, '../public/features.js'), 'utf8');
+  assert.match(css, /\.sidebarScroll\s*\{[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/);
+  assert.match(css, /\.sidebarScroll \.nav\s*\{\s*overflow:\s*visible;/);
+  assert.match(css, /\.userBar\s*\{\s*flex:\s*0 0 auto;/);
+  assert.match(features, /sideScroll\.append\(shopSection, nav\)/);
+});
