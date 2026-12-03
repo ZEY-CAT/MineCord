@@ -4,7 +4,6 @@
   "version": "../package.json",
   "identifier": "com.minecord.app",
   "build": {
-    "devUrl": "https://minecord-8vg2.onrender.com",
     "frontendDist": "splash",
     "beforeBuildCommand": "",
     "beforeDevCommand": ""
@@ -23,7 +22,7 @@
         "minWidth": 900,
         "minHeight": 600,
         "resizable": true,
-        "url": "https://minecord-8vg2.onrender.com/app"
+        "url": "index.html"
       }
     ]
   },

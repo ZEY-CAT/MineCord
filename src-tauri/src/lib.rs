@@ -1,3 +1,5 @@
+mod startup;
+
 #[cfg(not(target_os = "ios"))]
 use serde::Serialize;
 use tauri::Manager;
@@ -121,7 +123,12 @@ async fn install_update(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default();
+    let builder = tauri::Builder::default().setup(|app| {
+        if let Some(window) = app.get_webview_window("main") {
+            startup::wait_for_service(window);
+        }
+        Ok(())
+    });
 
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {

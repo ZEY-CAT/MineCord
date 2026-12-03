@@ -49,6 +49,7 @@
     },
     "files": [
       "desktop/**",
+      "src-tauri/splash/**",
       "public/**",
       "package.json",
       "!desktop/**/*.map",

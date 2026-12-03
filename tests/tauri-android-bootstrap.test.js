@@ -4,16 +4,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const root = path.resolve(__dirname, '..');
-const hostedOrigin = 'https://minecord-8vg2.onrender.com';
 
-test('desktop and Android start directly on the MineCord application route', () => {
+test('desktop and Android start from the same packaged branding screen', () => {
   const desktop = JSON.parse(fs.readFileSync(path.join(root, 'src-tauri', 'tauri.conf.json'), 'utf8'));
   const android = JSON.parse(fs.readFileSync(path.join(root, 'src-tauri', 'tauri.android.conf.json'), 'utf8'));
   const generated = JSON.parse(fs.readFileSync(path.join(root, 'src-tauri', 'gen', 'android', 'app', 'src', 'main', 'assets', 'tauri.conf.json'), 'utf8'));
 
-  assert.equal(desktop.app.windows.find(window => window.label === 'main').url, `${hostedOrigin}/app`);
-  assert.equal(android.app.windows.find(window => window.label === 'main').url, `${hostedOrigin}/app`);
-  assert.equal(generated.app.windows.find(window => window.label === 'main').url, `${hostedOrigin}/app`);
+  assert.equal(desktop.app.windows.find(window => window.label === 'main').url, 'index.html');
+  assert.equal(android.app.windows.find(window => window.label === 'main').url, 'index.html');
+  assert.equal(generated.app.windows.find(window => window.label === 'main').url, 'index.html');
+  assert.equal(generated.build.devUrl, undefined);
 });
 
 test('Android declares the universal flavor requested by Tauri APK builds', () => {
