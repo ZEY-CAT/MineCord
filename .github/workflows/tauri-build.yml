@@ -11,6 +11,11 @@ on:
         description: 'Release version (e.g., 1.0.1)'
         required: true
         type: string
+      signed_candidate:
+        description: Build signed desktop artifacts without publishing (main only)
+        required: false
+        type: boolean
+        default: false
       create_release:
         description: 'Create GitHub Release'
         required: false
@@ -21,7 +26,57 @@ permissions:
   contents: read
 
 jobs:
+  desktop-release-preflight:
+    name: Validate desktop release inputs
+    runs-on: ubuntu-latest
+    outputs:
+      signed: ${{ steps.validate.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - id: validate
+        env:
+          VERSION: ${{ inputs.version }}
+          SIGNED: ${{ inputs.signed_candidate || inputs.create_release }}
+          PUBLISH: ${{ inputs.create_release }}
+          MINECORD_UPDATER_PUBKEY: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.signed_candidate || inputs.create_release) && secrets.MINECORD_UPDATER_PUBKEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.signed_candidate || inputs.create_release) && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          MINECORD_UPDATER_ENDPOINT: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.signed_candidate || inputs.create_release) && secrets.MINECORD_UPDATER_ENDPOINT || '' }}
+        run: |
+          node - <<'NODE'
+          const assert = require('node:assert/strict');
+          const fs = require('node:fs');
+          const { spawnSync } = require('node:child_process');
+          const env = process.env;
+          if (env.GITHUB_EVENT_NAME === 'workflow_dispatch') {
+            assert(/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/.test(env.VERSION),
+              'Use a stable version such as 1.1.0.');
+            assert(env.VERSION === require('./package.json').version,
+              'Requested version must match package.json.');
+          }
+          const signed = env.SIGNED === 'true';
+          if (signed) {
+            assert(env.GITHUB_REF === 'refs/heads/main', 'Signed builds must be dispatched from main.');
+            const config = require('./scripts/tauri-updater-config').resolveUpdaterConfig(env);
+            assert(config.enabled, 'Configure desktop updater signing secrets before building.');
+            if (env.PUBLISH === 'true') {
+              assert(config.config.plugins.updater.endpoints[0] ===
+                'https://github.com/ZEY-CAT/MineCord/releases/latest/download/latest.json',
+                'Public builds must use the MineCord stable update feed.');
+              const tag = spawnSync('git', ['ls-remote', '--exit-code', '--tags', 'origin',
+                'refs/tags/v' + env.VERSION]);
+              assert(tag.status === 2, 'Release tag already exists or could not be verified.');
+            }
+          }
+          fs.appendFileSync(env.GITHUB_OUTPUT, 'signed=' + signed + '\n');
+          NODE
+
   windows-tauri:
+    needs: desktop-release-preflight
     name: Windows (Tauri)
     runs-on: windows-latest
     timeout-minutes: 30
@@ -50,7 +105,8 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             src-tauri/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+            !src-tauri/target/**/release/bundle/**
+          key: ${{ runner.os }}-cargo-clean-bundle-v1-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Install dependencies
         run: npm ci
@@ -63,9 +119,10 @@ jobs:
 
       - name: Build Tauri Windows
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          MINECORD_UPDATER_PUBKEY: ${{ secrets.MINECORD_UPDATER_PUBKEY }}
-          MINECORD_UPDATER_ENDPOINT: ${{ secrets.MINECORD_UPDATER_ENDPOINT }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ needs.desktop-release-preflight.outputs.signed == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ needs.desktop-release-preflight.outputs.signed == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          MINECORD_UPDATER_PUBKEY: ${{ needs.desktop-release-preflight.outputs.signed == 'true' && secrets.MINECORD_UPDATER_PUBKEY || '' }}
+          MINECORD_UPDATER_ENDPOINT: ${{ needs.desktop-release-preflight.outputs.signed == 'true' && secrets.MINECORD_UPDATER_ENDPOINT || '' }}
         run: npm run tauri:build
 
       - name: Verify Windows Tauri artifacts exist
@@ -84,12 +141,14 @@ jobs:
         shell: pwsh
 
       - name: Package Tauri Lite Edition ZIP
-        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\package-tauri-zip.ps1 -Version "${{ github.event.inputs.version || '1.0.2' }}"
+        run: |
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts\package-tauri-zip.ps1 -Version $version
 
 
       - name: Verify Tauri ZIP (no DLL)
         run: |
-          $version = "${{ github.event.inputs.version || '1.0.2' }}"
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
           $zipPath = "dist/MineCord-Tauri-Lite-v${version}-Windows-x64.zip"
           $tempDir = Join-Path $env:TEMP "verify_tauri_$([guid]::NewGuid())"
           New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
@@ -114,11 +173,13 @@ jobs:
           name: mincord-windows-tauri
           path: |
             src-tauri/target/**/bundle/nsis/*.exe
+            src-tauri/target/**/bundle/nsis/*.exe.sig
             dist/MineCord-Tauri-Lite-v*.zip
           retention-days: 7
           if-no-files-found: error
 
   macos:
+    needs: desktop-release-preflight
     name: macOS (Tauri)
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -199,9 +260,10 @@ jobs:
 
       - name: Build Tauri macOS
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          MINECORD_UPDATER_PUBKEY: ${{ secrets.MINECORD_UPDATER_PUBKEY }}
-          MINECORD_UPDATER_ENDPOINT: ${{ secrets.MINECORD_UPDATER_ENDPOINT }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ needs.desktop-release-preflight.outputs.signed == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ needs.desktop-release-preflight.outputs.signed == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          MINECORD_UPDATER_PUBKEY: ${{ needs.desktop-release-preflight.outputs.signed == 'true' && secrets.MINECORD_UPDATER_PUBKEY || '' }}
+          MINECORD_UPDATER_ENDPOINT: ${{ needs.desktop-release-preflight.outputs.signed == 'true' && secrets.MINECORD_UPDATER_ENDPOINT || '' }}
           APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
           APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -269,6 +331,8 @@ jobs:
           done
 
       - name: Package macOS app bundle
+        env:
+          SIGNED: ${{ needs.desktop-release-preflight.outputs.signed }}
         run: |
           set -e
           for app in src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app; do
@@ -276,7 +340,14 @@ jobs:
               echo "Packaging $app..."
               dir=$(dirname "$app")
               base=$(basename "$app")
-              (cd "$dir" && zip -ry "${base}.zip" "$base" && tar -czf "${base}.tar.gz" "$base")
+              (cd "$dir" && zip -ry "${base}.zip" "$base")
+              if [ "$SIGNED" = true ]; then
+                # Retain the exact archive produced and signed by Tauri.
+                test -s "$dir/${base}.tar.gz"
+                test -s "$dir/${base}.tar.gz.sig"
+              else
+                (cd "$dir" && tar -czf "${base}.tar.gz" "$base")
+              fi
             fi
           done
 
@@ -308,6 +379,9 @@ jobs:
               fi
               if [ -f "$dir/${base}.tar.gz" ] && [ "${base}.tar.gz" != "$target.app.tar.gz" ]; then
                 mv "$dir/${base}.tar.gz" "$dir/$target.app.tar.gz"
+                if [ -f "$dir/${base}.tar.gz.sig" ]; then
+                  mv "$dir/${base}.tar.gz.sig" "$dir/$target.app.tar.gz.sig"
+                fi
               fi
             fi
           done
@@ -320,10 +394,12 @@ jobs:
             src-tauri/target/**/release/bundle/dmg/*.dmg
             src-tauri/target/**/release/bundle/macos/*.zip
             src-tauri/target/**/release/bundle/macos/*.tar.gz
+            src-tauri/target/**/release/bundle/macos/*.tar.gz.sig
           retention-days: 7
           if-no-files-found: error
 
   linux:
+    needs: desktop-release-preflight
     name: Linux (Tauri)
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -365,7 +441,8 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             src-tauri/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+            !src-tauri/target/**/release/bundle/**
+          key: ${{ runner.os }}-cargo-clean-bundle-v1-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Install dependencies
         run: npm ci
@@ -378,9 +455,10 @@ jobs:
 
       - name: Build Tauri Linux
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          MINECORD_UPDATER_PUBKEY: ${{ secrets.MINECORD_UPDATER_PUBKEY }}
-          MINECORD_UPDATER_ENDPOINT: ${{ secrets.MINECORD_UPDATER_ENDPOINT }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ needs.desktop-release-preflight.outputs.signed == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ needs.desktop-release-preflight.outputs.signed == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          MINECORD_UPDATER_PUBKEY: ${{ needs.desktop-release-preflight.outputs.signed == 'true' && secrets.MINECORD_UPDATER_PUBKEY || '' }}
+          MINECORD_UPDATER_ENDPOINT: ${{ needs.desktop-release-preflight.outputs.signed == 'true' && secrets.MINECORD_UPDATER_ENDPOINT || '' }}
         run: npm run tauri:build
 
       - name: Verify Linux artifacts exist
@@ -405,6 +483,7 @@ jobs:
           name: mincord-linux
           path: |
             src-tauri/target/**/bundle/appimage/*.AppImage
+            src-tauri/target/**/bundle/appimage/*.AppImage.sig
             src-tauri/target/**/bundle/deb/*.deb
             src-tauri/target/**/bundle/rpm/*.rpm
           retention-days: 7
@@ -450,7 +529,8 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             src-tauri/target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+            !src-tauri/target/**/release/bundle/**
+          key: ${{ runner.os }}-cargo-clean-bundle-v1-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Install dependencies
         run: npm ci
@@ -580,9 +660,36 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  signed-update-feed:
+    name: Verify signed update artifacts
+    needs: [desktop-release-preflight, windows-tauri, macos, linux]
+    if: ${{ needs.desktop-release-preflight.outputs.signed == 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - uses: actions/download-artifact@v8
+        with:
+          path: release-assets
+          pattern: mincord-*
+          merge-multiple: false
+      - name: Assemble the signed Tauri feed
+        env:
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: node scripts/generate-manifest.js "$RELEASE_VERSION" "" release-assets latest.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: minecord-updater-feed
+          path: latest.json
+          if-no-files-found: error
+
   release:
     name: Publish GitHub Release
-    needs: [windows-tauri, macos, linux, android, web, eaglercraft-extension]
+    needs: [windows-tauri, macos, linux, android, web, eaglercraft-extension, signed-update-feed]
     if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.create_release }}
     runs-on: ubuntu-latest
     permissions:
@@ -592,7 +699,7 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           path: release-assets
-          merge-multiple: true
+          merge-multiple: false
 
       - name: Exclude Android debug APK from release assets
         run: find release-assets -type f -name '*-debug.apk' -delete
@@ -600,13 +707,15 @@ jobs:
       - name: List release assets
         run: find release-assets -type f -printf '%s %p\n' | sort -n
 
-      - name: Publish release
+      - name: Stage GitHub release as a draft
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ inputs.version }}
+          target_commitish: ${{ github.sha }}
           name: MINECORD v${{ inputs.version }}
           generate_release_notes: true
           fail_on_unmatched_files: false
+          draft: true
           files: |
             release-assets/**/*.exe
             release-assets/**/*.msi
@@ -617,3 +726,26 @@ jobs:
             release-assets/**/*.AppImage
             release-assets/**/*.deb
             release-assets/**/*.rpm
+            release-assets/**/*.sig
+            release-assets/minecord-updater-feed/latest.json
+
+      - name: Confirm required draft assets and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          gh release view "v$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --json isDraft,assets > draft.json
+          node - <<'NODE'
+          const assert = require('node:assert/strict');
+          const draft = require('./draft.json');
+          const feed = require('./release-assets/minecord-updater-feed/latest.json');
+          assert.equal(draft.isDraft, true, 'Release must still be a draft.');
+          const assets = new Set(draft.assets.filter(asset => asset.size > 0).map(asset => asset.name));
+          assert(assets.has('latest.json'), 'The draft is missing latest.json.');
+          for (const platform of Object.values(feed.platforms)) {
+            const name = decodeURIComponent(new URL(platform.url).pathname.split('/').pop());
+            assert(assets.has(name) && assets.has(name + '.sig'), 'Missing signed release asset: ' + name);
+          }
+          NODE
+          gh release edit "v$RELEASE_VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --latest
