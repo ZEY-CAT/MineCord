@@ -1,0 +1,10 @@
+.minecordQuestsNav{display:flex;width:100%;text-align:left;font:inherit;color:inherit;background:transparent;border:0}
+#minecordQuests{box-sizing:border-box;width:min(640px,calc(100vw - 28px));max-height:85dvh;overflow:auto;overscroll-behavior:contain;padding:20px;color:var(--text,#f4f4f7);background:var(--panel,#22242a);border:1px solid var(--line,#494c55);border-radius:14px}
+#minecordQuests::backdrop{background:#0009}
+#minecordQuests header{display:flex;justify-content:space-between;align-items:center;gap:14px}
+#minecordQuests h2,#minecordQuests h3{margin:0;overflow-wrap:anywhere}
+#minecordQuests button{font:inherit;padding:6px 12px}
+.minecordQuestList{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:10px}
+.minecordQuestList article{padding:12px;border:1px solid var(--line,#494c55);border-radius:10px;overflow-wrap:anywhere}
+.minecordQuestList img{display:block;aspect-ratio:16/9;width:100%;object-fit:cover;border-radius:6px;margin-bottom:10px}
+.minecordQuestList p{white-space:pre-wrap}

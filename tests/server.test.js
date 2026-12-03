@@ -2085,3 +2085,41 @@ test('public service status reports direct observations without claiming downstr
     await stopServer(running.child);
   }
 });
+
+test('a channel bot posts with distinct attribution and persists across a restart', { timeout: 30000 }, async () => {
+  const port = await availablePort();
+  let running = await startServer(port), userSocket;
+  try {
+    const cookie = await createAccount(running.origin, 'bot_channel_owner');
+    userSocket = (await openSocket(running.origin, cookie)).socket;
+    const { server } = await sendAndWait(userSocket, { type: 'create_server', name: 'Bot test server' }, m => m.type === 'server_created');
+    const channel = server.channels[0].id;
+    const created = await fetch(running.origin + '/api/developer/bots', {
+      method: 'POST', headers: { Cookie: cookie, Origin: running.origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Build Helper', serverId: server.id, channelId: channel })
+    });
+    assert.equal(created.status, 201);
+    const { token } = await created.json();
+    const received = waitFor(userSocket, msg => msg.type === 'message' && msg.item?.text === 'Build complete');
+    const sent = await fetch(running.origin + '/api/bot/messages', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ serverId: server.id, channelId: channel, text: 'Build complete' })
+    });
+    assert.equal(sent.status, 201);
+    const message = (await received).item;
+    assert.equal(message.botName, 'Build Helper');
+    assert.match(message.from, /^Bot_/);
+    await closeSocket(userSocket);
+    userSocket = null;
+    await stopServer(running.child);
+    running = await startServer(port);
+    userSocket = (await openSocket(running.origin, cookie)).socket;
+    const scope = server.id + ':' + channel;
+    const history = await sendAndWait(userSocket, { type: 'history', scope }, m => m.type === 'history' && m.scope === scope);
+    const saved = history.messages.find(item => item.id === message.id);
+    assert.equal(saved.botName, 'Build Helper');
+  } finally {
+    if (userSocket) await closeSocket(userSocket);
+    await stopServer(running.child);
+  }
+});

@@ -14,6 +14,39 @@
   const roleClass = role => `role-${labels[role] ? role : 'member'}`;
   const badge = role => `<span class="roleBadge ${roleClass(role)}">${esc(labels[role] || labels.member)}</span>`;
   const titleBadge = title => title ? ` <span class="cosmeticTitle">${esc(title)}</span>` : '';
+  const nitroTag = profile => profile?.cosmetics?.nitro === true ? ' <span class="shopNitroTag" title="MineCord Nitro">Nitro</span>' : '';
+  const publicLooks = {
+    decoration: { 'demo-decoration-aurora': 'aurora', 'demo-decoration-ember': 'ember' },
+    nameplate: { 'demo-nameplate-neon': 'neon', 'demo-nameplate-royal': 'royal' },
+    badge: { 'demo-badge-builder': 'builder', 'demo-badge-stargazer': 'stargazer' }
+  };
+  const look = (slot, key) => Object.hasOwn(publicLooks[slot], key) ? publicLooks[slot][key] : '';
+  const lookClass = (slot, key) => {
+    const value = look(slot, key);
+    return value ? ` cosmetic-${slot}-${value}` : '';
+  };
+  function cosmeticBadge(key) {
+    switch (look('badge', key)) {
+      case 'builder': return '<span class="shopProfileBadge builder" title="Builder Badge" aria-label="Builder Badge">◆</span>';
+      case 'stargazer': return '<span class="shopProfileBadge stargazer" title="Stargazer Badge" aria-label="Stargazer Badge">✦</span>';
+      default: return '';
+    }
+  }
+  function applyLook(element, slot, key) {
+    if (!element) return;
+    for (const name of Object.values(publicLooks[slot])) element.classList.toggle(`cosmetic-${slot}-${name}`, look(slot, key) === name);
+  }
+  function refreshMessageCosmetics(profile, container = $('messages')) {
+    if (!profile?.username || !container) return;
+    for (const message of container.querySelectorAll('[data-shop-author]')) {
+      if (message.dataset.shopAuthor !== profile.username) continue;
+      applyLook(message.querySelector('.avatar'), 'decoration', profile.cosmetics?.decoration);
+      applyLook(message.querySelector('.meta .name'), 'nameplate', profile.cosmetics?.nameplate);
+      const flair = message.querySelector('.messageCosmetics');
+      if (flair) flair.innerHTML = cosmeticBadge(profile.cosmetics?.badge) + titleBadge(profile.title) + nitroTag(profile);
+    }
+  }
+
   const presenceLabels = { online: 'Online', away: 'Away', dnd: 'Do Not Disturb', in_call: 'In Call', offline: 'Offline' };
   const presenceDotClass = status => presenceLabels[status] ? status : 'offline';
   const presenceLabel = status => presenceLabels[status] || presenceLabels.offline;
@@ -62,6 +95,23 @@
   style.textContent = `
     .roleBadge{display:inline-flex;align-items:center;border:1px solid #5865f2;border-radius:999px;padding:1px 7px;color:#cdd0ff;background:#292b48;font-size:10px;font-weight:700;line-height:1.5;white-space:nowrap}
     .cosmeticTitle{display:inline-block;border-radius:4px;padding:1px 6px;background:#3a3020;color:#ffe0a7;font-size:10px;font-weight:700;line-height:1.5}
+    .cosmetic-decoration-aurora{box-shadow:0 0 0 2px #54ddeb,0 0 10px #6576da}
+    .cosmetic-decoration-ember{box-shadow:0 0 0 2px #ff9a52,0 0 10px #b82f55}
+    .shopNitroTag{display:inline-block;border-radius:999px;padding:1px 6px;background:#512884;color:#f9e6ff;font-size:11px;font-weight:800;white-space:nowrap}
+    .cosmetic-nameplate-neon,.cosmetic-nameplate-royal{border-radius:5px;padding:1px 4px}
+    .cosmetic-nameplate-neon{background:#123a45;color:#bcfaff}
+    .cosmetic-nameplate-royal{background:#30204f;color:#f0ddff}
+    .shopProfileBadge{display:inline-flex;align-items:center;justify-content:center;flex:none;width:19px;height:19px;border:1px solid currentColor;border-radius:5px;font:700 13px/1 system-ui,sans-serif;margin-inline:4px 1px}
+    .shopProfileBadge.builder{background:#263a47;color:#dcf0ff}
+    .shopProfileBadge.stargazer{background:#30224e;color:#efddff}
+    .messageCosmetics{display:inline-flex;align-items:center;gap:3px}
+    .messageCosmetics:empty{display:none}
+    :root[data-cosmetic-theme="forest"]{--look-main:#12291f;--look-surface:#203b2b;--look-bubble:#243f30;--look-accent:#84dfa3}
+    :root[data-cosmetic-theme="midnight"]{--look-main:#101522;--look-surface:#202b46;--look-bubble:#26334e;--look-accent:#a6b8ef}
+    :root[data-cosmetic-theme] .app>.main{background:var(--look-main)}
+    :root[data-cosmetic-theme] :is(.app .rail,.app .side,.app .right,.app .top,.sideDrawer,.rightDrawer,.sideDrawer .side,.rightDrawer .right,.drawerHeader,.userBar,.composer){background:var(--look-surface)}
+    :root[data-cosmetic-theme] :is(.app .bubble,.app .composerBox){background:var(--look-bubble)}
+    :root[data-cosmetic-theme] .app .composerBox:focus-within{border-color:var(--look-accent)}
     .role-new_member{border-color:#60646c;color:#c2c6ce;background:#303238}.role-developer{border-color:#43b581;color:#93e4b5;background:#19382b}
     .role-moderator{border-color:#55a9ea;color:#9ad2ff;background:#183249}.role-administrator,.role-app_owner{border-color:#efaa56;color:#ffd09a;background:#3a2c1b}
     #shopModal{z-index:1210}#purchaseModal{z-index:1220}
@@ -117,7 +167,7 @@
   shopModal.className = 'modal featureModal hidden';
   shopModal.innerHTML = `
     <section class="card featureCard" role="dialog" aria-modal="true" aria-labelledby="shopTitle">
-      <header class="featureHead"><div><h2 id="shopTitle" style="margin:0">MineCord Shop</h2><div class="muted">Demo items only. Demo Credits have no real-world value.</div></div><button id="closeShop" aria-label="Close shop">Close</button></header>
+      <header class="featureHead"><div><h2 id="shopTitle" style="margin:0">MineCord Shop</h2><div class="muted">Demo items only. MineCreds have no real-world value.</div></div><button id="closeShop" aria-label="Close shop">Close</button></header>
       <div class="featureBody"><div id="shopStatus" class="muted" role="status">Loading shop…</div><button type="button" id="retryShop" class="hidden">Try again</button>
         <div id="shopContent" class="hidden"><div class="shopBalance"><svg class="shopCoin" aria-hidden="true"><use href="#icon-shop"></use></svg><div><b id="shopBalance"></b><div class="muted">TEST CURRENCY · NO REAL-WORLD VALUE</div></div></div>
           <div class="shopTabs" role="tablist"><button data-shop-tab="catalog" class="selected">Catalog</button><button data-shop-tab="inventory">My inventory</button><button data-shop-tab="transactions">Transactions</button></div>
@@ -131,7 +181,7 @@
   const purchaseModal = document.createElement('div');
   purchaseModal.id = 'purchaseModal';
   purchaseModal.className = 'modal featureModal hidden';
-  purchaseModal.innerHTML = `<section class="card" role="dialog" aria-modal="true" aria-labelledby="purchaseTitle"><h2 id="purchaseTitle">Confirm demo purchase</h2><p id="purchaseInfo"></p><p class="muted">This uses Demo Credits only. No real money, payment details, or real-world value are involved.</p><div class="row"><button id="cancelPurchase">Cancel</button><button id="confirmPurchase" class="primary">Confirm demo purchase</button></div><div id="purchaseStatus" class="muted" role="status"></div></section>`;
+  purchaseModal.innerHTML = `<section class="card" role="dialog" aria-modal="true" aria-labelledby="purchaseTitle"><h2 id="purchaseTitle">Confirm demo purchase</h2><p id="purchaseInfo"></p><p class="muted">This uses MineCreds only. No real money, payment details, or real-world value are involved.</p><div class="row"><button id="cancelPurchase">Cancel</button><button id="confirmPurchase" class="primary">Confirm demo purchase</button></div><div id="purchaseStatus" class="muted" role="status"></div></section>`;
   document.body.appendChild(purchaseModal);
 
 
@@ -191,15 +241,15 @@
       $('shopView').innerHTML = items.length ? `<div class="shopGrid">${items.map(item => {
         const entry = data.inventory.find(ownedEntry => ownedEntry.itemId === item.id);
         const action = entry
-          ? `<button class="secondary" data-equip="${esc(item.id)}" data-equipped="${entry.equipped}"${disabled}>${entry.equipped ? 'Unequip' : 'Equip'}</button>`
+          ? item.rebate ? '<span class="muted">Active permanently</span>' : `<button class="secondary" data-equip="${esc(item.id)}" data-equipped="${entry.equipped}"${disabled}>${entry.equipped ? 'Unequip' : 'Equip'}</button>`
           : `<button class="primary" data-buy="${esc(item.id)}"${disabled}>Preview &amp; buy</button>`;
-        return `<article class="shopItem"><div class="shopPreview" style="background:${safePreview(item.preview)}">${itemSvg}</div><div class="shopItemBody"><div class="demoTag">${entry ? 'OWNED COSMETIC' : 'DEMO COSMETIC'}</div><b>${esc(item.name)}</b><small class="muted">${esc(item.category)}</small><p class="muted">${esc(item.description)}</p><div class="row" style="justify-content:space-between;margin-top:auto"><span class="shopPrice">${item.price} ${esc(data.currency.name)}</span>${action}</div></div></article>`;
+        return `<article class="shopItem"><div class="shopPreview" style="background:${safePreview(item.preview)}">${itemSvg}</div><div class="shopItemBody"><div class="demoTag">${item.rebate ? (entry ? 'ACTIVE MEMBERSHIP' : 'PERMANENT MEMBERSHIP') : (entry ? 'OWNED COSMETIC' : 'DEMO COSMETIC')}</div><b>${esc(item.name)}</b><small class="muted">${esc(item.category)}</small><p class="muted">${esc(item.description)}</p><div class="row" style="justify-content:space-between;margin-top:auto"><span class="shopPrice">${item.price.toLocaleString()} ${esc(data.currency.name)}</span>${action}</div></div></article>`;
       }).join('')}</div>` : '<div class="empty">No demo items in this category.</div>';
     } else if (shopState.tab === 'inventory') {
-      $('shopView').innerHTML = data.inventory.length ? `<div class="shopRows">${data.inventory.map(entry => `<div class="shopRow"><div><b>${esc(entry.item?.name || entry.itemId)}</b><small>${esc(entry.item?.category || 'Cosmetic')} · ${entry.equipped ? 'Equipped' : 'Not equipped'}</small></div><button data-equip="${esc(entry.itemId)}" data-equipped="${entry.equipped}"${disabled}>${entry.equipped ? 'Unequip' : 'Equip'}</button></div>`).join('')}</div>` : '<div class="empty">Your inventory is empty. Demo purchases appear here.</div>';
+      $('shopView').innerHTML = data.inventory.length ? `<div class="shopRows">${data.inventory.map(entry => `<div class="shopRow"><div><b>${esc(entry.item?.name || entry.itemId)}</b><small>${esc(entry.item?.category || 'Cosmetic')} · ${entry.item?.rebate ? 'Active permanently' : entry.equipped ? 'Equipped' : 'Not equipped'}</small></div>${entry.item?.rebate ? '' : `<button data-equip="${esc(entry.itemId)}" data-equipped="${entry.equipped}"${disabled}>${entry.equipped ? 'Unequip' : 'Equip'}</button>`}</div>`).join('')}</div>` : '<div class="empty">Your inventory is empty. Demo purchases appear here.</div>';
     } else {
       const rows = data.transactions;
-      $('shopView').innerHTML = rows.length ? `<div class="shopRows">${rows.map(entry => `<div class="shopRow"><div><b>${entry.kind === 'demo_grant' ? 'One-time demo credit grant' : entry.kind === 'owner_purchase' ? `Owner purchase · ${esc(data.catalog.find(item => item.id === entry.itemId)?.name || entry.itemId)}` : `Demo purchase · ${esc(data.catalog.find(item => item.id === entry.itemId)?.name || entry.itemId)}`}</b><small>${new Date(entry.createdAt).toLocaleString()}</small></div><b>${entry.amount > 0 ? '+' : ''}${entry.amount} ${esc(data.currency.name)}</b></div>`).join('')}</div>` : '<div class="empty">No transactions yet.</div>';
+      $('shopView').innerHTML = rows.length ? `<div class="shopRows">${rows.map(entry => `<div class="shopRow"><div><b>${entry.kind === 'nitro_rebate' ? 'One-time MineCord Nitro rebate' : entry.itemId === 'minecord-nitro' ? 'MineCord Nitro purchase' : entry.kind === 'demo_grant' ? 'One-time MineCreds grant' : entry.kind === 'owner_purchase' ? `Owner purchase · ${esc(data.catalog.find(item => item.id === entry.itemId)?.name || entry.itemId)}` : `Demo purchase · ${esc(data.catalog.find(item => item.id === entry.itemId)?.name || entry.itemId)}`}</b><small>${new Date(entry.createdAt).toLocaleString()}</small></div><b>${entry.amount > 0 ? '+' : ''}${entry.amount} ${esc(data.currency.name)}</b></div>`).join('')}</div>` : '<div class="empty">No transactions yet.</div>';
     }
   }
   function beginShopAction() {
@@ -220,7 +270,14 @@
       const result = await fetchJson('/api/shop/equip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ itemId, equipped }) });
       if (accountId !== me?.id) return;
       shopState.data.inventory = result.inventory.map(entry => ({ ...entry, item: entry.item || shopState.data.catalog.find(item => item.id === entry.itemId) }));
-      if (me) me.title = result.title;
+      if (me) {
+        me.title = result.title;
+        me.cosmetics = result.cosmetics || ownInventoryLooks();
+        memberProfiles[me.username] = me;
+        refreshMessageCosmetics(me);
+        renderFriends();
+        renderPeople();
+      }
       renderUser();
       showShopStatus(equipped ? 'Cosmetic equipped.' : 'Cosmetic unequipped.');
     } catch (error) {
@@ -229,18 +286,25 @@
       endShopAction();
     }
   }
+  function ownInventoryLooks() {
+    const values = {};
+    for (const entry of shopState.data?.inventory || []) {
+      const slot = entry.item?.slot;
+      if (entry.equipped && Object.hasOwn(publicLooks, slot) && look(slot, entry.itemId)) values[slot] = entry.itemId;
+    }
+    return values;
+  }
   function applyEquippedCosmetics() {
-    if (!shopState.data) return;
-    const equipped = shopState.data.inventory.filter(entry => entry.equipped);
+    const equipped = (shopState.data?.inventory || []).filter(entry => entry.equipped);
+    const own = me?.cosmetics || ownInventoryLooks();
+    applyLook($('meAvatar'), 'decoration', own.decoration);
+    applyLook($('settingsAvatar'), 'decoration', own.decoration);
+    applyLook($('meName'), 'nameplate', own.nameplate);
     const ids = new Set(equipped.map(entry => entry.itemId));
-    $('meAvatar').style.boxShadow = ids.has('demo-decoration-aurora') ? '0 0 0 3px #54ddeb,0 0 12px #5865f2' : ids.has('demo-decoration-ember') ? '0 0 0 3px #ff9a52,0 0 12px #d83c63' : '';
-    $('meName').style.background = ids.has('demo-nameplate-neon') ? '#123a45' : ids.has('demo-nameplate-royal') ? '#30204f' : '';
-    $('meName').style.padding = ids.has('demo-nameplate-neon') || ids.has('demo-nameplate-royal') ? '3px 7px' : '';
-    $('meName').style.color = ids.has('demo-badge-stargazer') ? '#d8c7ff' : ids.has('demo-badge-builder') ? '#d7deea' : '';
     const root = document.documentElement;
     const theme = ids.has('demo-theme-forest') ? 'forest' : ids.has('demo-theme-midnight') ? 'midnight' : '';
     if (theme) {
-      root.style.setProperty('--blue', theme === 'forest' ? '#3b9b64' : '#829bdf');
+      root.style.setProperty('--blue', theme === 'forest' ? '#84dfa3' : '#a6b8ef');
       root.dataset.cosmeticTheme = theme;
     } else {
       root.style.removeProperty('--blue');
@@ -254,7 +318,14 @@
       cosmetics.style.marginTop = '8px';
       $('settingsAvatar')?.parentElement?.appendChild(cosmetics);
     }
-    const names = equipped.map(entry => shopState.data.catalog.find(item => item.id === entry.itemId)?.name).filter(Boolean);
+    let ownNitroTag = $('ownNitroTag');
+    if (!ownNitroTag && $('meName')) {
+      ownNitroTag = document.createElement('span');
+      ownNitroTag.id = 'ownNitroTag';
+      $('meName').after(ownNitroTag);
+    }
+    if (ownNitroTag) ownNitroTag.innerHTML = nitroTag(me);
+    const names = equipped.map(entry => shopState.data?.catalog.find(item => item.id === entry.itemId)?.name).filter(Boolean);
     cosmetics.textContent = names.length ? `Equipped cosmetics: ${names.join(', ')}` : 'No cosmetics equipped.';
   }
   function preparePurchase(itemId) {
@@ -262,9 +333,13 @@
     if (!item || shopState.busy || shopState.data.canPurchase === false) return;
     const key = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2)}_${Math.random().toString(36).slice(2)}`;
     shopState.selected = { item, key };
-    $('purchaseInfo').textContent = shopState.data.unlimitedCredits
-      ? `${item.name} is free for this owner account. You have unlimited Demo Credits.`
-      : `${item.name} costs ${item.price} Demo Credits. Your current balance is ${shopState.data.balance}.`;
+    $('purchaseInfo').textContent = item.rebate
+      ? `${item.name} costs ${item.price.toLocaleString()} MineCreds upfront, and returns ${item.rebate.toLocaleString()} MineCreds once. Your spendable balance for Nitro is ${shopState.data.balance.toLocaleString()}.`
+      : shopState.data.unlimitedCredits
+      ? `${item.name} is free for this owner account. You have unlimited MineCreds.`
+      : `${item.name} costs ${item.price} MineCreds. Your current balance is ${shopState.data.balance}.`;
+    $('purchaseTitle').textContent = item.rebate ? 'Activate MineCord Nitro' : 'Confirm demo purchase';
+    $('confirmPurchase').textContent = item.rebate ? 'Buy permanent Nitro' : 'Confirm demo purchase';
     $('purchaseStatus').textContent = '';
     show('purchaseModal');
   }
@@ -275,20 +350,25 @@
     const accountId = me?.id;
     $('confirmPurchase').disabled = true;
     $('cancelPurchase').disabled = true;
-    $('purchaseStatus').textContent = 'Processing demo purchase…';
+    $('purchaseStatus').textContent = 'Processing purchase…';
     try {
       const result = await fetchJson('/api/shop/purchase', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ itemId: item.id, idempotencyKey: key }) });
       if (accountId !== me?.id) return;
       const data = shopState.data;
       data.balance = result.balance;
       data.inventory = result.inventory || [...data.inventory, { itemId: item.id, item, equipped: false }];
-      if (result.transaction && !data.transactions.some(row => row.id === result.transaction.id)) {
-        data.transactions = [result.transaction, ...data.transactions].slice(0, 100);
+      const newTransactions = [result.rebate, result.transaction].filter(transaction => transaction && !data.transactions.some(row => row.id === transaction.id));
+      data.transactions = [...newTransactions, ...data.transactions].slice(0, 100);
+      if (item.rebate && me) {
+        me.cosmetics = { ...me.cosmetics, nitro: true };
+        memberProfiles[me.username] = me;
+        refreshMessageCosmetics(me);
+        renderUser();
       }
       shopState.selected = null;
       show('purchaseModal', false);
       shopState.tab = 'inventory';
-      showShopStatus('Demo cosmetic purchased and added to your inventory.');
+      showShopStatus(item.rebate ? 'MineCord Nitro is active permanently.' : 'Demo cosmetic purchased and added to your inventory.');
     } catch (error) {
       // A retry of this confirmation reuses its purchase key if the first response was lost.
       $('purchaseStatus').textContent = error.message;
@@ -367,10 +447,12 @@
       if (currentDM) renderDMHeader(currentDM);
     }
     if (message.type === 'ready' || message.type === 'presence' || message.type === 'presence_updated' || message.type === 'profile') renderOwnPresence();
-    if (message.type === 'friend_profile') {
+    if (message.type === 'friend_profile' && message.user) {
+      refreshMessageCosmetics(message.user);
       renderFriends();
       renderPeople();
     }
+    if (message.type === 'profile' && message.me) refreshMessageCosmetics(message.me);
     if (message.type === 'ready' || (message.type === 'profile' && me?.requiresGuidelines === false && shopState.data?.canPurchase === false)) {
       loadShop().catch(() => {});
     }
@@ -440,7 +522,7 @@
       row.tabIndex = 0;
       row.setAttribute('role', 'button');
       row.setAttribute('aria-label', `Open conversation with ${profile.displayName || username}, ${presenceLabel(status)}`);
-      row.innerHTML = `${presenceDot(status)}<span class="friendName">${esc(profile.displayName || username)}${titleBadge(profile.title)}</span><span class="friendState status-${presenceDotClass(status)}">${presenceLabel(status)}</span>`;
+      row.innerHTML = `${presenceDot(status)}<span class="friendName"><span class="shopDisplayName${lookClass('nameplate', profile.cosmetics?.nameplate)}">${esc(profile.displayName || username)}</span>${cosmeticBadge(profile.cosmetics?.badge)}${titleBadge(profile.title)}${nitroTag(profile)}</span><span class="friendState status-${presenceDotClass(status)}">${presenceLabel(status)}</span>`;
       row.addEventListener('click', () => openDM(username));
       row.addEventListener('keydown', event => {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -485,11 +567,14 @@
   addMessage = function (message) {
     const element = document.createElement('div');
     const profile = memberProfiles[message.from] || (message.from === me?.username ? me : { username: message.from, displayName: message.from });
+    const nameColor = /^#[0-9a-f]{6}$/i.test(profile.nameColor || '') ? profile.nameColor : '';
     element.className = 'msg';
+    element.dataset.shopAuthor = message.from || '';
     if (message.id) element.dataset.messageId = message.id;
     const when = new Date(message.at || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const canDelete = Boolean(message.id && currentChannel?.type === 'text' && currentServer && typeof currentServerPerms === 'function' && currentServerPerms().manageMessages);
-    element.innerHTML = `<div class="avatar">${avatar(profile)}</div><div class="msgBody"><div class="meta"><span class="name">${esc(profile.displayName || profile.username)}</span>${badge(message.role || profile.role)}<span class="time">${when}</span></div><div class="bubble">${esc(message.text || '')}${canDelete ? `<button type="button" class="msgDelete" onclick="deleteMessage('${esc(message.id)}')" title="Delete message" aria-label="Delete message" style="margin-left:8px;background:none;border:0;color:var(--muted);cursor:pointer;font-size:12px">Delete</button>` : ''}</div></div>`;
+    element.innerHTML = `<div class="avatar${lookClass('decoration', profile.cosmetics?.decoration)}">${avatar(profile)}</div><div class="msgBody"><div class="meta"><span class="name${lookClass('nameplate', profile.cosmetics?.nameplate)}">${esc(message.botName ? message.botName + ' (BOT)' : profile.displayName || profile.username)}</span>${badge(message.role || profile.role)}<span class="messageCosmetics">${cosmeticBadge(profile.cosmetics?.badge)}${titleBadge(profile.title)}${nitroTag(profile)}</span><span class="time">${when}</span></div><div class="bubble">${esc(message.text || '')}${canDelete ? `<button type="button" class="msgDelete" onclick="deleteMessage('${esc(message.id)}')" title="Delete message" aria-label="Delete message" style="margin-left:8px;background:none;border:0;color:var(--muted);cursor:pointer;font-size:12px">Delete</button>` : ''}</div></div>`;
+    if (nameColor) element.querySelector('.name').style.color = nameColor;
     $('messages').appendChild(element);
     $('messages').scrollTop = $('messages').scrollHeight;
   };
@@ -516,7 +601,7 @@
       roleBadge.style.marginTop = '8px';
       container.appendChild(roleBadge);
     }
-    roleBadge.innerHTML = badge(me?.role) + titleBadge(me?.title);
+    roleBadge.innerHTML = badge(me?.role) + cosmeticBadge((me?.cosmetics || ownInventoryLooks()).badge) + titleBadge(me?.title);
     renderOwnPresence();
     applyEquippedCosmetics();
   };
@@ -562,7 +647,7 @@
     const preview = $('mergePreview');
     const counts = summary.counts;
     preview.classList.remove('hidden');
-    preview.innerHTML = `<h4>Review account merge</h4><p><b>Keep account:</b> ${esc(summary.destination.username)} (${esc(summary.destination.displayName)})</p><p><b>Merge from:</b> ${esc(summary.source.username)} (${esc(summary.source.displayName)})</p><p>Messages: ${counts.messages}; direct messages: ${counts.dmMessages}; friends/requests: ${counts.friends}; server memberships: ${counts.serverMemberships}; linked identities: ${counts.linkedIdentities}; shop cosmetics: ${counts.shopItems}; Demo Credits: ${counts.demoCredits}; purchase records: ${counts.purchaseRecords}.</p><b>Conflict decisions</b><ul>${summary.decisions.map(decision => `<li>${esc(decision)}</li>`).join('')}</ul>${summary.conflicts.length ? `<p><b>Profile conflicts (destination values stay):</b></p><ul>${summary.conflicts.map(conflict => `<li>${esc(conflict.field)}: keep destination; source value ${esc(conflict.sourceValue)}</li>`).join('')}</ul>` : '<p>No profile conflicts found.</p>'}<p class="muted">This operation invalidates existing sessions, preserves both accounts’ supported data, and cannot be undone from the app.</p><button id="confirmMerge" class="danger">Permanently merge these accounts</button>`;
+    preview.innerHTML = `<h4>Review account merge</h4><p><b>Keep account:</b> ${esc(summary.destination.username)} (${esc(summary.destination.displayName)})</p><p><b>Merge from:</b> ${esc(summary.source.username)} (${esc(summary.source.displayName)})</p><p>Messages: ${counts.messages}; direct messages: ${counts.dmMessages}; friends/requests: ${counts.friends}; server memberships: ${counts.serverMemberships}; linked identities: ${counts.linkedIdentities}; shop cosmetics: ${counts.shopItems}; MineCreds: ${counts.demoCredits}; purchase records: ${counts.purchaseRecords}.</p><b>Conflict decisions</b><ul>${summary.decisions.map(decision => `<li>${esc(decision)}</li>`).join('')}</ul>${summary.conflicts.length ? `<p><b>Profile conflicts (destination values stay):</b></p><ul>${summary.conflicts.map(conflict => `<li>${esc(conflict.field)}: keep destination; source value ${esc(conflict.sourceValue)}</li>`).join('')}</ul>` : '<p>No profile conflicts found.</p>'}<p class="muted">This operation invalidates existing sessions, preserves both accounts’ supported data, and cannot be undone from the app.</p><button id="confirmMerge" class="danger">Permanently merge these accounts</button>`;
     $('confirmMerge').onclick = async () => {
       if (!confirm(`Permanently merge ${summary.source.username} into ${summary.destination.username}? This cannot be undone.`)) return;
       $('confirmMerge').disabled = true;
