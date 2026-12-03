@@ -192,6 +192,7 @@
     if (!response.ok || !result) throw new Error(result?.error || 'The request could not be completed. Try again.');
     return result;
   }
+  const isNitro = item => item?.id === 'minecord-nitro';
   const itemSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-user"></use></svg>';
   function safePreview(value) {
     return typeof value === 'string' && /^linear-gradient\([\w#%,. -]+\)$/.test(value) ? value : '#353840';
@@ -241,15 +242,15 @@
       $('shopView').innerHTML = items.length ? `<div class="shopGrid">${items.map(item => {
         const entry = data.inventory.find(ownedEntry => ownedEntry.itemId === item.id);
         const action = entry
-          ? item.rebate ? '<span class="muted">Active permanently</span>' : `<button class="secondary" data-equip="${esc(item.id)}" data-equipped="${entry.equipped}"${disabled}>${entry.equipped ? 'Unequip' : 'Equip'}</button>`
-          : `<button class="primary" data-buy="${esc(item.id)}"${disabled}>Preview &amp; buy</button>`;
-        return `<article class="shopItem"><div class="shopPreview" style="background:${safePreview(item.preview)}">${itemSvg}</div><div class="shopItemBody"><div class="demoTag">${item.rebate ? (entry ? 'ACTIVE MEMBERSHIP' : 'PERMANENT MEMBERSHIP') : (entry ? 'OWNED COSMETIC' : 'DEMO COSMETIC')}</div><b>${esc(item.name)}</b><small class="muted">${esc(item.category)}</small><p class="muted">${esc(item.description)}</p><div class="row" style="justify-content:space-between;margin-top:auto"><span class="shopPrice">${item.price.toLocaleString()} ${esc(data.currency.name)}</span>${action}</div></div></article>`;
+          ? isNitro(item) ? '<span class="muted">Active permanently</span>' : `<button class="secondary" data-equip="${esc(item.id)}" data-equipped="${entry.equipped}"${disabled}>${entry.equipped ? 'Unequip' : 'Equip'}</button>`
+          : `<button class="primary" data-buy="${esc(item.id)}"${disabled}>${item.freeClaim ? 'Claim free Nitro' : 'Preview &amp; buy'}</button>`;
+        return `<article class="shopItem"><div class="shopPreview" style="background:${safePreview(item.preview)}">${itemSvg}</div><div class="shopItemBody"><div class="demoTag">${isNitro(item) ? (entry ? 'ACTIVE MEMBERSHIP' : 'PERMANENT MEMBERSHIP') : (entry ? 'OWNED COSMETIC' : 'DEMO COSMETIC')}</div><b>${esc(item.name)}</b><small class="muted">${esc(item.category)}</small><p class="muted">${esc(item.description)}</p><div class="row" style="justify-content:space-between;margin-top:auto"><span class="shopPrice">${item.freeClaim ? 'Free' : `${item.price.toLocaleString()} ${esc(data.currency.name)}`}</span>${action}</div></div></article>`;
       }).join('')}</div>` : '<div class="empty">No demo items in this category.</div>';
     } else if (shopState.tab === 'inventory') {
-      $('shopView').innerHTML = data.inventory.length ? `<div class="shopRows">${data.inventory.map(entry => `<div class="shopRow"><div><b>${esc(entry.item?.name || entry.itemId)}</b><small>${esc(entry.item?.category || 'Cosmetic')} · ${entry.item?.rebate ? 'Active permanently' : entry.equipped ? 'Equipped' : 'Not equipped'}</small></div>${entry.item?.rebate ? '' : `<button data-equip="${esc(entry.itemId)}" data-equipped="${entry.equipped}"${disabled}>${entry.equipped ? 'Unequip' : 'Equip'}</button>`}</div>`).join('')}</div>` : '<div class="empty">Your inventory is empty. Demo purchases appear here.</div>';
+      $('shopView').innerHTML = data.inventory.length ? `<div class="shopRows">${data.inventory.map(entry => `<div class="shopRow"><div><b>${esc(entry.item?.name || entry.itemId)}</b><small>${esc(entry.item?.category || 'Cosmetic')} · ${isNitro(entry.item) ? 'Active permanently' : entry.equipped ? 'Equipped' : 'Not equipped'}</small></div>${isNitro(entry.item) ? '' : `<button data-equip="${esc(entry.itemId)}" data-equipped="${entry.equipped}"${disabled}>${entry.equipped ? 'Unequip' : 'Equip'}</button>`}</div>`).join('')}</div>` : '<div class="empty">Your inventory is empty. Demo purchases appear here.</div>';
     } else {
       const rows = data.transactions;
-      $('shopView').innerHTML = rows.length ? `<div class="shopRows">${rows.map(entry => `<div class="shopRow"><div><b>${entry.kind === 'nitro_rebate' ? 'One-time MineCord Nitro rebate' : entry.itemId === 'minecord-nitro' ? 'MineCord Nitro purchase' : entry.kind === 'demo_grant' ? 'One-time MineCreds grant' : entry.kind === 'owner_purchase' ? `Owner purchase · ${esc(data.catalog.find(item => item.id === entry.itemId)?.name || entry.itemId)}` : `Demo purchase · ${esc(data.catalog.find(item => item.id === entry.itemId)?.name || entry.itemId)}`}</b><small>${new Date(entry.createdAt).toLocaleString()}</small></div><b>${entry.amount > 0 ? '+' : ''}${entry.amount} ${esc(data.currency.name)}</b></div>`).join('')}</div>` : '<div class="empty">No transactions yet.</div>';
+      $('shopView').innerHTML = rows.length ? `<div class="shopRows">${rows.map(entry => `<div class="shopRow"><div><b>${entry.kind === 'nitro_rebate' ? 'One-time MineCord Nitro rebate' : entry.kind === 'nitro_free_claim' ? 'Free MineCord Nitro claim' : entry.itemId === 'minecord-nitro' ? 'MineCord Nitro purchase' : entry.kind === 'demo_grant' ? 'One-time MineCreds grant' : entry.kind === 'owner_purchase' ? `Owner purchase · ${esc(data.catalog.find(item => item.id === entry.itemId)?.name || entry.itemId)}` : `Demo purchase · ${esc(data.catalog.find(item => item.id === entry.itemId)?.name || entry.itemId)}`}</b><small>${new Date(entry.createdAt).toLocaleString()}</small></div><b>${entry.amount > 0 ? '+' : ''}${entry.amount} ${esc(data.currency.name)}</b></div>`).join('')}</div>` : '<div class="empty">No transactions yet.</div>';
     }
   }
   function beginShopAction() {
@@ -333,13 +334,15 @@
     if (!item || shopState.busy || shopState.data.canPurchase === false) return;
     const key = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2)}_${Math.random().toString(36).slice(2)}`;
     shopState.selected = { item, key };
-    $('purchaseInfo').textContent = item.rebate
+    $('purchaseInfo').textContent = item.freeClaim
+      ? 'Claim permanent MineCord Nitro for 0 MineCreds. This free offer does not include the purchase rebate.'
+      : isNitro(item)
       ? `${item.name} costs ${item.price.toLocaleString()} MineCreds upfront, and returns ${item.rebate.toLocaleString()} MineCreds once. Your spendable balance for Nitro is ${shopState.data.balance.toLocaleString()}.`
       : shopState.data.unlimitedCredits
       ? `${item.name} is free for this owner account. You have unlimited MineCreds.`
       : `${item.name} costs ${item.price} MineCreds. Your current balance is ${shopState.data.balance}.`;
-    $('purchaseTitle').textContent = item.rebate ? 'Activate MineCord Nitro' : 'Confirm demo purchase';
-    $('confirmPurchase').textContent = item.rebate ? 'Buy permanent Nitro' : 'Confirm demo purchase';
+    $('purchaseTitle').textContent = isNitro(item) ? 'Activate MineCord Nitro' : 'Confirm demo purchase';
+    $('confirmPurchase').textContent = item.freeClaim ? 'Claim free Nitro' : isNitro(item) ? 'Buy permanent Nitro' : 'Confirm demo purchase';
     $('purchaseStatus').textContent = '';
     show('purchaseModal');
   }
@@ -352,14 +355,14 @@
     $('cancelPurchase').disabled = true;
     $('purchaseStatus').textContent = 'Processing purchase…';
     try {
-      const result = await fetchJson('/api/shop/purchase', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ itemId: item.id, idempotencyKey: key }) });
+      const result = await fetchJson('/api/shop/purchase', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ itemId: item.id, idempotencyKey: key, freeClaim: item.freeClaim === true }) });
       if (accountId !== me?.id) return;
       const data = shopState.data;
       data.balance = result.balance;
       data.inventory = result.inventory || [...data.inventory, { itemId: item.id, item, equipped: false }];
       const newTransactions = [result.rebate, result.transaction].filter(transaction => transaction && !data.transactions.some(row => row.id === transaction.id));
       data.transactions = [...newTransactions, ...data.transactions].slice(0, 100);
-      if (item.rebate && me) {
+      if (isNitro(item) && me) {
         me.cosmetics = { ...me.cosmetics, nitro: true };
         memberProfiles[me.username] = me;
         refreshMessageCosmetics(me);
@@ -368,7 +371,7 @@
       shopState.selected = null;
       show('purchaseModal', false);
       shopState.tab = 'inventory';
-      showShopStatus(item.rebate ? 'MineCord Nitro is active permanently.' : 'Demo cosmetic purchased and added to your inventory.');
+      showShopStatus(isNitro(item) ? 'MineCord Nitro is active permanently.' : 'Demo cosmetic purchased and added to your inventory.');
     } catch (error) {
       // A retry of this confirmation reuses its purchase key if the first response was lost.
       $('purchaseStatus').textContent = error.message;

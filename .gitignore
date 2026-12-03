@@ -15,3 +15,6 @@ server/*.sqlite
 server/*.sqlite-*
 server/data.json
 DEV-LOGINS.json
+
+# Never publish the private Nitro claim list.
+nitro-free.json

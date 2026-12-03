@@ -1,0 +1,30 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { freeNitro, parseFreeNitro } = require('../server/nitro-free');
+
+test('free Nitro grants only exact case-insensitive usernames and fails closed on bad or oversized edits', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'minecord-free-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const filename = path.join(dir, 'nitro-free.json');
+  let now = 0;
+  const canClaim = freeNitro({ filename, now: () => now });
+  const user = { username: 'myfriend' };
+  assert.equal(canClaim(user), false);
+  fs.writeFileSync(filename, '\uFEFF{"usernames":["MyFriend"]}');
+  now += 3000;
+  assert.equal(canClaim(user), true);
+  assert.equal(canClaim({ username: 'myfriend2', displayName: 'myfriend' }), false);
+  assert.equal(canClaim({ ...user, isBot: true }), false);
+  fs.writeFileSync(filename, '{"usernames":["MyFriend","myfriend"]}');
+  now += 3000;
+  assert.equal(canClaim(user), false);
+  fs.writeFileSync(filename, '{"usernames":["MyFriend"]}' + ' '.repeat(16384));
+  now += 3000;
+  assert.equal(canClaim(user), false);
+  fs.writeFileSync(filename, '{"usernames":["MyFriend"]}');
+  assert.equal(freeNitro({ filename, blockedRoots: [dir] })(user), false);
+  assert.throws(() => parseFreeNitro({ usernames: ['*'] }));
+});

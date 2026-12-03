@@ -23,6 +23,7 @@ const accountLinks=require('./account-links');
 const accountMerge=require('./account-merge');
 const {mountDeveloperBots}=require('./developer-bots');
 const {trustedContacts,mountTrustedContacts}=require('./trusted-contacts');
+const {freeNitro}=require('./nitro-free');
 const {canChooseUsername,renameOnboardingUser}=require('./onboarding-username');
 const games=require('./games');
 const { updaterRoutes } = require('./updater-routes');
@@ -285,12 +286,13 @@ const communityServerContext={
 };
 const officialServer=officialServerRoutes(app,communityServerContext);
 const nitroServer=officialServerRoutes(app,communityServerContext,true);
+const hasFreeNitroOffer=freeNitro({blockedRoots:[path.resolve(__dirname,".."),PUBLIC]});
 function serverHasMember(server,username){return server?.id===NITRO_SERVER_ID?nitroServer.isMember(server,data.users[username]):Boolean(server?.members?.includes(username))}
 function serverVisibleMembers(server){return (server?.members||[]).filter(username=>serverHasMember(server,username))}
 function serverForMemberView(server){return server?.id===NITRO_SERVER_ID?nitroServer.memberView(server):server}
 
 updaterRoutes(app,{data,save,requireAuth,originAllowed,APP_OWNER_USER_ID});
-shopModule.shopRoutes(app,{data,save,requireAuth,originAllowed,createId:id,canOfferNitro:()=>trusted.nitroPingsEnabled()&&nitroServer.isConfigured(),canUseShop:user=>user.id===APP_OWNER_USER_ID||user.role!==roles.ROLES.NEW_MEMBER,hasUnlimitedCredits:user=>user.id===APP_OWNER_USER_ID||user.role===roles.ROLES.APP_OWNER,onCosmeticsChanged:user=>{for(const [client,viewer] of clients){if(viewer===user.username)send(client,{type:'profile',me:pub(user)});else if(isAcceptedFriend(viewer,user.username))send(client,{type:'friend_profile',user:pub(user,viewer)})}}});
+shopModule.shopRoutes(app,{data,save,requireAuth,originAllowed,createId:id,canOfferNitro:()=>trusted.nitroPingsEnabled()&&nitroServer.isConfigured(),canClaimFreeNitro:user=>nitroServer.isConfigured()&&hasFreeNitroOffer(user),canUseShop:user=>user.id===APP_OWNER_USER_ID||user.role!==roles.ROLES.NEW_MEMBER,hasUnlimitedCredits:user=>user.id===APP_OWNER_USER_ID||user.role===roles.ROLES.APP_OWNER,onCosmeticsChanged:user=>{for(const [client,viewer] of clients){if(viewer===user.username)send(client,{type:'profile',me:pub(user)});else if(isAcceptedFriend(viewer,user.username))send(client,{type:'friend_profile',user:pub(user,viewer)})}}});
 bans.banRoutes(app,{data,save,requireAuth,originAllowed,ownerUserId:APP_OWNER_USER_ID,createId:id,database,disconnectUser});
 const trusted=trustedContacts({data,ownerId:APP_OWNER_USER_ID,notify:toUser,
  hasNitro:userId=>shopModule.hasNitro(data,userId),

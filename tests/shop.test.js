@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { equippedCosmetics, hasNitro, shopRoutes } = require('../server/shop');
 
-function fixture({ data = {}, persist = () => {} } = {}) {
+function fixture({ data = {}, persist = () => {}, canClaimFreeNitro, canOfferNitro } = {}) {
   const routes = new Map();
   let writes = 0;
   const published = [];
@@ -18,6 +18,7 @@ function fixture({ data = {}, persist = () => {} } = {}) {
     createId: () => 'transaction-' + data.shop.transactions.length,
     canUseShop: user => user.role !== 'new_member',
     hasUnlimitedCredits: user => user.role === "app_owner",
+    canClaimFreeNitro, canOfferNitro,
     onCosmeticsChanged: user => published.push(user.id)
   });
   return {
@@ -167,4 +168,44 @@ test('Nitro save failure rolls back the entitlement, both transactions, and conf
   fail = false;
   assert.equal(f.run('POST', '/purchase', nitroBuyer, nitro).statusCode, 201);
   assert.equal(f.data.shop.balances[nitroBuyer.id], 6_000);
+});
+
+test('free Nitro is private, explicitly claimed, persisted once and never awards the paid rebate', () => {
+  const f = fixture({ canClaimFreeNitro: user => user.id === nitroBuyer.id, canOfferNitro: () => false });
+  const other = { id: 'member2', username: 'other', role: 'member' };
+  assert.equal(f.run('GET', '', other).payload.catalog.some(item => item.id === nitro.itemId), false);
+  assert.equal(f.run('GET', '', { ...nitroBuyer, role: 'new_member' }).payload.catalog.some(item => item.id === nitro.itemId), false);
+  const catalog = f.run('GET', '', nitroBuyer).payload.catalog.find(item => item.id === nitro.itemId);
+  assert.equal(catalog.price, 0);
+  assert.equal(catalog.freeClaim, true);
+  assert.equal(f.run('POST', '/purchase', nitroBuyer, nitro).statusCode, 409);
+  const claim = { ...nitro, freeClaim: true };
+  assert.equal(f.run('POST', '/purchase', other, claim).statusCode, 409);
+  assert.equal(f.run('POST', '/purchase', { ...nitroBuyer, role: 'new_member' }, claim).statusCode, 403);
+  const first = f.run('POST', '/purchase', nitroBuyer, claim);
+  assert.equal(first.statusCode, 201);
+  assert.equal(first.payload.balance, 1000);
+  assert.equal(first.payload.rebate, undefined);
+  assert.equal(first.payload.transaction.kind, 'nitro_free_claim');
+  assert.equal(first.payload.transaction.amount, 0);
+  assert.deepEqual(equippedCosmetics(f.data, nitroBuyer.id), { nitro: true });
+  assert.equal(f.run('POST', '/purchase', nitroBuyer, claim).payload.replayed, true);
+  assert.equal(f.run('POST', '/purchase', nitroBuyer, { ...claim, idempotencyKey: 'nitro-fixture-0002' }).statusCode, 409);
+  assert.deepEqual(f.data.shop.transactions.map(row => row.kind), ['demo_grant', 'demo_grant', 'nitro_free_claim']);
+  assert.deepEqual(f.published, [nitroBuyer.id]);
+  const restored = fixture({ data: structuredClone(f.data), canClaimFreeNitro: () => false });
+  assert.equal(restored.run('POST', '/purchase', nitroBuyer, claim).payload.replayed, true);
+  assert.equal(hasNitro(restored.data, nitroBuyer.id), true);
+});
+
+test('removal after preview cannot turn a free claim into a paid purchase', () => {
+  let eligible = true;
+  const f = fixture({ canClaimFreeNitro: () => eligible });
+  fundNitroBuyer(f, 20_000);
+  assert.equal(f.run('GET', '', nitroBuyer).payload.catalog.find(item => item.id === nitro.itemId).freeClaim, true);
+  eligible = false;
+  const response = f.run('POST', '/purchase', nitroBuyer, { ...nitro, freeClaim: true });
+  assert.equal(response.statusCode, 409);
+  assert.equal(f.data.shop.balances[nitroBuyer.id], 20_000);
+  assert.equal(hasNitro(f.data, nitroBuyer.id), false);
 });

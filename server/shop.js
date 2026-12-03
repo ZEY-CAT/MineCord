@@ -47,7 +47,7 @@ function equippedCosmetics(data, userId) {
   return result;
 }
 
-function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, canUseShop, hasUnlimitedCredits = () => false, canOfferNitro = () => true, onCosmeticsChanged, onTitleChanged }) {
+function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, canUseShop, hasUnlimitedCredits = () => false, canOfferNitro = () => true, canClaimFreeNitro = () => false, onCosmeticsChanged, onTitleChanged }) {
   initializeShop(data);
 
   function grantDemoCredits(user) {
@@ -91,12 +91,16 @@ function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, can
       grantDemoCredits(req.minecordUser);
       if (!persistShop(res, before)) return;
     }
+    const freeClaim = canPurchase && !hasNitro(data, userId) && canClaimFreeNitro(req.minecordUser);
+    const paidNitro = canOfferNitro();
     res.set('Cache-Control', 'no-store').json({
       currency: DEMO_CURRENCY,
       balance: data.shop.balances[userId] || 0,
       unlimitedCredits: hasUnlimitedCredits(req.minecordUser),
       canPurchase,
-      catalog: canOfferNitro() ? CATALOG : CATALOG.filter(item=>item.id !== NITRO_ITEM_ID),
+      catalog: CATALOG.flatMap(item => item.id !== NITRO_ITEM_ID ? [item] : freeClaim
+        ? [{ ...item, freeClaim: true, price: 0, rebate: 0, description: 'Your account can claim a permanent Nitro name tag and Nitro server access for free.' }]
+        : paidNitro || hasNitro(data, userId) ? [item] : []),
       inventory: inventoryFor(userId),
       transactions: data.shop.transactions.filter(entry => entry.userId === userId).slice(-100).reverse()
     });
@@ -112,16 +116,20 @@ function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, can
 
     const userId = req.minecordUser.id;
     const nitro = item.id === NITRO_ITEM_ID;
+    const freeClaim = req.body?.freeClaim === true;
+    if (freeClaim && !nitro) return res.status(400).json({ error: 'Only Nitro can be claimed for free.' });
     const idempotencyKey = `${userId}:${key}`;
     const priorId = data.shop.idempotency[idempotencyKey];
     if (priorId) {
       const prior = data.shop.transactions.find(entry => entry.id === priorId);
       if (!prior) return res.status(409).json({ error: 'The purchase key has already been used.' });
-      if (prior.itemId !== item.id) return res.status(409).json({ error: 'This purchase key was already used for a different item.' });
+      if (prior.itemId !== item.id || freeClaim !== (prior.kind === 'nitro_free_claim')) return res.status(409).json({ error: 'This purchase key was already used for a different offer.' });
       const rebate = nitro ? data.shop.transactions.find(entry => entry.kind === 'nitro_rebate' && entry.purchaseId === prior.id) : undefined;
       return res.json({ transaction: prior, rebate, balance: data.shop.balances[userId] || 0, inventory: inventoryFor(userId), unlimitedCredits: hasUnlimitedCredits(req.minecordUser), replayed: true });
     }
-    if (nitro && !canOfferNitro()) return res.status(409).json({ error: 'MineCord Nitro is not available yet.' });
+    if (freeClaim && !canClaimFreeNitro(req.minecordUser)) return res.status(409).json({ error: 'This free offer is no longer available. No MineCreds were spent.' });
+    if (nitro && !freeClaim && canClaimFreeNitro(req.minecordUser)) return res.status(409).json({ error: 'You can claim Nitro for free. Reopen the shop to see the free offer.' });
+    if (nitro && !freeClaim && !canOfferNitro()) return res.status(409).json({ error: 'MineCord Nitro is not available yet.' });
     if ((data.shop.inventory[userId] || []).some(entry => entry.itemId === item.id)) {
       return res.status(409).json({ error: 'You already own this item.' });
     }
@@ -131,7 +139,7 @@ function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, can
     if (!nitro) grantDemoCredits(req.minecordUser);
     const balance = data.shop.balances[userId] || 0;
     const unlimited = hasUnlimitedCredits(req.minecordUser);
-    const waivePrice = unlimited && !nitro;
+    const waivePrice = freeClaim || (unlimited && !nitro);
     if (!waivePrice && (!Number.isSafeInteger(balance) || balance < item.price)) {
       data.shop = before;
       return res.status(400).json({ error: 'Not enough MineCreds.' });
@@ -145,13 +153,13 @@ function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, can
       userId,
       itemId: item.id,
       amount: waivePrice ? 0 : -item.price,
-      kind: waivePrice ? 'owner_purchase' : 'purchase',
+      kind: freeClaim ? 'nitro_free_claim' : waivePrice ? 'owner_purchase' : 'purchase',
       idempotencyKey: key,
       createdAt: Date.now()
     };
     data.shop.transactions.push(transaction);
     let rebate;
-    if (nitro) {
+    if (nitro && !freeClaim) {
       rebate = {
         id: createId('txn'),
         userId,
@@ -168,7 +176,7 @@ function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, can
     data.shop.idempotency[idempotencyKey] = transaction.id;
     if (!persistShop(res, before)) return;
     if (nitro) onCosmeticsChanged?.(req.minecordUser);
-    res.status(201).json({ transaction, rebate, balance: data.shop.balances[userId], inventory: inventoryFor(userId), unlimitedCredits: unlimited, replayed: false });
+    res.status(201).json({ transaction, rebate, balance: data.shop.balances[userId] || 0, inventory: inventoryFor(userId), unlimitedCredits: unlimited, replayed: false });
   });
 
   app.post('/api/shop/equip', requireAuth, (req, res) => {
