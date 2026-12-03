@@ -1,4 +1,4 @@
-const CACHE_NAME = 'minecord-shell-v16';
+const CACHE_NAME = 'minecord-shell-v17';
 const SHELL = ['/app', '/app-theme.css', '/password-settings.js', '/manifest.json', '/calls.js', '/native-oauth.js', '/onboarding.js', '/mobile-layout.js', '/quests.js', '/quests.css', '/developer-bots.js', '/trusted-contacts.js', '/official-server.js', '/message-editing.js', '/companion.js', '/companion.css', '/companion.html', '/notifications.js', '/sw.js', '/edition.js', '/features.js', '/desktop-updater.js', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/minecord-icon.svg', '/icons/notification-badge.png'];
 
 self.addEventListener('install', event => {

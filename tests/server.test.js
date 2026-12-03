@@ -2074,7 +2074,9 @@ test('public service status reports direct observations without claiming downstr
     assert.match(await page.text(), /Service status/);
     const response = await fetch(running.origin + '/api/status');
     assert.equal(response.headers.get('cache-control'), 'no-store');
-    const { services } = await response.json();
+    const { services, voiceRelay, ...available } = await response.json();
+    assert.equal(voiceRelay, 'not_configured');
+    assert.equal(available.iceServers, undefined);
     const status = Object.fromEntries(services.map(service => [service.name, service.status]));
     assert.equal(status.Website, 'operational');
     assert.equal(status.Database, 'operational');

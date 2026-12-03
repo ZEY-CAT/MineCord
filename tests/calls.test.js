@@ -486,3 +486,61 @@ test('new members must agree before messaging or calling, and display name is op
     await removeTestDirectory(tempDir);
   }
 });
+
+test('app visibility aggregates across tabs and is visible only to accepted friends', { timeout: 30000 }, async () => {
+  const port = await availablePort();
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'minecord-app-presence-'));
+  const databaseFile = path.join(directory, 'minecord.sqlite');
+  initializeDatabase(databaseFile);
+  const sockets = [];
+  let running;
+  try {
+    running = await startServer(port, databaseFile);
+    const alice = 'presence_alice', bob = 'presence_bob', stranger = 'presence_stranger';
+    const aliceCookie = await createAccount(running.origin, alice);
+    const bobCookie = await createAccount(running.origin, bob);
+    const strangerCookie = await createAccount(running.origin, stranger);
+    const a = (await openSocket(running.origin, aliceCookie)).socket;
+    const b = (await openSocket(running.origin, bobCookie)).socket;
+    const other = (await openSocket(running.origin, strangerCookie)).socket;
+    sockets.push(a, b, other);
+    await befriend(running.origin, a, b, alice, bob);
+    const aSecond = (await openSocket(running.origin, aliceCookie)).socket;
+    sockets.push(aSecond);
+    const observed = (appPresence, presence) => waitFor(b, message =>
+      message.type === 'presence' && message.members?.[alice]?.appPresence === appPresence &&
+      message.members[alice].presence === presence);
+    const getReady = socket => sendAndWait(socket, { type: 'hello' }, message => message.type === 'ready');
+    const visibility = (socket, visible) => socket.send(JSON.stringify({ type: 'app_visibility', visible, url: 'never transmitted' }));
+
+    visibility(a, false);
+    assert.equal((await getReady(b)).members[alice].appPresence, 'foreground');
+    let next = observed('background', 'away');
+    visibility(aSecond, false);
+    const background = await next;
+    assert.doesNotMatch(JSON.stringify(background), /never transmitted/);
+    assert.equal((await getReady(other)).members[alice], undefined);
+
+    next = observed('foreground', 'online');
+    visibility(a, true);
+    await next;
+    next = observed('background', 'away');
+    await closeSocket(a);
+    await next;
+
+    next = observed('background', 'dnd');
+    aSecond.send(JSON.stringify({type:'presence_update', status:'dnd'}));
+    await next;
+    next = observed('off_app', 'offline');
+    aSecond.send(JSON.stringify({type:'presence_update', status:'offline'}));
+    await next;
+    visibility(aSecond, true);
+    assert.equal((await getReady(b)).members[alice].presence, 'offline');
+    await closeSocket(aSecond);
+    assert.equal((await getReady(b)).members[alice].appPresence, 'off_app');
+  } finally {
+    for (const socket of sockets) await closeSocket(socket);
+    if (running) await stopServer(running.child);
+    await removeTestDirectory(directory);
+  }
+});
