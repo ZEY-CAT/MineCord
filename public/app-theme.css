@@ -157,6 +157,92 @@ label { color: #bed0c2; }
   button { min-height: 42px; }
 }
 
+/* Soft surfaces for the app shell. Keep the existing responsive grid and drawers. */
+:root {
+  --shape-control: 12px;
+  --shape-panel: 18px;
+  --shape-dialog: 24px;
+  --surface-edge: #abceb01c;
+  --surface-shadow: 0 12px 28px #03080538;
+  --ease-ui: cubic-bezier(.2, .7, .2, 1);
+}
+
+button, input, select, textarea { border-radius: var(--shape-control); }
+button {
+  transition: background-color .18s var(--ease-ui), border-color .18s var(--ease-ui),
+    box-shadow .18s var(--ease-ui), transform .14s var(--ease-ui);
+}
+button:focus-visible, a:focus-visible, .navItem:focus-visible {
+  outline: 2px solid #9fe4af;
+  outline-offset: 2px;
+}
+button:disabled { cursor: not-allowed; }
+.serverIcon { border-radius: 16px; transition: background-color .18s var(--ease-ui), transform .18s var(--ease-ui); }
+.serverIcon:hover, .serverIcon.active { border-radius: 16px; }
+.navItem.active { box-shadow: inset 3px 0 #65ce83, inset 0 0 0 1px #9fe4af21; }
+.navItem, .friendRow, .person, .topTools button { border-radius: var(--shape-control); }
+.top { background: linear-gradient(115deg, #213327, #19271e 75%); }
+.main { background: linear-gradient(155deg, #17231b, #111a14 66%); }
+.bubble {
+  border-radius: 7px 17px 17px 17px;
+  background: #213027;
+  border-color: #9ebda517;
+}
+.composerBox {
+  border-radius: var(--shape-panel);
+  background: #1b2a20;
+  transition: border-color .18s var(--ease-ui), box-shadow .18s var(--ease-ui);
+}
+.composer input { border-radius: 0; box-shadow: none; }
+.card, .modalCard, .homeCard, .seasonalBanner {
+  border-radius: var(--shape-dialog);
+  border-color: var(--surface-edge);
+}
+.callBar, .callInviteCard, .incoming, .toast { border-radius: var(--shape-panel); }
+.login {
+  border-radius: 28px;
+  background: radial-gradient(ellipse at top left, #294133, transparent 60%), #18251d;
+  border-color: #aedbbb2e;
+}
+.sideDrawer, .rightDrawer { transition: transform .23s var(--ease-ui); }
+
+@media (min-width: 769px) {
+  .app {
+    --shell-inset: clamp(7px, 1vw, 12px);
+    gap: var(--shell-inset);
+  }
+  .rail, .app > .side, .app > .main, .app > .right {
+    min-height: 0;
+    border: 1px solid var(--surface-edge);
+    border-radius: var(--shape-panel);
+    box-shadow: var(--surface-shadow);
+  }
+  .sideHead, .rightHead { border-radius: calc(var(--shape-panel) - 1px) calc(var(--shape-panel) - 1px) 0 0; }
+  .app > .side .userBar {
+    margin-inline: 6px;
+    margin-bottom: 6px;
+    padding: 8px;
+    gap: 7px;
+    border: 1px solid var(--surface-edge);
+    border-radius: var(--shape-control);
+  }
+}
+
+@media (max-width: 768px) {
+  .rail .serverIcon, .rail .serverIcon:hover, .rail .serverIcon.active { border-radius: 13px; }
+  .sideDrawer { border-radius: 0 var(--shape-dialog) var(--shape-dialog) 0; }
+  .rightDrawer { border-radius: var(--shape-dialog) 0 0 var(--shape-dialog); }
+  .sideDrawer .drawerHeader { border-top-right-radius: var(--shape-dialog); }
+  .rightDrawer .drawerHeader { border-top-left-radius: var(--shape-dialog); }
+  .modal .card, .modalCard { border-radius: var(--shape-dialog); }
+  .drawerToggle, .drawerClose { min-height: 44px; min-width: 44px; }
+  #homePage .homeGrid, #homePage .featuredGrid { grid-template-columns: minmax(0, 1fr) !important; }
+}
+
+@media (hover: none) {
+  .serverIcon:hover { transform: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
 }
@@ -177,5 +263,16 @@ label { color: #bed0c2; }
     }
     .top .icon, .composer button { min-width: 44px; min-height: 44px; }
     .composer input { font-size: 16px; }
+  }
+}
+
+/* Add frame breathing room without replacing device safe-area padding. */
+@media (min-width: 769px) {
+  .app {
+    padding: var(--shell-inset);
+    padding: calc(var(--shell-inset) + env(safe-area-inset-top, 0px))
+      calc(var(--shell-inset) + env(safe-area-inset-right, 0px))
+      calc(var(--shell-inset) + env(safe-area-inset-bottom, 0px))
+      calc(var(--shell-inset) + env(safe-area-inset-left, 0px));
   }
 }
