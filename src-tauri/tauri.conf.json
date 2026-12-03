@@ -74,7 +74,7 @@
     },
     "android": {
       "minSdkVersion": 24,
-      "versionCode": 1001
+      "versionCode": 1100
     }
   },
   "plugins": {

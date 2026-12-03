@@ -48,6 +48,10 @@ function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, can
     });
   }
 
+  function inventoryFor(userId) {
+    return (data.shop.inventory[userId] || []).map(entry => ({ ...entry, item: CATALOG_BY_ID.get(entry.itemId) || null }));
+  }
+
   function persistShop(res, before) {
     try {
       save();
@@ -61,17 +65,20 @@ function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, can
   }
 
   app.get('/api/shop', requireAuth, (req, res) => {
-    const before = structuredClone(data.shop);
-    grantDemoCredits(req.minecordUser);
-    if (JSON.stringify(before) !== JSON.stringify(data.shop) && !persistShop(res, before)) return;
     const userId = req.minecordUser.id;
-    const inventory = data.shop.inventory[userId] || [];
-    res.json({
+    const canPurchase = canUseShop(req.minecordUser);
+    if (canPurchase && !data.shop.demoGrants[userId]) {
+      const before = structuredClone(data.shop);
+      grantDemoCredits(req.minecordUser);
+      if (!persistShop(res, before)) return;
+    }
+    res.set('Cache-Control', 'no-store').json({
       currency: DEMO_CURRENCY,
       balance: data.shop.balances[userId] || 0,
       unlimitedCredits: hasUnlimitedCredits(req.minecordUser),
+      canPurchase,
       catalog: CATALOG,
-      inventory: inventory.map(entry => ({ ...entry, item: CATALOG_BY_ID.get(entry.itemId) || null })),
+      inventory: inventoryFor(userId),
       transactions: data.shop.transactions.filter(entry => entry.userId === userId).slice(-100).reverse()
     });
   });
@@ -91,18 +98,22 @@ function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, can
       const prior = data.shop.transactions.find(entry => entry.id === priorId);
       if (!prior) return res.status(409).json({ error: 'The purchase key has already been used.' });
       if (prior.itemId !== item.id) return res.status(409).json({ error: 'This purchase key was already used for a different item.' });
-      return res.json({ transaction: prior, balance: data.shop.balances[userId] || 0, unlimitedCredits: hasUnlimitedCredits(req.minecordUser), replayed: true });
+      return res.json({ transaction: prior, balance: data.shop.balances[userId] || 0, inventory: inventoryFor(userId), unlimitedCredits: hasUnlimitedCredits(req.minecordUser), replayed: true });
     }
     if ((data.shop.inventory[userId] || []).some(entry => entry.itemId === item.id)) {
       return res.status(409).json({ error: 'You already own this item.' });
     }
+    // Direct purchase clients also get the one-time starting balance;
+    // complete it atomically with the first debit, not in a separate save.
+    const before = structuredClone(data.shop);
+    grantDemoCredits(req.minecordUser);
     const balance = data.shop.balances[userId] || 0;
     const unlimited = hasUnlimitedCredits(req.minecordUser);
     if (!unlimited && (!Number.isSafeInteger(balance) || balance < item.price)) {
+      data.shop = before;
       return res.status(400).json({ error: 'Not enough Demo Credits.' });
     }
 
-    const before = structuredClone(data.shop);
     if (!unlimited) data.shop.balances[userId] = balance - item.price;
     data.shop.inventory[userId] ||= [];
     data.shop.inventory[userId].push({ itemId: item.id, equipped: false, ownedAt: Date.now() });
@@ -118,7 +129,7 @@ function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, can
     data.shop.transactions.push(transaction);
     data.shop.idempotency[idempotencyKey] = transaction.id;
     if (!persistShop(res, before)) return;
-    res.status(201).json({ transaction, balance: data.shop.balances[userId], unlimitedCredits: unlimited, replayed: false });
+    res.status(201).json({ transaction, balance: data.shop.balances[userId], inventory: inventoryFor(userId), unlimitedCredits: unlimited, replayed: false });
   });
 
   app.post('/api/shop/equip', requireAuth, (req, res) => {
@@ -141,7 +152,7 @@ function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, can
     owned.equipped = equipped;
     if (!persistShop(res, before)) return;
     if (item.slot === 'title') onTitleChanged?.(req.minecordUser);
-    res.json({ inventory: data.shop.inventory[userId], title: equippedTitle(data, userId) });
+    res.json({ inventory: inventoryFor(userId), title: equippedTitle(data, userId) });
   });
 }
 

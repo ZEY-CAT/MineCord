@@ -12,7 +12,7 @@ on:
         required: true
         type: string
       signed_candidate:
-        description: Build signed desktop artifacts without publishing (main only)
+        description: Build signed desktop artifacts without publishing (trusted release candidate or main)
         required: false
         type: boolean
         default: false
@@ -43,9 +43,9 @@ jobs:
           VERSION: ${{ inputs.version }}
           SIGNED: ${{ inputs.signed_candidate || inputs.create_release }}
           PUBLISH: ${{ inputs.create_release }}
-          MINECORD_UPDATER_PUBKEY: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.signed_candidate || inputs.create_release) && secrets.MINECORD_UPDATER_PUBKEY || '' }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.signed_candidate || inputs.create_release) && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-          MINECORD_UPDATER_ENDPOINT: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.signed_candidate || inputs.create_release) && secrets.MINECORD_UPDATER_ENDPOINT || '' }}
+          MINECORD_UPDATER_PUBKEY: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'ZEY-CAT/MineCord' && ((github.ref == 'refs/heads/main' && (inputs.signed_candidate || inputs.create_release)) || (github.ref == 'refs/heads/dev/minecord-release-candidate' && inputs.signed_candidate && !inputs.create_release)) && secrets.MINECORD_UPDATER_PUBKEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'ZEY-CAT/MineCord' && ((github.ref == 'refs/heads/main' && (inputs.signed_candidate || inputs.create_release)) || (github.ref == 'refs/heads/dev/minecord-release-candidate' && inputs.signed_candidate && !inputs.create_release)) && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          MINECORD_UPDATER_ENDPOINT: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'ZEY-CAT/MineCord' && ((github.ref == 'refs/heads/main' && (inputs.signed_candidate || inputs.create_release)) || (github.ref == 'refs/heads/dev/minecord-release-candidate' && inputs.signed_candidate && !inputs.create_release)) && secrets.MINECORD_UPDATER_ENDPOINT || '' }}
         run: |
           node - <<'NODE'
           const assert = require('node:assert/strict');
@@ -60,7 +60,10 @@ jobs:
           }
           const signed = env.SIGNED === 'true';
           if (signed) {
-            assert(env.GITHUB_REF === 'refs/heads/main', 'Signed builds must be dispatched from main.');
+            assert.equal(env.GITHUB_REPOSITORY, 'ZEY-CAT/MineCord', 'Signed builds are restricted to the official repository.');
+            const candidate = env.GITHUB_REF === 'refs/heads/dev/minecord-release-candidate' && env.PUBLISH !== 'true';
+            assert(env.GITHUB_REF === 'refs/heads/main' || candidate,
+              'Signed builds require main or a non-publishing release candidate.');
             const config = require('./scripts/tauri-updater-config').resolveUpdaterConfig(env);
             assert(config.enabled, 'Configure desktop updater signing secrets before building.');
             if (env.PUBLISH === 'true') {

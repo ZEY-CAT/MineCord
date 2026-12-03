@@ -12,8 +12,8 @@ android {
         minSdk = 24
         targetSdk = 34
         manifestPlaceholders["applicationName"] = "android.app.Application"
-        versionCode = 1001
-        versionName = "1.0.2"
+        versionCode = 1100
+        versionName = "1.1.0"
         vectorDrawables.useSupportLibrary = true
     }
 

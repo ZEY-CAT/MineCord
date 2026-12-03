@@ -156,3 +156,31 @@ test('mobile browsers show private notifications through the active service work
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(notifications.length, 1, 'DND and messages sent by the account are silent');
 });
+
+test('native desktop pet restores saved opt-in only after account readiness, and mobile does not offer an overlay', async () => {
+  const script = read('public/companion.js');
+  const expanded = [];
+  const window = { __TAURI__: { core: { invoke: async (...args) => { expanded.push(args); } } } };
+  const navigator = { userAgent: 'MineCord Windows', maxTouchPoints: 0 };
+  const context = vm.createContext({ window, navigator, console, preferences: { overlayEnabled: true }, accountId: 'guest' });
+  const helpers = script.slice(script.indexOf('  function desktopOverlayAvailable()'), script.indexOf('  function load()'));
+  const run = value => vm.runInContext(helpers + '\n' + value, context);
+  await run('restoreDesktopOverlay()');
+  assert.equal(expanded.length, 0);
+  context.accountId = 'signed-in';
+  await run('restoreDesktopOverlay()');
+  assert.equal(expanded[0][0], 'set_companion_overlay');
+  assert.equal(expanded[0][1].visible, true);
+  context.preferences.overlayEnabled = false;
+  await run('restoreDesktopOverlay(true)');
+  assert.equal(expanded[1][1].visible, false);
+  context.preferences.overlayEnabled = true;
+  for (const [userAgent, maxTouchPoints] of [['Mozilla Android', 3], ['Mozilla iPhone', 3], ['Mozilla Macintosh', 5]]) {
+    Object.assign(navigator, { userAgent, maxTouchPoints });
+    assert.equal(run('desktopOverlayAvailable()'), false);
+    await run('restoreDesktopOverlay()');
+  }
+  assert.equal(expanded.length, 2);
+  assert.match(read('public/companion.css'), /#minecordOverlayRow\[hidden\][^{]*\{display:none!important\}/);
+  assert.match(script, /art\.querySelector\('svg'\)\.style\.animationPlayState/);
+});

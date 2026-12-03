@@ -22,7 +22,7 @@ production key without planning how existing clients will migrate to it.
    Linux AppImage. Check macOS Developer ID signing and notarization separately
    from the Tauri update signature. Android, Linux .deb/.rpm packages, the
    web app, and legacy Electron are not updated by this feed.
-4. For a production candidate, dispatch **Tauri Build & Release** on `main`
+4. For a production candidate, dispatch **Tauri Build & Release** on the trusted release candidate branch
    with **signed_candidate** checked and **create_release** unchecked. Download
    the resulting artifacts. The pipeline must produce the original installed
    packages and their `.sig` sidecars alongside a four-platform `latest.json`.
