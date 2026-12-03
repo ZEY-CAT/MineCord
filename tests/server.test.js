@@ -97,7 +97,7 @@ async function stopServer(child) {
   await exited;
 }
 
-async function createAccount(origin, username) {
+async function createAccount(origin, username, { onboard = true } = {}) {
   const response = await fetch(`${origin}/api/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: origin },
@@ -106,6 +106,14 @@ async function createAccount(origin, username) {
   assert.equal(response.status, 201);
   const cookie = response.headers.get('set-cookie')?.split(';', 1)[0];
   assert.ok(cookie);
+  if (onboard) {
+    const completed = await fetch(`${origin}/api/onboarding/complete`, {
+      method: 'POST',
+      headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ acceptedGuidelines: true })
+    });
+    assert.equal(completed.status, 200);
+  }
   return cookie;
 }
 
@@ -257,7 +265,7 @@ test('accounts, server permissions, DM history, unread state, and reconnects', {
     assert.equal(unauthorizedRtcConfig.status, 401);
     const unauthorizedRtcUsage = await fetch(`${running.origin}/api/rtc-usage`);
     assert.equal(unauthorizedRtcUsage.status, 401);
-    const aliceCookie = await createAccount(running.origin, 'alice');
+    const aliceCookie = await createAccount(running.origin, 'alice', { onboard: false });
     assert.ok(await loginAccount(running.origin, 'alice'));
     const rtcResponse = await fetch(`${running.origin}/api/rtc-config`, { headers: { Cookie: aliceCookie } });
     assert.equal(rtcResponse.headers.get('cache-control'), 'no-store');
@@ -267,7 +275,7 @@ test('accounts, server permissions, DM history, unread state, and reconnects', {
     assert.match(rtcConfig.warnings.join(' '), /TURN relay is not configured/);
     const usageWithoutMetered = await fetch(`${running.origin}/api/rtc-usage`, { headers: { Cookie: aliceCookie } });
     assert.equal(usageWithoutMetered.status, 503);
-    let bobCookie = await createAccount(running.origin, 'bob');
+    let bobCookie = await createAccount(running.origin, 'bob', { onboard: false });
     const aliceProfileResponse = await fetch(`${running.origin}/api/auth/me`, { headers: { Cookie: aliceCookie } });
     const aliceProfile = await aliceProfileResponse.json();
     assert.equal(aliceProfile.user.role, 'new_member');
@@ -582,7 +590,7 @@ test('accounts, server permissions, DM history, unread state, and reconnects', {
     bobSocket = bobAgain.socket;
     assert.ok(bobAgain.ready.dmPeers.includes('alice'));
     assert.equal(bobAgain.ready.dmUnread.alice, undefined);
-    const charlieCookie = await createAccount(running.origin, 'charlie');
+    const charlieCookie = await createAccount(running.origin, 'charlie', { onboard: false });
     const charlie = await openSocket(running.origin, charlieCookie);
     charlieSocket = charlie.socket;
     assert.deepEqual(charlie.ready.servers, []);

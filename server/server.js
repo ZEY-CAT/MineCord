@@ -98,7 +98,7 @@ function validRtcSignal(signal){
  return false;
 }
 function toServerMembers(serverId,message){const members=new Set(data.servers.find(item=>item.id===serverId)?.members||[]);for(const [client,username] of clients)if(members.has(username))send(client,message)}
-function pub(u,viewer=u.username){return {id:u.id,username:u.username,displayName:u.displayName,avatar:u.avatar||'',title:shopModule.equippedTitle(data,u.id),minecraft:u.minecraft||null,activity:activityPresenceFor(u.username,viewer),showGameActivity:u.showGameActivity===true,presence:presenceFor(u.username),manualPresence:manualPresenceFor(u.username),oauth:u.oauth?{provider:u.oauth.provider}:null,role:u.id===APP_OWNER_USER_ID?roles.ROLES.APP_OWNER:u.role||roles.ROLES.MEMBER,roleLabel:roles.ROLE_LABELS[u.id===APP_OWNER_USER_ID?roles.ROLES.APP_OWNER:u.role]||roles.ROLE_LABELS.member,onboardingCompletedAt:u.onboardingCompletedAt||null,createdAt:u.createdAt}}
+function pub(u,viewer=u.username){return {id:u.id,username:u.username,displayName:u.displayName,avatar:u.avatar||'',title:shopModule.equippedTitle(data,u.id),minecraft:u.minecraft||null,activity:activityPresenceFor(u.username,viewer),showGameActivity:u.showGameActivity===true,presence:presenceFor(u.username),manualPresence:manualPresenceFor(u.username),oauth:u.oauth?{provider:u.oauth.provider}:null,role:u.id===APP_OWNER_USER_ID?roles.ROLES.APP_OWNER:u.role||roles.ROLES.MEMBER,roleLabel:roles.ROLE_LABELS[u.id===APP_OWNER_USER_ID?roles.ROLES.APP_OWNER:u.role]||roles.ROLE_LABELS.member,onboardingCompletedAt:u.onboardingCompletedAt||null,requiresGuidelines:roles.needsGuidelines(u,APP_OWNER_USER_ID),createdAt:u.createdAt}}
 function send(ws,o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))} function toUser(name,o){for(const [ws,u] of clients)if(u===name)send(ws,o)} function disconnectUser(name,reason='Account unavailable.'){for(const [ws,u] of clients)if(u===name)try{ws.close(1008,reason)}catch{}}
 function onlineFor(username){return [...new Set(clients.values())].filter(subject=>subject===username||(isAcceptedFriend(username,subject)&&presenceFor(subject)!=='offline'))}
 function visibleProfilesFor(username){const names=new Set([username,...clients.values()]);for(const friendship of Object.values(data.friends||{}))if(friendship.status==='accepted'&&(friendship.a===username||friendship.b===username)){names.add(friendship.a);names.add(friendship.b)}return Object.fromEntries([...names].filter(name=>data.users[name]&&(name===username||isAcceptedFriend(username,name))).map(name=>[name,pub(data.users[name],username)]))}
@@ -278,17 +278,20 @@ shopModule.shopRoutes(app,{data,save,requireAuth,originAllowed,createId:id,canUs
 bans.banRoutes(app,{data,save,requireAuth,originAllowed,ownerUserId:APP_OWNER_USER_ID,createId:id,database,disconnectUser});
 app.post('/api/onboarding/complete',requireAuth,(req,res)=>{
  if(!originAllowed(req))return res.status(403).json({error:'Request origin is not allowed.'});
- if(!roles.can(req.minecordUser,'complete_onboarding',APP_OWNER_USER_ID))return res.status(409).json({error:'Onboarding is already complete.'});
+ if(!roles.needsGuidelines(req.minecordUser,APP_OWNER_USER_ID))return res.status(409).json({error:'Onboarding is already complete.'});
  if(req.body?.acceptedGuidelines!==true)return res.status(400).json({error:'Confirm the community guidelines to finish onboarding.'});
  const displayName=clean(req.body?.displayName,32);
- if(!displayName)return res.status(400).json({error:'Choose a display name to finish onboarding.'});
- req.minecordUser.displayName=displayName;
- const previousRole=req.minecordUser.role||roles.ROLES.NEW_MEMBER;
- req.minecordUser.onboardingCompletedAt=Date.now();
+ if(displayName)req.minecordUser.displayName=displayName;
+ const previousRole=req.minecordUser.role;
+ const acceptedAt=Date.now();
+ req.minecordUser.onboardingCompletedAt=acceptedAt;
  req.minecordUser.role=roles.ROLES.MEMBER;
- data.roleAudit.push({id:id('role'),accountId:req.minecordUser.id,actorId:req.minecordUser.id,previousRole,newRole:roles.ROLES.MEMBER,createdAt:Date.now()});
+ data.roleAudit.push({id:id('role'),accountId:req.minecordUser.id,actorId:req.minecordUser.id,previousRole,newRole:roles.ROLES.MEMBER,createdAt:acceptedAt});
  save();
- res.json({user:pub(req.minecordUser)});
+ const profile=pub(req.minecordUser);
+ toUser(req.minecordUser.username,{type:'profile',me:profile});
+ broadcastPresence();
+ res.json({user:profile});
 });
 app.get('/api/status', (_q, r) => {
   const recentDatabase = Date.now() - databaseObservation.time < 300000;
@@ -827,7 +830,14 @@ function scheduleCallTimeout(call){
 app.get('/api/calls/missed',requireAuth,(req,res)=>{
  res.set('Cache-Control','no-store').json({calls:data.missedCalls?.[req.minecordUser.id]||[]});
 });
+const GUIDELINES_REQUIRED_EVENTS=new Set([
+ 'message','dm','group_dm_create','group_dm_message',
+ 'voice_join','voice_signal','call_start','call_accept','call_invite','call_media','call_signal'
+]);
 wss.on('connection',(ws,req)=>{const authenticated=authUser(req);if(!authenticated){ws.close(1008,'Sign in required.');return}const ban=bans.activeBan(data,authenticated);if(ban){ws.close(1008,bans.banMessage(ban));return}const username=authenticated.username;clients.set(ws,username);sendReady(ws,username);broadcastPresence();ws.on('message',raw=>{let m;try{m=JSON.parse(raw)}catch{return}if(!m||typeof m!=='object'||Array.isArray(m))return;if(m.type==='hello'){return sendReady(ws,username)}if(!username)return;const me=data.users[username];
+  if(GUIDELINES_REQUIRED_EVENTS.has(m.type)&&roles.needsGuidelines(me,APP_OWNER_USER_ID)){
+    return send(ws,{type:'error',code:'guidelines_required',message:'Agree to the community rules before chatting or calling.'});
+  }
   const wsTimer = process.hrtime.bigint();
 if(m.type==='profile'){const avatar=m.avatar===undefined?(me.avatar||''):cleanAvatar(m.avatar);if(avatar===null)return send(ws,{type:'error',message:'Avatar must be a valid HTTPS image URL without embedded credentials.'});me.displayName=clean(m.displayName,32)||username;me.avatar=avatar;save();const profile=pub(me);send(ws,{type:'profile',me:profile});for(const [client,viewer] of clients)if(viewer!==username&&isAcceptedFriend(viewer,username))send(client,{type:'friend_profile',user:pub(me,viewer)});return}
 if(m.type==='presence_update'){const status=clean(m.status,20).toLowerCase();if(!MANUAL_PRESENCE_STATUSES.has(status))return send(ws,{type:'error',message:'Choose Online, Away, Do Not Disturb, or Offline.'});me.presenceStatus=status;save();send(ws,{type:'presence_updated',user:pub(me)});broadcastActivity(username);broadcastPresence();return}
@@ -872,8 +882,8 @@ if(m.type==='voice_signal'){const room=clean(m.room,120),targetName=canonicalUse
 if(m.type==='call_start'){
  const onlineUsers=new Set(clients.values());
  const requested=[...new Set((Array.isArray(m.to)?m.to:[m.to]).map(value=>canonicalUsername(value)).filter(Boolean))];
- const targets=requested.filter(name=>name!==username&&data.users[name]&&onlineUsers.has(name)&&isAcceptedFriend(username,name)).slice(0,MAX_CALL_PARTICIPANTS-1);
- if(!targets.length)return send(ws,{type:'error',message:'Call recipients must be online accepted friends.'});
+ const targets=requested.filter(name=>name!==username&&data.users[name]&&onlineUsers.has(name)&&!roles.needsGuidelines(data.users[name],APP_OWNER_USER_ID)&&isAcceptedFriend(username,name)).slice(0,MAX_CALL_PARTICIPANTS-1);
+ if(!targets.length)return send(ws,{type:'error',message:'Call recipients must be online accepted friends who have agreed to the community rules.'});
  const call={id:id('call'),type:m.callType==='group'?'group':'private',mediaType:callMediaType(m.mediaType),participants:new Set([username]),ringing:new Set(targets),mediaState:{[username]:{audio:true,video:false}},startedBy:username,startedAt:Date.now()};
  calls.set(call.id,call);
  socketSetFor(socketCalls,ws).add(call.id);
@@ -915,9 +925,9 @@ if(m.type==='call_invite'){
  const onlineUsers=new Set(clients.values());
  const requested=[...new Set((Array.isArray(m.to)?m.to:[m.to]).map(value=>canonicalUsername(value)).filter(Boolean))];
  if(!requested.length)return send(ws,{type:'error',message:'Choose at least one friend to invite.'});
- const eligible=requested.filter(name=>name!==username&&data.users[name]&&onlineUsers.has(name)&&isAcceptedFriend(username,name)&&!c.participants.has(name)&&!c.ringing.has(name));
+ const eligible=requested.filter(name=>name!==username&&data.users[name]&&onlineUsers.has(name)&&!roles.needsGuidelines(data.users[name],APP_OWNER_USER_ID)&&isAcceptedFriend(username,name)&&!c.participants.has(name)&&!c.ringing.has(name));
  const skipped=requested.filter(name=>!eligible.includes(name));
- if(!eligible.length)return send(ws,{type:'error',message:'Those friends are offline, already in this call, or already invited.'});
+ if(!eligible.length)return send(ws,{type:'error',message:'Those friends are unavailable, already in this call, or already invited.'});
  const room=MAX_CALL_PARTICIPANTS-(c.participants.size+c.ringing.size);
  const targets=eligible.slice(0,Math.max(0,room));
  if(!targets.length)return send(ws,{type:'error',message:`This call is limited to ${MAX_CALL_PARTICIPANTS} people.`});

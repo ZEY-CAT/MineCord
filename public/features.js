@@ -1,7 +1,7 @@
 (() => {
-  // Check edition - skip shop/cosmetics/onboarding/account-merge/admin in Lite edition
+  // Check edition - skip shop/cosmetics/account-merge/admin in Lite edition
   if (window.MineCordEdition && window.MineCordEdition.isLite()) {
-    console.log('[MineCord] Lite edition: skipping shop, cosmetics, onboarding, account merge, admin features');
+    console.log('[MineCord] Lite edition: skipping shop, cosmetics, account merge, admin features');
     return;
   }
 
@@ -125,11 +125,6 @@
   purchaseModal.innerHTML = `<section class="card" role="dialog" aria-modal="true" aria-labelledby="purchaseTitle"><h2 id="purchaseTitle">Confirm demo purchase</h2><p id="purchaseInfo"></p><p class="muted">This uses Demo Credits only. No real money, payment details, or real-world value are involved.</p><div class="row"><button id="cancelPurchase">Cancel</button><button id="confirmPurchase" class="primary">Confirm demo purchase</button></div><div id="purchaseStatus" class="muted" role="status"></div></section>`;
   document.body.appendChild(purchaseModal);
 
-  const onboardingModal = document.createElement('div');
-  onboardingModal.id = 'onboardingModal';
-  onboardingModal.className = 'modal hidden';
-  onboardingModal.innerHTML = `<section class="card" role="dialog" aria-modal="true" aria-labelledby="onboardingTitle"><h2 id="onboardingTitle">Welcome to MineCord</h2><p class="muted">Complete these steps to become a Member. New Members can explore, but shop purchases stay disabled until onboarding is done. You can reopen these steps any time from <b>Tips &amp; Guide</b>.</p><label for="onboardingDisplayName">Display name</label><input id="onboardingDisplayName" maxlength="32" autocomplete="nickname"><label class="row"><input id="onboardingGuidelines" type="checkbox" style="width:auto"> I agree to be respectful and follow community rules.</label><div class="row" style="flex-wrap:wrap;gap:8px"><button id="completeOnboarding" class="primary">Complete onboarding</button><button id="dismissOnboarding" class="secondary">Not now</button></div><p id="onboardingStatus" class="muted" role="status"></p></section>`;
-  document.body.appendChild(onboardingModal);
 
   const shopState = { data: null, tab: 'catalog', category: 'All', selected: null };
   async function fetchJson(url, options = {}) {
@@ -258,26 +253,6 @@
     if (equip) equipItem(equip.dataset.equip, equip.dataset.equipped !== 'true');
   });
 
-  $('completeOnboarding').onclick = async () => {
-    $('completeOnboarding').disabled = true;
-    $('onboardingStatus').textContent = 'Saving onboarding…';
-    try {
-      const result = await fetchJson('/api/onboarding/complete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ acceptedGuidelines: $('onboardingGuidelines').checked, displayName: $('onboardingDisplayName').value.trim() })
-      });
-      me = result.user;
-      renderUser();
-      show('onboardingModal', false);
-    } catch (error) {
-      $('onboardingStatus').textContent = error.message;
-    } finally {
-      $('completeOnboarding').disabled = false;
-    }
-  };
-  $('dismissOnboarding').onclick = () => show('onboardingModal', false);
-
   const baseHandle = handle;
   handle = function (message) {
     if (message.type === 'ready') {
@@ -336,10 +311,6 @@
     }
     if (message.type === 'ready') {
       loadShop().then(applyEquippedCosmetics).catch(() => {});
-    }
-    if (message.type === 'ready' && me?.role === 'new_member') {
-      $('onboardingDisplayName').value = me.displayName || me.username;
-      show('onboardingModal');
     }
   };
   let memberProfiles = {};
@@ -484,7 +455,6 @@
       container.appendChild(roleBadge);
     }
     roleBadge.innerHTML = badge(me?.role) + titleBadge(me?.title);
-    if ($('onboardingDisplayName')) $('onboardingDisplayName').value = me?.displayName || me?.username || '';
     renderOwnPresence();
     applyEquippedCosmetics();
   };
@@ -682,10 +652,6 @@
   if (me) {
     refreshRoleAdmin();
     loadMergeArchives();
-    if (me.role === 'new_member') {
-      $('onboardingDisplayName').value = me.displayName || me.username;
-      show('onboardingModal');
-    }
   }
 
   // ===== Worlds Tab =====

@@ -267,3 +267,14 @@ button:disabled { cursor: not-allowed; }
       calc(var(--shell-inset) + env(safe-area-inset-left, 0px));
   }
 }
+
+#onboardingModal {
+  color: var(--ink);
+  width: min(440px, calc(100% - 24px));
+  max-height: 85dvh;
+  overflow: auto;
+}
+#onboardingModal::backdrop { background: #061009c9; }
+#onboardingModal h2 { margin-top: 0; }
+#onboardingGuidelines { flex: none; accent-color: var(--green); }
+#onboardingStatus:empty { display: none; }

@@ -112,7 +112,7 @@ async function removeTestDirectory(directory) {
   throw lastError;
 }
 
-async function createAccount(origin, username) {
+async function createAccount(origin, username, { onboard = true } = {}) {
   const response = await fetch(`${origin}/api/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: origin },
@@ -121,6 +121,14 @@ async function createAccount(origin, username) {
   assert.equal(response.status, 201);
   const cookie = response.headers.get('set-cookie')?.split(';', 1)[0];
   assert.ok(cookie);
+  if (onboard) {
+    const completed = await fetch(`${origin}/api/onboarding/complete`, {
+      method: 'POST',
+      headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ acceptedGuidelines: true })
+    });
+    assert.equal(completed.status, 200);
+  }
   return cookie;
 }
 
@@ -410,6 +418,71 @@ test('group calls deliver the right membership and keep accepted participants co
     if (bobSocket) await closeSocket(bobSocket).catch(() => {});
     if (carolSocket) await closeSocket(carolSocket).catch(() => {});
     await stopServer(running?.child);
+    await removeTestDirectory(tempDir);
+  }
+});
+
+test('new members must agree before messaging or calling, and display name is optional', { timeout: 60000 }, async () => {
+  const port = await availablePort();
+  const tempDir = mkdtempSync(path.join(os.tmpdir(), 'minecord-guidelines-'));
+  const databaseFile = path.join(tempDir, 'minecord.sqlite');
+  initializeDatabase(databaseFile);
+  const sockets = [];
+  let running;
+  try {
+    running = await startServer(port, databaseFile);
+    const { origin } = running;
+    const aliceCookie = await createAccount(origin, 'guidelines_alice', { onboard: false });
+    const bobCookie = await createAccount(origin, 'guidelines_bob');
+    const alice = await openSocket(origin, aliceCookie);
+    const bob = await openSocket(origin, bobCookie);
+    sockets.push(alice.socket, bob.socket);
+    assert.equal(alice.ready.me.requiresGuidelines, true);
+    assert.equal(bob.ready.me.requiresGuidelines, false);
+    await befriend(origin, alice.socket, bob.socket, 'guidelines_alice', 'guidelines_bob');
+    for (const action of [
+      { type: 'message', scope: 'some:general', text: 'blocked' },
+      { type: 'dm', to: 'guidelines_bob', text: 'blocked' },
+      { type: 'group_dm_create', members: ['guidelines_bob'] },
+      { type: 'group_dm_message', groupId: 'group-test', text: 'blocked' },
+      { type: 'voice_join', room: 'test:voice' },
+      { type: 'call_start', to: 'guidelines_bob' },
+      { type: 'call_accept', callId: 'call-test' }
+    ]) {
+      const error = await sendAndWait(alice.socket, action, msg => msg.type === 'error');
+      assert.equal(error.code, 'guidelines_required', action.type);
+    }
+    const unavailable = await sendAndWait(bob.socket, { type: 'call_start', to: 'guidelines_alice' }, msg => msg.type === 'error');
+    assert.match(unavailable.message, /agreed to the community rules/);
+
+    const complete = (acceptedGuidelines) => fetch(`${origin}/api/onboarding/complete`, {
+      method: 'POST',
+      headers: { Cookie: aliceCookie, Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ acceptedGuidelines })
+    });
+    assert.equal((await complete(false)).status, 400);
+    const updated = waitFor(alice.socket, msg => msg.type === 'profile' && msg.me.requiresGuidelines === false);
+    const response = await complete(true);
+    assert.equal(response.status, 200);
+    const { user } = await response.json();
+    assert.equal(user.displayName, alice.ready.me.displayName);
+    assert.equal(user.role, 'member');
+    assert.ok(user.onboardingCompletedAt);
+    await updated;
+    assert.equal((await complete(true)).status, 409);
+    const delivered = waitFor(bob.socket, msg => msg.type === 'dm' && msg.message.text === 'after agreement');
+    alice.socket.send(JSON.stringify({ type: 'dm', to: 'guidelines_bob', text: 'after agreement' }));
+    await delivered;
+    const incoming = waitFor(bob.socket, msg => msg.type === 'incoming_call');
+    const started = await sendAndWait(alice.socket, { type: 'call_start', to: 'guidelines_bob' }, msg => msg.type === 'call_started');
+    assert.equal((await incoming).callId, started.callId);
+    await sendAndWait(bob.socket, { type: 'call_accept', callId: started.callId }, msg => msg.type === 'call_accepted');
+    const second = await openSocket(origin, aliceCookie);
+    sockets.push(second.socket);
+    assert.equal(second.ready.me.requiresGuidelines, false);
+  } finally {
+    for (const socket of sockets) await closeSocket(socket);
+    if (running) await stopServer(running.child);
     await removeTestDirectory(tempDir);
   }
 });

@@ -86,7 +86,7 @@ async function stopServer(child) {
   await exited;
 }
 
-async function createAccount(origin, username) {
+async function createAccount(origin, username, { onboard = true } = {}) {
   const response = await fetch(`${origin}/api/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: origin },
@@ -95,6 +95,14 @@ async function createAccount(origin, username) {
   assert.equal(response.status, 201);
   const cookie = response.headers.get('set-cookie')?.split(';', 1)[0];
   assert.ok(cookie);
+  if (onboard) {
+    const completed = await fetch(`${origin}/api/onboarding/complete`, {
+      method: 'POST',
+      headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ acceptedGuidelines: true })
+    });
+    assert.equal(completed.status, 200);
+  }
   return cookie;
 }
 

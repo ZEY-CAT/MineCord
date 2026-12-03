@@ -112,3 +112,18 @@ test('account settings expose an accessible password-change form without storing
 
 
 
+
+test('required rules modal is loaded for every edition and has no skip action', () => {
+  const html = readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  const dialog = html.match(/<dialog id="onboardingModal"[\s\S]*?<\/dialog>/)?.[0];
+  assert.ok(dialog);
+  assert.match(dialog, /Display name \(optional\)/);
+  assert.match(dialog, /id="onboardingGuidelines"[^>]*\brequired\b/);
+  assert.match(dialog, /Agree and continue/);
+  assert.match(dialog, /Sign out/);
+  assert.doesNotMatch(dialog, /Not now/i);
+  assert.match(html, /<script src="\/onboarding\.js"><\/script>/);
+  const script = readFileSync(path.join(__dirname, '..', 'public', 'onboarding.js'), 'utf8');
+  assert.match(script, /addEventListener\('cancel', event => event\.preventDefault\(\)\)/);
+  assert.doesNotMatch(script, /isLite/);
+});

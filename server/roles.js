@@ -41,4 +41,9 @@ function can(user, permission, ownerUserId) {
   return permissions[permission]?.has(role) || false;
 }
 
-module.exports = { ROLES, ROLE_LABELS, ASSIGNABLE_ROLES, normalizeRole, can };
+function needsGuidelines(user, ownerUserId) {
+  return Boolean(user && user.id !== ownerUserId
+    && user.role === ROLES.NEW_MEMBER && !user.onboardingCompletedAt);
+}
+
+module.exports = { ROLES, ROLE_LABELS, ASSIGNABLE_ROLES, normalizeRole, can, needsGuidelines };

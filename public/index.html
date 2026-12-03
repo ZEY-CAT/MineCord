@@ -545,7 +545,7 @@ body.presence-dnd .count{display:none!important}
   <div id="worldsEmpty" class="muted" style="padding:24px;text-align:center"></div>
 </div>
 
-<div id="tipsModal" class="modal hidden"><div class="card" role="dialog" aria-modal="true" aria-labelledby="tipsTitle" style="max-width:560px;max-height:86vh;overflow:auto"><div class="row" style="justify-content:space-between;align-items:center"><h2 id="tipsTitle" style="margin:0"><svg class="uiIcon"><use href="#icon-help"></use></svg> Tips &amp; Guide</h2><button onclick="show('tipsModal',false)" style="background:none;border:none;color:var(--muted);font-size:24px;cursor:pointer;padding:0;line-height:1" aria-label="Close tips">&times;</button></div><p class="muted">Use this guide any time without leaving your current conversation.</p><ul style="line-height:1.65;padding-left:20px;margin:12px 0"><li><b>Home dashboard:</b> use the Home button in the top bar or sidebar to see your servers, friends, voice shortcuts, and featured Minecraft content.</li><li><b>Return to chat:</b> from Home, choose <b>Return to conversation</b> or pick a server/channel. Your current channel and messages are kept while Home is open.</li><li><b>Chat and DMs:</b> select a channel in the sidebar, or open a friend/DM. Messages are stored by the server and reappear after refresh.</li><li><b>Friends:</b> use <b>Add Friend</b>, accept requests, then start a DM from the Friends list or Members panel.</li><li><b>Voice:</b> open a DM for a private call, or join a voice channel. Allow microphone access when your browser asks; mute, deafen, and leave from the call bar.</li><li><b>Minecraft:</b> open Settings to link a Java or Bedrock profile, manage game activity, or review linked sign-in accounts.</li><li><b>Onboarding:</b> new members can reopen the welcome steps here. Completing onboarding changes the account to Member.</li></ul><div class="row" style="flex-wrap:wrap;gap:8px"><button id="tipsOnboardingBtn" class="secondary" onclick="openOnboardingFromTips()">Open onboarding</button><button class="primary" onclick="show('tipsModal',false);showHome(true)"><svg class="uiIcon"><use href="#icon-home"></use></svg> Open Home</button><button class="secondary" onclick="show('tipsModal',false)">Close</button></div></div></div>
+<div id="tipsModal" class="modal hidden"><div class="card" role="dialog" aria-modal="true" aria-labelledby="tipsTitle" style="max-width:560px;max-height:86vh;overflow:auto"><div class="row" style="justify-content:space-between;align-items:center"><h2 id="tipsTitle" style="margin:0"><svg class="uiIcon"><use href="#icon-help"></use></svg> Tips &amp; Guide</h2><button onclick="show('tipsModal',false)" style="background:none;border:none;color:var(--muted);font-size:24px;cursor:pointer;padding:0;line-height:1" aria-label="Close tips">&times;</button></div><p class="muted">Use this guide any time without leaving your current conversation.</p><ul style="line-height:1.65;padding-left:20px;margin:12px 0"><li><b>Home dashboard:</b> use the Home button in the top bar or sidebar to see your servers, friends, voice shortcuts, and featured Minecraft content.</li><li><b>Return to chat:</b> from Home, choose <b>Return to conversation</b> or pick a server/channel. Your current channel and messages are kept while Home is open.</li><li><b>Chat and DMs:</b> select a channel in the sidebar, or open a friend/DM. Messages are stored by the server and reappear after refresh.</li><li><b>Friends:</b> use <b>Add Friend</b>, accept requests, then start a DM from the Friends list or Members panel.</li><li><b>Voice:</b> open a DM for a private call, or join a voice channel. Allow microphone access when your browser asks; mute, deafen, and leave from the call bar.</li><li><b>Minecraft:</b> open Settings to link a Java or Bedrock profile, manage game activity, or review linked sign-in accounts.</li><li><b>Onboarding:</b> new members can reopen the welcome steps here. Completing onboarding changes the account to Member.</li></ul><div class="row" style="flex-wrap:wrap;gap:8px"><button class="primary" onclick="show('tipsModal',false);showHome(true)"><svg class="uiIcon"><use href="#icon-home"></use></svg> Open Home</button><button class="secondary" onclick="show('tipsModal',false)">Close</button></div></div></div>
 <div id="callBar" class="callBar hidden" role="region" aria-label="Active call">
  <div class="callHead">
   <div class="callHeadText"><b id="callTitle" class="callTitle"><svg class="uiIcon" aria-hidden="true"><use href="#icon-call"></use></svg><span id="callTitleText">Call</span></b><span id="callTimer" class="callTimer" aria-label="Call duration" hidden>00:00</span><span id="callMediaBadge" class="callMediaBadge"></span></div>
@@ -3789,19 +3789,8 @@ function showHome(on) {
 function showTips() {
   closeDrawer('side');
   closeDrawer('right');
-  const onboardingButton = $('tipsOnboardingBtn');
-  if (onboardingButton) onboardingButton.hidden = me?.role !== 'new_member' || !$('onboardingModal');
   show('tipsModal', true);
   $('tipsModal')?.querySelector('button, [href]')?.focus();
-}
-
-function openOnboardingFromTips() {
-  if (!$('onboardingModal')) return;
-  show('tipsModal', false);
-  const input = $('onboardingDisplayName');
-  if (input && me) input.value = me.displayName || me.username || '';
-  show('onboardingModal', true);
-  input?.focus();
 }
 
 document.addEventListener('keydown', event => {
@@ -4368,4 +4357,19 @@ function closeGamePage() {
 <script src="/calls.js"></script>
 <script src="/companion.js"></script>
 <script src="/notifications.js"></script>
+<dialog id="onboardingModal" class="card" aria-labelledby="onboardingTitle">
+  <form id="onboardingForm">
+    <h2 id="onboardingTitle">Welcome to MineCord</h2>
+    <p>Agree to the community rules before you can chat or join calls.</p>
+    <label for="onboardingDisplayName">Display name (optional)</label>
+    <input id="onboardingDisplayName" maxlength="32" autocomplete="nickname">
+    <label class="row"><input id="onboardingGuidelines" type="checkbox" required autofocus> I agree to be respectful and follow the community rules.</label>
+    <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:14px">
+      <button id="completeOnboarding" class="primary" type="submit">Agree and continue</button>
+      <button id="leaveOnboarding" type="button">Sign out</button>
+    </div>
+    <p id="onboardingStatus" class="muted" role="status"></p>
+  </form>
+</dialog>
+<script src="/onboarding.js"></script>
 </body></html>
