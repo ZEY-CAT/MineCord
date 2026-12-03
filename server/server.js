@@ -19,6 +19,16 @@ const blank={users:{},servers:[],messages:{},friends:{},invites:{},oauthStates:{
 const database=require('./database');
 const {createMeteredTurnService}=require('./metered-turn');
 const meteredTurn=createMeteredTurnService({database});
+let voiceRelayObservation=null;
+function voiceRelayState(){
+  let fallbackConfigured=false;
+  try { fallbackConfigured=turnConfig.createRtcConfig('status-check').turn.configured===true; } catch {}
+  if(!meteredTurn.configured&&!fallbackConfigured)return 'not_configured';
+  if(voiceRelayObservation&&Date.now()-voiceRelayObservation.checkedAt<300000)
+    return voiceRelayObservation.available?'credentials_issued':'unavailable';
+  return 'configured_unverified';
+}
+
 const accountLinks=require('./account-links');
 const accountMerge=require('./account-merge');
 const {canChooseUsername,renameOnboardingUser}=require('./onboarding-username');
@@ -71,7 +81,39 @@ const MANUAL_PRESENCE_STATUSES=new Set(['online','away','dnd','offline']);
 function manualPresenceFor(username){const status=data.users[username]?.presenceStatus;return MANUAL_PRESENCE_STATUSES.has(status)?status:'online'}
 function userConnected(username){return [...clients.values()].includes(username)}
 function activeCallCount(username){let count=0;for(const set of rooms.values())if(set.has(username))count++;for(const call of calls.values())if(call.participants?.has(username))count++;return count}
-function presenceFor(username){const manual=manualPresenceFor(username);if(manual==='offline'||!userConnected(username))return 'offline';return activeCallCount(username)>0?'in_call':manual}
+const socketVisibility=new WeakMap(),visibilityBroadcasts=new Map();
+function appPresenceFor(username){
+ const manual=manualPresenceFor(username);
+ if(manual==='offline')return 'off_app';
+ let connected=false;
+ for(const [socket,user] of clients){
+  if(user!==username||socket.readyState!==1)continue;
+  connected=true;
+  // Older clients do not send visibility and keep their existing online behavior.
+  if(socketVisibility.get(socket)!==false)return 'foreground';
+ }
+ return connected?'background':'off_app';
+}
+function presenceFor(username){
+ const manual=manualPresenceFor(username),app=appPresenceFor(username);
+ if(app==='off_app')return 'offline';
+ if(activeCallCount(username)>0)return 'in_call';
+ if(manual==='dnd')return 'dnd';
+ return manual==='away'||app==='background'?'away':'online';
+}
+function broadcastAppVisibility(subject){
+ if(visibilityBroadcasts.has(subject))return;
+ const timer=setTimeout(()=>{
+  visibilityBroadcasts.delete(subject);
+  for(const [client,viewer] of clients){
+   if(viewer===subject||isAcceptedFriend(viewer,subject)){
+    send(client,{type:'presence',online:onlineFor(viewer),members:visibleProfilesFor(viewer)});
+   }
+  }
+ },250);
+ timer.unref();
+ visibilityBroadcasts.set(subject,timer);
+}
 function isAcceptedFriend(a,b){const friendship=data.friends[pair(a,b)];return friendship?.status==='accepted'}
 function canAccessDM(username,peer){return username!==peer&&Boolean(data.users[peer])&&(isAcceptedFriend(username,peer)||Boolean(data.messages[`dm:${pair(username,peer)}`]?.length))}
 function channelForUser(username,scope,type){const separator=scope.indexOf(':');if(separator<1)return null;const server=data.servers.find(item=>item.id===scope.slice(0,separator));if(!server||!server.members?.includes(username))return null;const channel=server.channels?.find(item=>item.id===scope.slice(separator+1));return channel&&(!type||channel.type===type)?{server,channel}:null}
@@ -99,7 +141,7 @@ function validRtcSignal(signal){
  return false;
 }
 function toServerMembers(serverId,message){const members=new Set(data.servers.find(item=>item.id===serverId)?.members||[]);for(const [client,username] of clients)if(members.has(username))send(client,message)}
-function pub(u,viewer=u.username){return {id:u.id,username:u.username,displayName:u.displayName,avatar:u.avatar||'',title:shopModule.equippedTitle(data,u.id),minecraft:u.minecraft||null,activity:activityPresenceFor(u.username,viewer),showGameActivity:u.showGameActivity===true,presence:presenceFor(u.username),manualPresence:manualPresenceFor(u.username),oauth:u.oauth?{provider:u.oauth.provider}:null,role:u.id===APP_OWNER_USER_ID?roles.ROLES.APP_OWNER:u.role||roles.ROLES.MEMBER,roleLabel:roles.ROLE_LABELS[u.id===APP_OWNER_USER_ID?roles.ROLES.APP_OWNER:u.role]||roles.ROLE_LABELS.member,onboardingCompletedAt:u.onboardingCompletedAt||null,requiresGuidelines:roles.needsGuidelines(u,APP_OWNER_USER_ID),...(u.username===viewer&&roles.needsGuidelines(u,APP_OWNER_USER_ID)?{canChooseOnboardingUsername:canChooseUsername(u)}:{}),createdAt:u.createdAt}}
+function pub(u,viewer=u.username){return {id:u.id,username:u.username,displayName:u.displayName,avatar:u.avatar||'',title:shopModule.equippedTitle(data,u.id),minecraft:u.minecraft||null,activity:activityPresenceFor(u.username,viewer),showGameActivity:u.showGameActivity===true,presence:presenceFor(u.username),...(u.username===viewer||isAcceptedFriend(viewer,u.username)?{appPresence:appPresenceFor(u.username)}:{}),manualPresence:manualPresenceFor(u.username),oauth:u.oauth?{provider:u.oauth.provider}:null,role:u.id===APP_OWNER_USER_ID?roles.ROLES.APP_OWNER:u.role||roles.ROLES.MEMBER,roleLabel:roles.ROLE_LABELS[u.id===APP_OWNER_USER_ID?roles.ROLES.APP_OWNER:u.role]||roles.ROLE_LABELS.member,onboardingCompletedAt:u.onboardingCompletedAt||null,requiresGuidelines:roles.needsGuidelines(u,APP_OWNER_USER_ID),...(u.username===viewer&&roles.needsGuidelines(u,APP_OWNER_USER_ID)?{canChooseOnboardingUsername:canChooseUsername(u)}:{}),createdAt:u.createdAt}}
 function send(ws,o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))} function toUser(name,o){for(const [ws,u] of clients)if(u===name)send(ws,o)} function disconnectUser(name,reason='Account unavailable.'){for(const [ws,u] of clients)if(u===name)try{ws.close(1008,reason)}catch{}}
 function onlineFor(username){return [...new Set(clients.values())].filter(subject=>subject===username||(isAcceptedFriend(username,subject)&&presenceFor(subject)!=='offline'))}
 function visibleProfilesFor(username){const names=new Set([username,...clients.values()]);for(const friendship of Object.values(data.friends||{}))if(friendship.status==='accepted'&&(friendship.a===username||friendship.b===username)){names.add(friendship.a);names.add(friendship.b)}return Object.fromEntries([...names].filter(name=>data.users[name]&&(name===username||isAcceptedFriend(username,name))).map(name=>[name,pub(data.users[name],username)]))}
@@ -318,6 +360,7 @@ app.get('/api/status', (_q, r) => {
     : 'No database load or write has been observed in the last five minutes.';
   r.set('Cache-Control', 'no-store').json({
     checkedAt: new Date().toISOString(),
+    voiceRelay: voiceRelayState(),
     services: [
       ['Website', 'operational', 'The website responded to this check.'],
       ['Database', databaseStatus, databaseNote],
@@ -409,7 +452,18 @@ app.post('/api/auth/password/change',requireAuth,(q,r)=>{
  r.set('Cache-Control','no-store').json({ok:true,message:'Password changed. Other signed-in sessions have been signed out.'});
 });
 app.delete('/api/minecraft/link',requireAuth,(q,r)=>{if(!originAllowed(q))return r.status(403).json({error:'Request origin is not allowed.'});q.minecordUser.minecraft=null;save();r.json({ok:true,user:pub(q.minecordUser)})});
-app.get('/api/rtc-config',requireAuth,async(q,r)=>{r.set('Cache-Control','no-store');try{return r.json(await meteredTurn.configForUser(q.minecordUser.id))}catch(error){console.error('TURN configuration request failed:',error.message);return r.status(503).json({error:'Voice relay configuration is temporarily unavailable.'})}});
+app.get('/api/rtc-config',requireAuth,async(q,r)=>{
+ r.set('Cache-Control','no-store');
+ try{
+  const config=await meteredTurn.configForUser(q.minecordUser.id);
+  voiceRelayObservation={available:config.turn?.configured===true,checkedAt:Date.now()};
+  return r.json(config);
+ }catch(error){
+  voiceRelayObservation={available:false,checkedAt:Date.now()};
+  console.error('TURN configuration request failed:',error.message);
+  return r.status(503).json({error:'Voice relay configuration is temporarily unavailable.'});
+ }
+});
 app.get('/api/rtc-usage',requireAuth,async(q,r)=>{r.set('Cache-Control','no-store');try{return r.json(await meteredTurn.usageForUser(q.minecordUser.id))}catch(error){if(error.message==='Metered TURN usage monitoring is not configured.')return r.status(503).json({error:'TURN usage monitoring is not configured on this server.'});if(error.message==='No Metered TURN credential exists for this account yet.')return r.status(404).json({error:'Join voice once to provision a TURN credential before checking usage.'});console.error('TURN usage request failed:',error.message);return r.status(502).json({error:'TURN usage could not be retrieved right now.'})}});
 
 // Invite HTTP routes
@@ -857,6 +911,13 @@ wss.on('connection',(ws,req)=>{const authenticated=authUser(req);if(!authenticat
   }
   const wsTimer = process.hrtime.bigint();
 if(m.type==='profile'){const avatar=m.avatar===undefined?(me.avatar||''):cleanAvatar(m.avatar);if(avatar===null)return send(ws,{type:'error',message:'Avatar must be a valid HTTPS image URL without embedded credentials.'});me.displayName=clean(m.displayName,32)||username;me.avatar=avatar;save();const profile=pub(me);send(ws,{type:'profile',me:profile});for(const [client,viewer] of clients)if(viewer!==username&&isAcceptedFriend(viewer,username))send(client,{type:'friend_profile',user:pub(me,viewer)});return}
+if(m.type==='app_visibility'){
+ if(typeof m.visible!=='boolean'||socketVisibility.get(ws)===m.visible)return;
+ const before=appPresenceFor(username);
+ socketVisibility.set(ws,m.visible);
+ if(appPresenceFor(username)!==before)broadcastAppVisibility(username);
+ return;
+}
 if(m.type==='presence_update'){const status=clean(m.status,20).toLowerCase();if(!MANUAL_PRESENCE_STATUSES.has(status))return send(ws,{type:'error',message:'Choose Online, Away, Do Not Disturb, or Offline.'});me.presenceStatus=status;save();send(ws,{type:'presence_updated',user:pub(me)});broadcastActivity(username);broadcastPresence();return}
 if(m.type==='create_server'){const s={id:id('srv'),name:clean(m.name,32)||'New Server',icon:'',owner:username,members:[username],roles:[],memberRoles:{},channels:[{id:'general',name:'general',type:'text'},{id:'voice',name:'Voice',type:'voice'}]};data.servers.push(s);save();return send(ws,{type:'server_created',server:s})}
 if(m.type==='join_server'){const s=data.servers.find(x=>x.id===m.serverId);if(!s||!s.members?.includes(username))return send(ws,{type:'error',message:'Join this server with a valid invitation.'});return send(ws,{type:'server_joined',server:s})}

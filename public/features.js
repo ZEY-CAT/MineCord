@@ -23,6 +23,26 @@
     return Array.isArray(online) && online.includes(username) ? 'online' : 'offline';
   };
   const presenceDot = status => `<span class="dot ${presenceDotClass(status)}" title="${presenceLabel(status)}" aria-label="Status: ${presenceLabel(status)}"></span>`;
+  const gameNames = Object.freeze({
+    java: 'Minecraft Java', bedrock: 'Minecraft Bedrock', eaglercraft: 'Eaglercraft',
+    switch: 'Nintendo Switch', switch2: 'Nintendo Switch 2', iphone: 'iPhone', ipad: 'iPad'
+  });
+  function richPresenceLabel(username, profile, status) {
+    if (profile?.manualPresence === 'offline') return 'Not on MineCord';
+    if (profile?.manualPresence === 'dnd' || status === 'dnd') return presenceLabel('dnd');
+    if (status === 'in_call') return presenceLabel(status);
+    const activity = activities?.[username];
+    const game = activity?.active === true && Object.hasOwn(gameNames, activity.game) ? gameNames[activity.game] : '';
+    if (game) return activity.manual ? `Playing on ${game} (manual)` : `Playing ${game}`;
+    if (profile?.appPresence === 'off_app' || status === 'offline') return 'Not on MineCord';
+    if (profile?.appPresence === 'background') return 'Away from tab';
+    if (profile?.manualPresence === 'away') return presenceLabel('away');
+    return status === 'online' ? 'Online in MineCord' : presenceLabel(status);
+  }
+  function reportAppVisibility() {
+    send({ type: 'app_visibility', visible: document.visibilityState === 'visible' });
+  }
+  document.addEventListener('visibilitychange', reportAppVisibility);
   function renderOwnPresence() {
     const status = me?.presence || statusFor(me?.username);
     const dot = $('mePresenceDot');
@@ -360,7 +380,8 @@
     if (message.type === 'friend_status' && message.status === 'incoming') {
       showAlert(`${message.user} already sent you a friend request.`, 'Friend Request');
     }
-    if (message.type === 'ready' || message.type === 'presence' || message.type === 'presence_updated' || message.type === 'friend_status' || message.type === 'friend_request') renderFriends();
+    if (message.type === 'ready') reportAppVisibility();
+    if (message.type === 'ready' || message.type === 'presence' || message.type === 'presence_updated' || message.type === 'activity_update' || message.type === 'friend_status' || message.type === 'friend_request') renderFriends();
     if (message.type === 'presence' || message.type === 'presence_updated') {
       renderPeople();
       renderDMs();
@@ -434,13 +455,14 @@
     for (const username of acceptedFriends) {
       const profile = memberProfiles[username] || { username, displayName: username };
       const status = statusFor(username);
+      const presenceText = richPresenceLabel(username, profile, status);
       const row = document.createElement('div');
       row.className = 'friendRow';
       row.dataset.user = username;
       row.tabIndex = 0;
       row.setAttribute('role', 'button');
-      row.setAttribute('aria-label', `Open conversation with ${profile.displayName || username}, ${presenceLabel(status)}`);
-      row.innerHTML = `${presenceDot(status)}<span class="friendName">${esc(profile.displayName || username)}${titleBadge(profile.title)}</span><span class="friendState status-${presenceDotClass(status)}">${presenceLabel(status)}</span>`;
+      row.setAttribute('aria-label', `Open conversation with ${profile.displayName || username}, ${presenceText}`);
+      row.innerHTML = `${presenceDot(status)}<span class="friendName">${esc(profile.displayName || username)}${titleBadge(profile.title)}</span><span class="friendState status-${presenceDotClass(status)}">${esc(presenceText)}</span>`;
       row.addEventListener('click', () => openDM(username));
       row.addEventListener('keydown', event => {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -473,10 +495,10 @@
       row.className = 'person';
       row.dataset.user = username;
       if (username !== me?.username) row.onclick = () => openDM(username);
-      const activity = activities[username];
       const status = statusFor(username);
-      row.title = presenceLabel(status);
-      row.innerHTML = `${presenceDot(status)}<span class="personInfo"><span class="row" style="gap:5px">${esc(profile.displayName || username)}${username === me?.username ? ' (you)' : ''}${badge(profile.role)}</span>${activity ? `<span class="activityLine">${activityTitle(activity)}</span>` : ''}</span>`;
+      const presenceText = richPresenceLabel(username, profile, status);
+      row.title = presenceText;
+      row.innerHTML = `${presenceDot(status)}<span class="personInfo"><span class="row" style="gap:5px">${esc(profile.displayName || username)}${username === me?.username ? ' (you)' : ''}${badge(profile.role)}</span><span class="activityLine">${esc(presenceText)}</span></span>`;
       $('people').appendChild(row);
     }
     if (!online.length) $('people').innerHTML = '<div class="muted" style="padding:10px">Nobody online.</div>';
