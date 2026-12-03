@@ -812,22 +812,13 @@
   }
 
   function showWorldsPage(on) {
-    const worldsPage = $('worldsPage');
-    const app = document.querySelector('.app');
-    const homePage = $('homePage');
-    if (worldsPage) {
-      worldsPage.style.display = on ? 'flex' : 'none';
-      if (on) {
-        worldsPage.classList.add('visible');
-      } else {
-        worldsPage.classList.remove('visible');
-      }
-    }
-    if (app) app.style.display = on ? 'none' : 'grid';
-    if (homePage && !on) {
-      homePage.style.display = 'none';
-      homePage.classList.remove('visible');
-      homePage.classList.add('hidden');
+    if (on) {
+      showHome(false);
+      setAppPane('worlds');
+      closeDrawer('side');
+      closeDrawer('right');
+    } else if (appPane === 'worlds') {
+      setAppPane('chat');
     }
   }
 
@@ -855,20 +846,6 @@
     }
     showWorldsPage(true);
     renderWorlds();
-  }
-
-  function showHome(on) {
-    homeVisible = on;
-    $('homePage').classList.toggle('visible', on);
-    $('homePage').classList.toggle('hidden', !on);
-    const app = document.querySelector('.app');
-    if (app) {
-      app.style.display = on ? 'none' : 'grid';
-    }
-    const homePage = $('homePage');
-    if (homePage) {
-      homePage.style.display = on ? 'flex' : 'none';
-    }
   }
 
   // Expose navigation helpers used by inline HTML event handlers.

@@ -227,7 +227,6 @@ button:disabled { cursor: not-allowed; }
   .rightDrawer .drawerHeader { border-top-left-radius: var(--shape-dialog); }
   .modal .card, .modalCard { border-radius: var(--shape-dialog); }
   .drawerToggle, .drawerClose { min-height: 44px; min-width: 44px; }
-  #homePage .homeGrid, #homePage .featuredGrid { grid-template-columns: minmax(0, 1fr) !important; }
 }
 
 @media (hover: none) {
@@ -278,3 +277,54 @@ button:disabled { cursor: not-allowed; }
 #onboardingModal h2 { margin-top: 0; }
 #onboardingGuidelines { flex: none; accent-color: var(--green); }
 #onboardingStatus:empty { display: none; }
+
+
+.chatWelcome, .recapPane, .main > .worldsPage {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+}
+.chatWelcome {
+  display: grid;
+  align-items: safe center;
+  justify-items: center;
+  padding: clamp(18px, 5vw, 48px);
+  text-align: center;
+}
+.chatWelcomeInner { max-width: 28rem; }
+.chatWelcomeIcon {
+  display: inline-grid;
+  width: 56px;
+  height: 56px;
+  place-items: center;
+  border: 1px solid #a1ddb943;
+  border-radius: 18px;
+  background: #264032;
+  color: #a4e8b5;
+}
+.chatWelcomeIcon .uiIcon { width: 27px; height: 27px; }
+.chatWelcome h1 { margin: 12px 0 6px; font-size: clamp(25px, 5vw, 36px); }
+.chatWelcome p, .recapFeature > p:not(.recapEyebrow) { color: var(--muted); line-height: 1.55; }
+.chatWelcomeActions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 14px; }
+.liveButton { font-family: var(--font-ui); font-size: .8rem; font-weight: 750; letter-spacing: .075em; color: #c5f1d1; }
+.liveButton[aria-pressed="true"] { background: #355941; border-color: #83d79b88; }
+.recapPane { padding: clamp(16px, 4vw, 36px); }
+.recapHeader { display: flex; align-items: flex-start; gap: 12px; justify-content: space-between; flex-wrap: wrap; }
+.recapHeader h1 { margin: 5px 0 18px; font-size: clamp(24px, 4.5vw, 38px); }
+.recapEyebrow { color: #a4e8b5; font-size: .76rem; font-weight: 700; letter-spacing: .09em; }
+.recapFeature { max-width: 46rem; }
+.recapFeature h2 { margin: 6px 0; }
+.recapLink, .recapArchive a { color: #b9f4c6; text-underline-offset: .17em; }
+.main[data-pane]:not([data-pane="chat"]) .callAction,
+.main[data-has-chat="false"] .callAction { display: none !important; }
+.main > .worldsPage { padding: clamp(12px, 3vw, 24px); }
+#worldsGrid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)) !important; }
+
+@media (max-width: 768px) {
+  .sideDrawer .side, .rightDrawer .right { display: flex; min-height: 0; }
+  .chatWelcome { text-align: left; justify-items: start; }
+  .chatWelcomeActions { justify-content: flex-start; }
+  #gamePage .worldsTabs { gap: 5px !important; }
+  #gamePage .worldsTabs .navItem { padding: 7px 9px !important; }
+}

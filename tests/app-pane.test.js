@@ -1,0 +1,103 @@
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+const { runInNewContext } = require('node:vm');
+const { test } = require('node:test');
+
+const html = readFileSync(join(__dirname, '../public/index.html'), 'utf8');
+const paneCode = html.slice(html.indexOf('let appPane ='), html.indexOf('function showTips()'));
+const locationSource = html.match(/<script>\s*\(\(\) => \{\s*const originalSelectServer = selectServer;[\s\S]*?<\/script>/)[0]
+  .replace(/^<script>|<\/script>$/g, '');
+
+function makeApp(initialPath = '/app') {
+  const elements = new Map();
+  const get = id => {
+    if (!elements.has(id)) elements.set(id, {
+      hidden: false, dataset: {}, attributes: {},
+      setAttribute(key, value) { this.attributes[key] = value; },
+      focus() { this.focused = true; },
+      replaceChildren() { this.cleared = true; }
+    });
+    return elements.get(id);
+  };
+  const listeners = {};
+  const initial = new URL(initialPath, 'https://minecord.test');
+  const location = { pathname: initial.pathname, search: initial.search, hash: initial.hash };
+  const writeUrl = (_, _title, value) => {
+    const next = new URL(value, initial);
+    Object.assign(location, { pathname: next.pathname, search: next.search, hash: next.hash });
+  };
+  let cleanups = 0;
+  const c = {
+    URLSearchParams, location, history: { pushState: writeUrl, replaceState: writeUrl },
+    $: get, document: { querySelector: selector => get(selector) },
+    window: { addEventListener: (name, callback) => { listeners[name] = callback; } },
+    cleanupGame: () => { cleanups++; }, closeDrawer() {},
+    renderServers() {}, renderChannels() {}, renderDMs() {}, renderGroupDms() {},
+    servers: [{ id: 'server', channels: [{ id: 'general', name: 'general', type: 'text' }, { id: 'voice', type: 'voice' }] }],
+    currentServer: null, currentChannel: null, currentDM: null, currentGroupDm: null,
+    me: { username: 'alice' }, voiceRoom: null, leaveServerVoice() {},
+    dmPeers: ['bob'], friendsList: ['bob'], groupDms: [{ id: 'group', name: 'Crew' }],
+    handle() {}, selectServer(id) { c.currentServer = c.servers.find(s => s.id === id); c.currentDM = c.currentGroupDm = null; c.selectChannel('general'); },
+    selectChannel(id) { c.currentChannel = c.currentServer.channels.find(n => n.id === id); c.currentDM = c.currentGroupDm = null; },
+    openDM(name) { c.currentDM = name; c.currentChannel = c.currentGroupDm = null; },
+    openGroupDM(id) { c.currentGroupDm = c.groupDms.find(g => g.id === id); c.currentDM = c.currentChannel = null; }
+  };
+  runInNewContext(paneCode + '\n' + locationSource, c);
+  return { c, get, listeners, cleanups: () => cleanups };
+}
+
+test('the Start Chatting view and Minecraft recap live in the same app column', () => {
+  const main = html.match(/<main class="main"[\s\S]*?<\/main>/)?.[0];
+  assert.match(main, /<h1 id="chatWelcomeTitle">Start Chatting<\/h1>/);
+  assert.match(main, /Minecraft LIVE Recaps/);
+  assert.match(main, /<button[^>]*aria-label="Minecraft LIVE recaps">LIVE<\/button>/);
+  assert.doesNotMatch(main, /Welcome back|Official Minecraft Server List|Tips &amp; Guide<\/button>.*Home/);
+  assert.doesNotMatch(html, /app\.style\.display\s*=\s*on\s*\?/);
+});
+
+test('no conversation is selected on sign-in; servers, DMs, and group chats open the center pane', () => {
+  const { c, get } = makeApp();
+  c.handle({ type: 'ready' });
+  assert.equal(c.currentServer, null);
+  assert.equal(get('chatWelcome').hidden, false);
+  assert.equal(get('composer').hidden, true);
+  c.selectServer('server');
+  assert.equal(c.currentChannel.id, 'general');
+  assert.equal(get('composer').hidden, false);
+  assert.equal(get('chatWelcome').hidden, true);
+  c.selectChannel('voice');
+  assert.equal(get('messages').hidden, false);
+  assert.equal(get('composer').hidden, true);
+  c.openDM('bob');
+  assert.equal(get('composer').hidden, false);
+  assert.equal(c.location.search, '?dm=bob');
+  c.showHome(true);
+  c.openGroupDM('group');
+  assert.equal(get('homePage').hidden, true);
+  assert.equal(get('composer').hidden, false);
+  assert.equal(c.location.search, '?group=group');
+});
+
+test('LIVE opens separately, returns to the same conversation, and Back restores the empty pane', () => {
+  const { c, get, listeners, cleanups } = makeApp('/app?dm=bob&live=1');
+  c.handle({ type: 'ready' });
+  assert.equal(c.currentDM, 'bob');
+  assert.equal(get('homePage').hidden, false);
+  assert.equal(get('composer').hidden, true);
+  c.showHome(false);
+  assert.equal(get('homePage').hidden, true);
+  assert.equal(get('composer').hidden, false);
+  assert.equal(c.location.search, '?dm=bob');
+  c.setAppPane('game');
+  assert.equal(get('gamePage').hidden, false);
+  c.setAppPane('worlds');
+  assert.equal(get('gamePage').hidden, true);
+  assert.equal(get('worldsPage').hidden, false);
+  assert.equal(cleanups(), 1);
+  c.location.search = '';
+  listeners.popstate();
+  assert.equal(get('chatWelcome').hidden, false);
+  assert.equal(get('worldsPage').hidden, true);
+  assert.equal(c.currentDM, null);
+});
