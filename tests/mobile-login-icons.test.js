@@ -1,7 +1,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { runInNewContext } = require('node:vm');
 const { PNG } = require('pngjs');
 const { test } = require('node:test');
 const { buildAuthorizationUrl } = require('../server/account-links');
@@ -98,64 +97,14 @@ test('Google and Microsoft OAuth request account selection without changing secu
     }
   }
   const auth = read('public/native-oauth.js');
-  assert.match(auth, /loginBrowserActions/);
-  assert.match(auth, /Sign in with browser/);
-  assert.match(auth, /Copy sign-in link/);
-  assert.match(auth, /Browser and app sessions are separate/);
-  assert.match(auth, /minecordDesktop\?\.openAppInBrowser/);
-  const desktop = read('desktop/main.js');
-  assert.match(desktop, /minecord:open-app-in-browser/);
-  assert.match(desktop, /url\.pathname !== '\/app'/);
+  assert.match(auth, /subtle\.digest\('SHA-256'/);
+  assert.match(auth, /searchParams\.set\('code_challenge'/);
+  assert.match(auth, /pending\.state !== state/);
 });
 
 test('Google/Microsoft Java and Bedrock linking requests show an account chooser', () => {
   const server = read('server/server.js');
   assert.equal((server.match(/prompt:'select_account'/g) || []).length, 2);
-});
-
-test('browser sign-in and copy-link buttons independently perform their advertised actions', async () => {
-  const listeners = new Map();
-  const makeButton = text => ({
-    textContent: text,
-    classList: { remove() {}, add() {} },
-    removeAttribute() {},
-    before() {},
-    addEventListener(name, callback) { listeners.set(`${text}:${name}`, callback); }
-  });
-  const browserButton = makeButton('Sign in with website');
-  const copyButton = makeButton('Copy sign-in link');
-  const nodes = { loginError: { textContent: '' } };
-  const made = [];
-  const document = {
-    querySelectorAll(selector) {
-      if (selector === '#login .oauthButton') return [];
-      if (selector === '#login button') return [browserButton, copyButton];
-      return [];
-    },
-    createElement(tag) {
-      const node = { tag, setAttribute() {}, append() {}, after() {} };
-      made.push(node);
-      return node;
-    },
-    getElementById(id) { return nodes[id]; }
-  };
-  const copied = [];
-  const opened = [];
-  const window = { open: (...args) => { opened.push(args); return {}; } };
-  runInNewContext(read('public/native-oauth.js'), {
-    URL,
-    window,
-    location: { origin: 'https://minecord-8vg2.onrender.com', assign() {} },
-    document,
-    navigator: { clipboard: { writeText: async value => copied.push(value) } }
-  });
-  await listeners.get('Sign in with website:click')();
-  await listeners.get('Copy sign-in link:click')();
-  assert.deepEqual(opened, [['https://minecord-8vg2.onrender.com/app', '_blank', 'noopener,noreferrer']]);
-  assert.deepEqual(copied, ['https://minecord-8vg2.onrender.com/app']);
-  assert.match(nodes.loginError.textContent, /link copied/i);
-  assert.equal(made[0].className, 'loginBrowserActions');
-  assert.match(made[1].textContent, /Browser and app sessions are separate/);
 });
 
 test('Apple downloads distinguish the native app from optional Safari installation', () => {

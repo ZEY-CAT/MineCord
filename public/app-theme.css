@@ -107,15 +107,6 @@ label { color: #bed0c2; }
 .login button { border-radius: 11px; }
 .login .primary { background: #2d9b55; box-shadow: 0 6px 20px #2d9b5540; }
 .login .secondary { border: 1px solid #ffffff19; }
-.loginBrowserActions {
-  display: grid;
-  gap: 13px;
-  margin: 20px 0 6px;
-  padding-top: 18px;
-  border-top: 1px solid #ffffff16;
-}
-.loginBrowserActions button { width: 100%; min-height: 48px; margin: 0; }
-.loginSessionNote { max-width: 360px; margin: 0 auto 6px; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .homePage, .worldsPage { background: transparent; }
 .homeHeader h1, .seasonalTitle { font-family: var(--font-ui); font-weight: 700; letter-spacing: -.025em; }
 .homeCard { transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease; }

@@ -17,12 +17,14 @@ const loginMatch = html.match(/async function login\(createAccount\)\{[\s\S]*?\}
 if (!loginMatch) throw new Error('Could not find MineCord local login and registration handler.');
 const loginScript = loginMatch[0].slice(0, -"$('password').onkeydown".length);
 
-test('login offers the canonical MineCord website route and a copy-link fallback', () => {
-  assert.match(html, /Sign in with website/);
-  assert.match(html, /location\.href='https:\/\/minecord-8vg2\.onrender\.com\/app'/);
-  assert.match(html, /Copy sign-in link/);
-  assert.match(html, /navigator\.clipboard\.writeText\(url\)/);
-  assert.match(html, /MineCord sign-in link copied\./);
+test('login shows account and provider sign-in without redundant browser or copy-link buttons', () => {
+  const login = html.slice(html.indexOf('<div id="login"'), html.indexOf('<div class="app">'));
+  for (const provider of ['Google', 'Microsoft', 'GitHub']) {
+    assert.ok(login.includes('Continue with ' + provider));
+  }
+  assert.match(login, /id="enter"[^>]*>Sign in<\/button>/);
+  assert.match(login, /id="register"[^>]*>Create account<\/button>/);
+  assert.doesNotMatch(login, /Sign in with (?:browser|website)|Copy sign-in link/i);
 });
 
 async function runStartup({ search = '', authenticated = false, inviteResponse } = {}) {
