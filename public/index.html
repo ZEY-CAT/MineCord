@@ -4175,10 +4175,11 @@ function closeDrawer(side) {
 <dialog id="onboardingModal" class="card" aria-labelledby="onboardingTitle">
   <form id="onboardingForm">
     <h2 id="onboardingTitle">Welcome to MineCord</h2>
-    <p>Agree to the community rules before you can chat or join calls.</p>
-    <label for="onboardingDisplayName">Display name (optional)</label>
-    <input id="onboardingDisplayName" maxlength="32" autocomplete="nickname">
-    <label class="row"><input id="onboardingGuidelines" type="checkbox" required autofocus> I agree to be respectful and follow the community rules.</label>
+    <p>Choose the username your friends will use to add you, then agree to the community rules.</p>
+    <label for="onboardingUsername">Username</label>
+    <input id="onboardingUsername" required minlength="3" maxlength="24" pattern="[A-Za-z0-9_]{3,24}" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="onboardingUsernameHint">
+    <p id="onboardingUsernameHint" class="muted">Use 3–24 letters, numbers, or underscores.</p>
+    <label class="row"><input id="onboardingGuidelines" type="checkbox" required> I agree to be respectful and follow the community rules.</label>
     <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:14px">
       <button id="completeOnboarding" class="primary" type="submit">Agree and continue</button>
       <button id="leaveOnboarding" type="button">Sign out</button>

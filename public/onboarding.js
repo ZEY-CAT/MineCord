@@ -4,14 +4,22 @@
   const ready = $('completeOnboarding');
   const leave = $('leaveOnboarding');
   const guidelines = $('onboardingGuidelines');
-  const displayName = $('onboardingDisplayName');
+  const username = $('onboardingUsername');
+  const usernameHint = $('onboardingUsernameHint');
   const status = $('onboardingStatus');
 
   function sync(required) {
     if (required && !dialog.open) {
       form.reset();
       status.textContent = '';
+      const canChoose = me?.canChooseOnboardingUsername === true;
+      username.readOnly = !canChoose;
+      username.value = canChoose ? '' : (me?.username || '');
+      usernameHint.textContent = canChoose
+        ? 'Use 3–24 letters, numbers, or underscores.'
+        : 'This is the username you chose at sign-up. Friends can add you with it.';
       dialog.showModal();
+      (canChoose ? username : guidelines).focus();
     } else if (!required && dialog.open) {
       dialog.close();
     }
@@ -27,25 +35,30 @@
     event.preventDefault();
     if (!guidelines.checked || ready.disabled) return;
     setBusy(true);
-    status.textContent = 'Saving your agreement…';
+    status.textContent = 'Finishing setup…';
     try {
       const response = await fetch('/api/onboarding/complete', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ acceptedGuidelines: true, displayName: displayName.value.trim() })
+        body: JSON.stringify({ acceptedGuidelines: true, username: username.value.trim() })
       });
       // Another open tab may have completed the same onboarding first.
-      const finalResponse = response.status === 409 ? await fetch('/api/auth/me', { cache: 'no-store' }) : response;
-      const result = await finalResponse.json();
-      if (!finalResponse.ok || result.user?.requiresGuidelines !== false) {
-        throw new Error(result.error || 'Could not save the agreement. Try again.');
+      let result = await response.json();
+      let ok = response.ok;
+      if (response.status === 409 && result.code === 'onboarding_complete') {
+        const current = await fetch('/api/auth/me', { cache: 'no-store' });
+        ok = current.ok;
+        result = await current.json();
+      }
+      if (!ok || result.user?.requiresGuidelines !== false) {
+        throw new Error(result.error || 'Could not finish setup. Try again.');
       }
       me = result.user;
       renderUser();
       sync(false);
     } catch (error) {
-      status.textContent = error.message || 'Could not save the agreement. Try again.';
+      status.textContent = error.message || 'Could not finish setup. Try again.';
     } finally {
       setBusy(false);
     }
