@@ -13,6 +13,8 @@
   --panel:#1e1f22;--panel-border:#202225;--input-bg:#2a2c31;--input-border:#3e4147
 }
 *{box-sizing:border-box}
+.iconSprite{position:absolute;width:0;height:0;overflow:hidden}
+.uiIcon{display:inline-block;width:20px;height:20px;flex:none;fill:currentColor;stroke:currentColor;stroke-width:1.5}
 body{margin:0;min-height:100vh;background:#313338;overflow-x:hidden}
 a{color:var(--blue);text-decoration:none}
 a:hover{text-decoration:underline}
@@ -67,13 +69,22 @@ p{color:var(--muted);line-height:1.7}
 .footer-links a{color:var(--muted);text-decoration:none;font-size:14px}
 .footer-links a:hover{color:var(--blue)}
 @media(max-width:640px){
-  .section{padding:60px 0}
-  .container{padding:0 16px}
-  .btn.large{width:100%}
+  .section{padding:clamp(36px,10vw,56px) 0}
+  .section.hero{min-height:0;padding-top:calc(32px + env(safe-area-inset-top,0px));padding-bottom:30px}
+  .container{width:100%;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+  .hero-brand{gap:10px}
+  .hero-brand h1{font-size:clamp(29px,9vw,52px);overflow-wrap:anywhere}
+  .hero-brand .brand-icon{width:clamp(38px,12vw,54px);height:auto;flex:none}
+  .hero-tagline{display:block;font-size:12px;letter-spacing:.11em}
+  p.lead{font-size:16px;margin-bottom:18px}
+  .btn.large{width:100%;min-height:46px;padding:12px 14px;font-size:16px;white-space:normal}
+  .feature-card{min-width:0;padding:18px;overflow-wrap:anywhere}
+  .features-grid{gap:12px;margin-top:24px}
+  .footer{padding-bottom:calc(30px + env(safe-area-inset-bottom,0px))}
   .platform-badge{width:100%;justify-content:center}
   .download-link{width:100%;justify-content:center}
   .webapp-link{width:100%}
-  .features-grid{grid-template-columns:1fr}
+  .features-grid{grid-template-columns:minmax(0,1fr)}
 }
 </style><svg class="iconSprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
 <symbol id="icon-minecraft" viewBox="0 0 24 24"><path d="M3 6 12 2l9 4v12l-9 4-9-4z"/><path d="m3 6 9 4 9-4M12 10v12" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="m6 7 2.5-1.2 2.5 1.1v2l-2.5-1L6 9z" stroke="none"/></symbol>

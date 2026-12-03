@@ -354,3 +354,80 @@ button:disabled { cursor: not-allowed; }
 .msgEdited { margin-left: 6px; color: var(--muted); font-size: 11px; }
 .minecordMessageText { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (pointer: coarse) { .msgEdit { min-height: 42px; } }
+
+/* A phone is a single pane. Move navigation into drawers and keep the chat
+   composer in flow so short viewports never place it over the message list. */
+@media (max-width: 768px), (max-width: 980px) and (max-height: 480px) and (pointer: coarse) {
+  .app {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    gap: 0;
+    height: 100vh;
+    height: 100dvh;
+    height: var(--phone-visible-height, 100dvh);
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+      env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  }
+  .app > .rail, .app > .side, .app > .right { display: none; }
+  .app > .main { border: 0; border-radius: 0; box-shadow: none; }
+  .top { height: 54px; padding: 0 6px; gap: 4px; }
+  .top #channelIcon, .top #helpTopBtn { display: none !important; }
+  #channelTitle { min-width: 0; font-weight: 650; }
+  .topTools { gap: 0; flex: none; }
+  .top .icon { flex: none; width: 44px; height: 44px; padding: 0; }
+  .topTools button span { display: none; }
+  .chatWelcome { padding: clamp(18px, 6vw, 30px); }
+  .recapPane, .messages { padding: 12px 14px; }
+  .recapHeader h1 { margin-bottom: 4px; }
+  .recapFeature { margin-top: 12px; }
+  .messages .msg, .messages .bubble { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  .composer {
+    position: static;
+    padding: 7px 10px 9px;
+    background: #142018;
+    border-top: 1px solid var(--line);
+  }
+  .composerBox { min-width: 0; padding: 3px 4px 3px 9px; }
+  .composer input { font-size: 16px; min-height: 44px; padding: 8px 5px; }
+  .composer button { min-height: 44px; padding: 6px 12px; }
+  .sideDrawer, .rightDrawer {
+    width: min(360px, calc(100% - 22px));
+    max-width: none;
+    height: var(--phone-visible-height, 100dvh);
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    overflow: hidden;
+  }
+  .sideDrawer { padding-left: env(safe-area-inset-left, 0px); }
+  .rightDrawer { padding-right: env(safe-area-inset-right, 0px); }
+  .sideDrawer .side, .rightDrawer .right { display: flex; min-height: 0; }
+  .sideDrawer .sidebarScroll { height: auto; }
+  .sideDrawer .userBar { flex: none; padding: 8px 12px; }
+  .sideDrawer #profileBtn { min-width: 44px; min-height: 44px; }
+  .sideDrawer .section { padding: 10px 10px 4px; }
+  .drawerServerRow { display: flex; align-items: flex-start; gap: 7px; padding: 5px 10px 8px; }
+  #drawerServers { display: flex; gap: 6px; flex-wrap: wrap; }
+  #drawerServers:empty { display: none; }
+  .drawerServerRow .serverIcon { width: 44px; height: 44px; margin: 0; }
+  .drawerServerRow .serverIcon img { width: 32px; height: 32px; }
+  .drawerServerRow .serverIcon .uiIcon { width: 21px; height: 21px; }
+  .modal {
+    align-items: flex-start;
+    padding: max(8px, env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px))
+      max(8px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
+  }
+  .modal .card, #login .login {
+    max-height: calc(var(--phone-visible-height, 100dvh) - 24px);
+    max-width: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  #settingsModal .card { margin: 0 auto; width: min(100%, 560px); }
+  .modal input:not([type="checkbox"]):not([type="radio"]), .modal select, .modal textarea { font-size: 16px; }
+  .callBar { max-height: calc(var(--phone-visible-height, 100dvh) - 16px); }
+  .worldsHeader { gap: 8px; }
+  #gamePage .worldsTabs { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #gameContainer { min-height: 0 !important; }
+}
+
+.sideDrawer:not(.open), .rightDrawer:not(.open) { visibility: hidden; }

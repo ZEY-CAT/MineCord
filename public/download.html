@@ -118,7 +118,16 @@
   }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (max-width: 560px) {
+    .wrap { width: 100%; padding-inline: max(16px, env(safe-area-inset-left, 0px)) max(16px, env(safe-area-inset-right, 0px)); }
+    .nav { height: auto; min-height: 56px; gap: 8px; padding-top: env(safe-area-inset-top, 0px); }
     .nav-links a:not(.web) { display: none; }
+    .nav-links .web { display: inline-flex; align-items: center; min-height: 44px; white-space: nowrap; }
+    .hero { padding: 26px 0 12px; }
+    .grid { grid-template-columns: minmax(0, 1fr); gap: 12px; padding-top: 20px; }
+    .card { min-width: 0; padding: 16px; overflow-wrap: anywhere; }
+    .card .btn { min-height: 44px; text-align: center; }
+    .analytics-settings { width: 100%; }
+    footer.site { margin-top: 30px; padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
   }
 </style>
 <link rel="canonical" href="https://minecord-8vg2.onrender.com/download"><link rel="stylesheet" href="/analytics-settings.css"><meta property="og:image" content="https://minecord-8vg2.onrender.com/icons/icon-512.png?v=white-cube-v1"><meta property="og:image:alt" content="MineCord white cube logo"><meta name="twitter:card" content="summary"></head>

@@ -119,3 +119,19 @@ test('desktop and mobile share a single scroll container, with account controls 
   assert.match(css, /\.userBar\s*\{\s*flex:\s*0 0 auto;/);
   assert.match(features, /sideScroll\.append\(shopSection, nav\)/);
 });
+
+test('phone framing uses one chat pane and moves the one real settings bar into the navigation drawer', () => {
+  const html = readFileSync(join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  const css = readFileSync(join(__dirname, '..', 'public', 'app-theme.css'), 'utf8');
+  const phone = readFileSync(join(__dirname, '..', 'public', 'mobile-layout.js'), 'utf8');
+  const worker = readFileSync(join(__dirname, '..', 'public', 'sw.js'), 'utf8');
+  assert.equal((html.match(/id="profileBtn"/g) || []).length, 1);
+  assert.match(html, /id="drawerCreateServer"/);
+  assert.equal((html.match(/class="miniGamesNavigation" hidden/g) || []).length, 2);
+  assert.match(html, /id="drawerAddFriend" onclick="promptAddFriend\(\)"/);
+  assert.match(css, /\.app > \.rail, \.app > \.side, \.app > \.right \{ display: none; \}/);
+  assert.match(css, /\.composer \{\s*position: static;/);
+  assert.match(phone, /phone\.matches \? drawer : desktop/);
+  assert.match(phone, /visualViewport/);
+  assert.match(worker, /'\/mobile-layout\.js'/);
+});
