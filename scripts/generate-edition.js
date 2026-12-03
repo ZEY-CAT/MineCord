@@ -44,12 +44,12 @@ const template = `(() => {
       turnUsage: ${edition === 'electron'},
       
       // Shop & cosmetics
-      shop: ${edition === 'electron'},
-      cosmetics: ${edition === 'electron'},
-      inventory: ${edition === 'electron'},
-      cosmeticsOnboarding: ${edition === 'electron'},
-      demoCredits: ${edition === 'electron'},
-      equipCosmetics: ${edition === 'electron'},
+      shop: true,
+      cosmetics: true,
+      inventory: true,
+      cosmeticsOnboarding: true,
+      demoCredits: true,
+      equipCosmetics: true,
       
       // Account management
       accountMerge: ${edition === 'electron'},

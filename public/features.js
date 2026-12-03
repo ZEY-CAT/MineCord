@@ -1,9 +1,7 @@
 (() => {
-  // Check edition - skip shop/cosmetics/account-merge/admin in Lite edition
-  if (window.MineCordEdition && window.MineCordEdition.isLite()) {
-    console.log('[MineCord] Lite edition: skipping shop, cosmetics, account merge, admin features');
-    return;
-  }
+  // The hosted shop and its cosmetics work in both installed editions.
+  // Lite continues to omit the account-merge and advanced owner panels.
+  const liteEdition = window.MineCordEdition?.isLite() === true;
 
   const labels = {
     new_member: 'New Member',
@@ -66,22 +64,35 @@
     .cosmeticTitle{display:inline-block;border-radius:4px;padding:1px 6px;background:#3a3020;color:#ffe0a7;font-size:10px;font-weight:700;line-height:1.5}
     .role-new_member{border-color:#60646c;color:#c2c6ce;background:#303238}.role-developer{border-color:#43b581;color:#93e4b5;background:#19382b}
     .role-moderator{border-color:#55a9ea;color:#9ad2ff;background:#183249}.role-administrator,.role-app_owner{border-color:#efaa56;color:#ffd09a;background:#3a2c1b}
-    .featureModal{z-index:120}.featureCard{width:min(1040px,96vw);max-height:94vh;padding:0;overflow:hidden;display:flex;flex-direction:column}
-    .featureHead{position:sticky;top:0;background:#1e1f22;border-bottom:1px solid #34363c;padding:18px 22px;display:flex;align-items:center;justify-content:space-between;gap:16px;z-index:1}
-    .featureBody{padding:20px 22px;overflow:auto}.shopBalance{display:flex;align-items:center;gap:10px;padding:12px 15px;border:1px solid #41444d;border-radius:10px;background:#25272d}
+    #shopModal{z-index:1210}#purchaseModal{z-index:1220}
+    #shopModal>.featureCard{width:min(960px,100%);max-height:calc(100dvh - 40px);min-height:0;margin:0;padding:0;overflow:hidden;display:flex;flex-direction:column}
+    #purchaseModal>.card{width:min(480px,100%);min-height:0;margin:0;overflow-wrap:anywhere}
+    #purchaseModal .row,.shopItemBody .row{flex-wrap:wrap}
+    #shopModal button,#purchaseModal button{min-height:44px}
+    #shopModal button:disabled,#purchaseModal button:disabled{opacity:.62}
+    #shopStatus:not(.hidden){margin-bottom:12px}
+    .featureHead{flex:none;background:#1e1f22;border-bottom:1px solid #34363c;padding:18px 22px;display:flex;align-items:center;justify-content:space-between;gap:16px;z-index:1}
+    .featureBody{flex:1 1 auto;min-height:0;padding:20px 22px;overflow:auto;overscroll-behavior:contain}.shopBalance{display:flex;align-items:center;gap:10px;padding:12px 15px;border:1px solid #41444d;border-radius:10px;background:#25272d}
     .shopCoin{width:32px;height:32px;color:#f1c76e}.shopTabs,.shopCategories{display:flex;gap:8px;flex-wrap:wrap;margin:15px 0}
-    .shopTabs button.selected,.shopCategories button.selected{background:#5865f2}.shopGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:14px}
+    .shopTabs button.selected,.shopCategories button.selected{background:#5865f2}.shopGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr));gap:14px}
     .shopItem{background:#25272d;border:1px solid #383a42;border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
     .shopPreview{height:105px;display:grid;place-items:center;background:#313338;border-bottom:1px solid #3b3d45}
     .shopPreview svg{width:42px;height:42px;color:#fff;filter:drop-shadow(0 2px 5px #0008)}
     .shopItemBody{padding:14px;display:flex;flex-direction:column;gap:8px;flex:1}.shopItemBody p{margin:0;min-height:38px;line-height:1.45}
     .demoTag{font-size:10px;font-weight:800;letter-spacing:.08em;color:#f1c76e}.shopPrice{font-weight:700}
     .shopRows{display:grid;gap:8px}.shopRow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border-radius:7px;background:#25272d}
-    .shopRow small{display:block;color:#b5bac1;margin-top:3px}.featureModal .card{width:min(480px,94vw)}
+    .shopRow small{display:block;color:#b5bac1;margin-top:3px}.shopRow { flex-wrap:wrap }
     .accountPanel{border-top:1px solid #3a3c43;margin-top:20px;padding-top:16px}.mergeGrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
     .mergeGrid input,.mergeGrid select{width:100%;padding:10px;border:1px solid #4a4d53;background:#111214;color:#fff;border-radius:4px;margin:5px 0 12px}
     .mergePreview{padding:14px;margin-top:12px;border:1px solid #5865f2;border-radius:8px;background:#202234}.roleAudit{font-size:12px}
-    @media(max-width:700px){.featureCard{width:100vw;height:100vh;max-height:100vh;border-radius:0}.featureHead,.featureBody{padding:14px}.mergeGrid{grid-template-columns:1fr}.shopGrid{grid-template-columns:repeat(auto-fill,minmax(165px,1fr))}.shopPreview{height:82px}}
+    @media(max-width:768px), (max-width:980px) and (max-height:480px) and (pointer:coarse){
+      #shopModal{align-items:stretch;justify-content:center;padding:max(8px,env(safe-area-inset-top,0px)) max(8px,env(safe-area-inset-right,0px)) max(8px,env(safe-area-inset-bottom,0px)) max(8px,env(safe-area-inset-left,0px))}
+      #shopModal>.featureCard{max-height:none;margin:0}
+      #purchaseModal>.card{margin:auto}
+      .featureHead,.featureBody{padding:12px}.mergeGrid{grid-template-columns:1fr}
+      .shopGrid{grid-template-columns:repeat(auto-fill,minmax(min(100%,165px),1fr))}
+      .shopPreview{height:82px}
+    }
   `;
   document.head.appendChild(style);
 
@@ -107,7 +118,7 @@
   shopModal.innerHTML = `
     <section class="card featureCard" role="dialog" aria-modal="true" aria-labelledby="shopTitle">
       <header class="featureHead"><div><h2 id="shopTitle" style="margin:0">MineCord Shop</h2><div class="muted">Demo items only. Demo Credits have no real-world value.</div></div><button id="closeShop" aria-label="Close shop">Close</button></header>
-      <div class="featureBody"><div id="shopStatus" class="muted" role="status">Loading shop…</div>
+      <div class="featureBody"><div id="shopStatus" class="muted" role="status">Loading shop…</div><button type="button" id="retryShop" class="hidden">Try again</button>
         <div id="shopContent" class="hidden"><div class="shopBalance"><svg class="shopCoin" aria-hidden="true"><use href="#icon-shop"></use></svg><div><b id="shopBalance"></b><div class="muted">TEST CURRENCY · NO REAL-WORLD VALUE</div></div></div>
           <div class="shopTabs" role="tablist"><button data-shop-tab="catalog" class="selected">Catalog</button><button data-shop-tab="inventory">My inventory</button><button data-shop-tab="transactions">Transactions</button></div>
           <div id="shopCategories" class="shopCategories" aria-label="Shop categories"></div><div id="shopView"></div>
@@ -124,11 +135,11 @@
   document.body.appendChild(purchaseModal);
 
 
-  const shopState = { data: null, tab: 'catalog', category: 'All', selected: null };
+  const shopState = { data: null, tab: 'catalog', category: 'All', selected: null, busy: false, revision: 0 };
   async function fetchJson(url, options = {}) {
     const response = await fetch(url, options);
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || 'The request could not be completed.');
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result) throw new Error(result?.error || 'The request could not be completed. Try again.');
     return result;
   }
   const itemSvg = '<svg viewBox="0 0 24 24" aria-hidden="true"><use href="#icon-user"></use></svg>';
@@ -140,51 +151,82 @@
     $('shopStatus').style.color = isError ? '#ff8a8a' : '';
     $('shopStatus').classList.toggle('hidden', !message);
   }
+  const shopGuidance = 'Finish onboarding before buying or equipping cosmetics.';
   async function loadShop() {
+    if (shopState.busy) return;
+    const revision = ++shopState.revision;
+    const accountId = me?.id;
     showShopStatus('Loading shop…');
-    $('shopContent').classList.add('hidden');
+    $('retryShop').classList.add('hidden');
+    if (!shopState.data) $('shopContent').classList.add('hidden');
     try {
-      shopState.data = await fetchJson('/api/shop');
-      showShopStatus('');
+      const data = await fetchJson('/api/shop', { cache: 'no-store' });
+      if (revision !== shopState.revision || accountId !== me?.id) return;
+      shopState.data = data;
+      showShopStatus(data.canPurchase === false ? shopGuidance : '');
       $('shopContent').classList.remove('hidden');
       renderShop();
+      applyEquippedCosmetics();
     } catch (error) {
+      if (revision !== shopState.revision || accountId !== me?.id) return;
       showShopStatus(error.message, true);
+      $('retryShop').classList.remove('hidden');
     }
   }
   function renderShop() {
     const data = shopState.data;
     if (!data) return;
     $('shopBalance').textContent = data.unlimitedCredits ? `Unlimited ${data.currency.name} · owner entitlement` : `${data.balance.toLocaleString()} ${data.currency.name}`;
-    document.querySelectorAll('[data-shop-tab]').forEach(button => button.classList.toggle('selected', button.dataset.shopTab === shopState.tab));
+    document.querySelectorAll('[data-shop-tab]').forEach(button => {
+      const selected = button.dataset.shopTab === shopState.tab;
+      button.classList.toggle('selected', selected);
+      button.setAttribute('aria-selected', String(selected));
+    });
+    const disabled = data.canPurchase === false || shopState.busy ? ' disabled' : '';
     const categories = ['All', ...new Set(data.catalog.map(item => item.category))];
     $('shopCategories').classList.toggle('hidden', shopState.tab !== 'catalog');
     $('shopCategories').innerHTML = categories.map(category => `<button data-category="${esc(category)}" class="${shopState.category === category ? 'selected' : ''}">${esc(category)}</button>`).join('');
     if (shopState.tab === 'catalog') {
-      const owned = new Set(data.inventory.map(entry => entry.itemId));
       const items = data.catalog.filter(item => shopState.category === 'All' || item.category === shopState.category);
       $('shopView').innerHTML = items.length ? `<div class="shopGrid">${items.map(item => {
         const entry = data.inventory.find(ownedEntry => ownedEntry.itemId === item.id);
         const action = entry
-          ? `<button class="secondary" data-equip="${esc(item.id)}" data-equipped="${entry.equipped}">${entry.equipped ? 'Unequip' : 'Equip'}</button>`
-          : `<button class="primary" data-buy="${esc(item.id)}">Preview &amp; buy</button>`;
+          ? `<button class="secondary" data-equip="${esc(item.id)}" data-equipped="${entry.equipped}"${disabled}>${entry.equipped ? 'Unequip' : 'Equip'}</button>`
+          : `<button class="primary" data-buy="${esc(item.id)}"${disabled}>Preview &amp; buy</button>`;
         return `<article class="shopItem"><div class="shopPreview" style="background:${safePreview(item.preview)}">${itemSvg}</div><div class="shopItemBody"><div class="demoTag">${entry ? 'OWNED COSMETIC' : 'DEMO COSMETIC'}</div><b>${esc(item.name)}</b><small class="muted">${esc(item.category)}</small><p class="muted">${esc(item.description)}</p><div class="row" style="justify-content:space-between;margin-top:auto"><span class="shopPrice">${item.price} ${esc(data.currency.name)}</span>${action}</div></div></article>`;
       }).join('')}</div>` : '<div class="empty">No demo items in this category.</div>';
     } else if (shopState.tab === 'inventory') {
-      $('shopView').innerHTML = data.inventory.length ? `<div class="shopRows">${data.inventory.map(entry => `<div class="shopRow"><div><b>${esc(entry.item?.name || entry.itemId)}</b><small>${esc(entry.item?.category || 'Cosmetic')} · ${entry.equipped ? 'Equipped' : 'Not equipped'}</small></div><button data-equip="${esc(entry.itemId)}" data-equipped="${entry.equipped}">${entry.equipped ? 'Unequip' : 'Equip'}</button></div>`).join('')}</div>` : '<div class="empty">Your inventory is empty. Demo purchases appear here.</div>';
+      $('shopView').innerHTML = data.inventory.length ? `<div class="shopRows">${data.inventory.map(entry => `<div class="shopRow"><div><b>${esc(entry.item?.name || entry.itemId)}</b><small>${esc(entry.item?.category || 'Cosmetic')} · ${entry.equipped ? 'Equipped' : 'Not equipped'}</small></div><button data-equip="${esc(entry.itemId)}" data-equipped="${entry.equipped}"${disabled}>${entry.equipped ? 'Unequip' : 'Equip'}</button></div>`).join('')}</div>` : '<div class="empty">Your inventory is empty. Demo purchases appear here.</div>';
     } else {
       const rows = data.transactions;
       $('shopView').innerHTML = rows.length ? `<div class="shopRows">${rows.map(entry => `<div class="shopRow"><div><b>${entry.kind === 'demo_grant' ? 'One-time demo credit grant' : entry.kind === 'owner_purchase' ? `Owner purchase · ${esc(data.catalog.find(item => item.id === entry.itemId)?.name || entry.itemId)}` : `Demo purchase · ${esc(data.catalog.find(item => item.id === entry.itemId)?.name || entry.itemId)}`}</b><small>${new Date(entry.createdAt).toLocaleString()}</small></div><b>${entry.amount > 0 ? '+' : ''}${entry.amount} ${esc(data.currency.name)}</b></div>`).join('')}</div>` : '<div class="empty">No transactions yet.</div>';
     }
   }
+  function beginShopAction() {
+    if (shopState.busy || !shopState.data || shopState.data.canPurchase === false) return false;
+    shopState.busy = true;
+    ++shopState.revision; // An in-flight catalog request must not overwrite a successful mutation.
+    renderShop();
+    return true;
+  }
+  function endShopAction() {
+    shopState.busy = false;
+    renderShop();
+  }
   async function equipItem(itemId, equipped) {
+    if (!beginShopAction()) return;
+    const accountId = me?.id;
     try {
       const result = await fetchJson('/api/shop/equip', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ itemId, equipped }) });
+      if (accountId !== me?.id) return;
+      shopState.data.inventory = result.inventory.map(entry => ({ ...entry, item: entry.item || shopState.data.catalog.find(item => item.id === entry.itemId) }));
       if (me) me.title = result.title;
-      await loadShop();
       renderUser();
+      showShopStatus(equipped ? 'Cosmetic equipped.' : 'Cosmetic unequipped.');
     } catch (error) {
       showShopStatus(error.message, true);
+    } finally {
+      endShopAction();
     }
   }
   function applyEquippedCosmetics() {
@@ -195,8 +237,15 @@
     $('meName').style.background = ids.has('demo-nameplate-neon') ? '#123a45' : ids.has('demo-nameplate-royal') ? '#30204f' : '';
     $('meName').style.padding = ids.has('demo-nameplate-neon') || ids.has('demo-nameplate-royal') ? '3px 7px' : '';
     $('meName').style.color = ids.has('demo-badge-stargazer') ? '#d8c7ff' : ids.has('demo-badge-builder') ? '#d7deea' : '';
-    document.documentElement.style.setProperty('--blue', ids.has('demo-theme-forest') ? '#3b9b64' : ids.has('demo-theme-midnight') ? '#364b75' : '#5865f2');
-    document.documentElement.dataset.cosmeticTheme = ids.has('demo-theme-forest') ? 'forest' : ids.has('demo-theme-midnight') ? 'midnight' : '';
+    const root = document.documentElement;
+    const theme = ids.has('demo-theme-forest') ? 'forest' : ids.has('demo-theme-midnight') ? 'midnight' : '';
+    if (theme) {
+      root.style.setProperty('--blue', theme === 'forest' ? '#3b9b64' : '#829bdf');
+      root.dataset.cosmeticTheme = theme;
+    } else {
+      root.style.removeProperty('--blue');
+      delete root.dataset.cosmeticTheme;
+    }
     let cosmetics = $('profileCosmetics');
     if (!cosmetics) {
       cosmetics = document.createElement('div');
@@ -210,8 +259,9 @@
   }
   function preparePurchase(itemId) {
     const item = shopState.data?.catalog.find(entry => entry.id === itemId);
-    if (!item) return;
-    shopState.selected = item;
+    if (!item || shopState.busy || shopState.data.canPurchase === false) return;
+    const key = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2)}_${Math.random().toString(36).slice(2)}`;
+    shopState.selected = { item, key };
     $('purchaseInfo').textContent = shopState.data.unlimitedCredits
       ? `${item.name} is free for this owner account. You have unlimited Demo Credits.`
       : `${item.name} costs ${item.price} Demo Credits. Your current balance is ${shopState.data.balance}.`;
@@ -219,26 +269,40 @@
     show('purchaseModal');
   }
   async function confirmPurchase() {
-    if (!shopState.selected) return;
+    const selected = shopState.selected;
+    if (!selected || !beginShopAction()) return;
+    const { item, key } = selected;
+    const accountId = me?.id;
     $('confirmPurchase').disabled = true;
+    $('cancelPurchase').disabled = true;
     $('purchaseStatus').textContent = 'Processing demo purchase…';
     try {
-      const idempotencyKey = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}_${Math.random().toString(36).slice(2)}_${Math.random().toString(36).slice(2)}`;
-      await fetchJson('/api/shop/purchase', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ itemId: shopState.selected.id, idempotencyKey }) });
+      const result = await fetchJson('/api/shop/purchase', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ itemId: item.id, idempotencyKey: key }) });
+      if (accountId !== me?.id) return;
+      const data = shopState.data;
+      data.balance = result.balance;
+      data.inventory = result.inventory || [...data.inventory, { itemId: item.id, item, equipped: false }];
+      if (result.transaction && !data.transactions.some(row => row.id === result.transaction.id)) {
+        data.transactions = [result.transaction, ...data.transactions].slice(0, 100);
+      }
+      shopState.selected = null;
       show('purchaseModal', false);
       shopState.tab = 'inventory';
-      await loadShop();
       showShopStatus('Demo cosmetic purchased and added to your inventory.');
     } catch (error) {
+      // A retry of this confirmation reuses its purchase key if the first response was lost.
       $('purchaseStatus').textContent = error.message;
     } finally {
       $('confirmPurchase').disabled = false;
+      $('cancelPurchase').disabled = false;
+      endShopAction();
     }
   }
   $('shopNav').onclick = () => { show('shopModal'); loadShop(); };
   $('shopNav').onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); $('shopNav').click(); } };
   $('closeShop').onclick = () => show('shopModal', false);
-  $('cancelPurchase').onclick = () => show('purchaseModal', false);
+  $('retryShop').onclick = () => loadShop();
+  $('cancelPurchase').onclick = () => { shopState.selected = null; show('purchaseModal', false); };
   $('confirmPurchase').onclick = confirmPurchase;
   $('shopModal').addEventListener('click', event => {
     const tab = event.target.closest('[data-shop-tab]');
@@ -307,8 +371,8 @@
       renderFriends();
       renderPeople();
     }
-    if (message.type === 'ready') {
-      loadShop().then(applyEquippedCosmetics).catch(() => {});
+    if (message.type === 'ready' || (message.type === 'profile' && me?.requiresGuidelines === false && shopState.data?.canPurchase === false)) {
+      loadShop().catch(() => {});
     }
   };
   let memberProfiles = {};
@@ -457,6 +521,7 @@
     applyEquippedCosmetics();
   };
 
+  if (!liteEdition) {
   const settingsCard = $('settingsModal').querySelector('.card');
   const accountsSection = document.createElement('section');
   accountsSection.id = 'accountsAndMergeSettings';
@@ -650,6 +715,8 @@
   if (me) {
     refreshRoleAdmin();
     loadMergeArchives();
+  }
+
   }
 
   // ===== Worlds Tab =====

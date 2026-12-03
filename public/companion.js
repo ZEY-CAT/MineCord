@@ -82,9 +82,30 @@
   document.body.append(widget, menu);
 
   function storageKey() { return `minecord.companion.v1.${accountId}`; }
+  function publishOverlayState(visible = preferences.overlayEnabled) {
+    channel?.postMessage({ type: 'state', state: { ...preferences, overlayEnabled: visible, accountId } });
+  }
   function save() {
     try { localStorage.setItem(storageKey(), JSON.stringify(preferences)); } catch {}
-    channel?.postMessage({ type: 'state', state: { ...preferences, accountId } });
+    publishOverlayState();
+  }
+  function desktopOverlayAvailable() {
+    const mobile = /Android|iPhone|iPad/i.test(navigator.userAgent) ||
+      (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+    return !mobile && typeof window.__TAURI__?.core?.invoke === 'function';
+  }
+  function updateDesktopOverlay(visible) {
+    return window.__TAURI__.core.invoke('set_companion_overlay', { visible });
+  }
+  async function restoreDesktopOverlay(previouslyEnabled = false) {
+    if (!desktopOverlayAvailable() || accountId === 'guest') return;
+    if (!preferences.overlayEnabled && !previouslyEnabled) return;
+    try {
+      await updateDesktopOverlay(Boolean(preferences.overlayEnabled));
+    } catch (error) {
+      // Keep the saved opt-in but give the user a chance to toggle it manually.
+      console.warn('MineCord could not restore the desktop pet.', error?.message || error);
+    }
   }
   function load() {
     try {
@@ -124,12 +145,12 @@
       document.getElementById('minecordPetAnimations').checked = preferences.animationsEnabled;
       document.getElementById('minecordPetOverlay').checked = preferences.overlayEnabled;
     }
-    document.getElementById('minecordPetArt').innerHTML = petSvg(preferences.skin);
-    document.getElementById('minecordPetArt').setAttribute('aria-label', `Pet ${preferences.name}`);
-    const animation = temporaryAnimation || preferences.animation;
     const art = document.getElementById('minecordPetArt');
+    art.innerHTML = petSvg(preferences.skin);
+    art.setAttribute('aria-label', `Pet ${preferences.name}`);
+    const animation = temporaryAnimation || preferences.animation;
     art.className = `mc-pet-art mc-pet-animation-${preferences.animationsEnabled ? animation : 'idle'}`;
-    art.style.animationPlayState = document.visibilityState === 'visible' && preferences.animationsEnabled ? 'running' : 'paused';
+    art.querySelector('svg').style.animationPlayState = document.visibilityState === 'visible' && preferences.animationsEnabled ? 'running' : 'paused';
     setPosition();
   }
   function bubble(text) {
@@ -197,12 +218,11 @@
   document.getElementById('minecordPetReactions').addEventListener('change', event => { preferences.reactionsEnabled = event.target.checked; save(); render(); });
   document.getElementById('minecordPetAnimations').addEventListener('change', event => { preferences.animationsEnabled = event.target.checked; save(); render(); });
   document.getElementById('minecordPetOverlay').addEventListener('change', async event => {
-    const row = document.getElementById('minecordOverlayRow');
-    if (!window.__TAURI__?.core?.invoke) { event.target.checked = false; return; }
+    if (!desktopOverlayAvailable()) { event.target.checked = false; return; }
     const visible = event.target.checked;
     event.target.disabled = true;
     try {
-      await window.__TAURI__.core.invoke('set_companion_overlay', { visible });
+      await updateDesktopOverlay(visible);
       preferences.overlayEnabled = visible;
       save();
     } catch (error) {
@@ -213,7 +233,6 @@
     } finally {
       event.target.disabled = false;
     }
-    if (!window.__TAURI__ || /Android|iPhone|iPad/i.test(navigator.userAgent)) row.hidden = true;
   });
   document.getElementById('minecordPetArt').addEventListener('click', () => {
     temporaryAnimation = 'playful'; render(); bubble('Boop!');
@@ -244,7 +263,7 @@
     channel.onmessage = event => {
       const message = event.data;
       if (message?.type === 'reaction') react(message.kind);
-      if (message?.type === 'overlay-ready') channel.postMessage({ type: 'state', state: { ...preferences, accountId } });
+      if (!overlayMode && message?.type === 'overlay-ready') publishOverlayState();
     };
   }
 
@@ -254,8 +273,11 @@
       const oldOnline = new Set(currentOnlineUsers());
       const result = previousHandle.apply(this, arguments);
       if (message?.type === 'ready' && message.me?.id && String(message.me.id) !== accountId) {
+        const previouslyEnabled = preferences.overlayEnabled;
         accountId = String(message.me.id);
         load();
+        publishOverlayState();
+        restoreDesktopOverlay(previouslyEnabled);
       }
       if (message?.type === 'presence' || message?.type === 'ready') {
         const incoming = Array.isArray(message.online) ? message.online : [];
@@ -289,7 +311,11 @@
     widget.addEventListener('click', () => channel?.postMessage({ type: 'reaction', kind: 'playful' }));
   } else {
     const row = document.getElementById('minecordOverlayRow');
-    if (!window.__TAURI__?.core?.invoke || /Android|iPhone|iPad/i.test(navigator.userAgent)) row.hidden = true;
+    row.hidden = !desktopOverlayAvailable();
+    document.getElementById('signOut')?.addEventListener('click', () => {
+      publishOverlayState(false);
+      if (desktopOverlayAvailable()) updateDesktopOverlay(false).catch(() => {});
+    });
     load();
   }
 })();
