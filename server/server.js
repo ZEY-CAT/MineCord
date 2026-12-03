@@ -21,6 +21,7 @@ const {createMeteredTurnService}=require('./metered-turn');
 const meteredTurn=createMeteredTurnService({database});
 const accountLinks=require('./account-links');
 const accountMerge=require('./account-merge');
+const {canChooseUsername,renameOnboardingUser}=require('./onboarding-username');
 const games=require('./games');
 const { updaterRoutes } = require('./updater-routes');
 const shopModule=require('./shop');
@@ -98,7 +99,7 @@ function validRtcSignal(signal){
  return false;
 }
 function toServerMembers(serverId,message){const members=new Set(data.servers.find(item=>item.id===serverId)?.members||[]);for(const [client,username] of clients)if(members.has(username))send(client,message)}
-function pub(u,viewer=u.username){return {id:u.id,username:u.username,displayName:u.displayName,avatar:u.avatar||'',title:shopModule.equippedTitle(data,u.id),minecraft:u.minecraft||null,activity:activityPresenceFor(u.username,viewer),showGameActivity:u.showGameActivity===true,presence:presenceFor(u.username),manualPresence:manualPresenceFor(u.username),oauth:u.oauth?{provider:u.oauth.provider}:null,role:u.id===APP_OWNER_USER_ID?roles.ROLES.APP_OWNER:u.role||roles.ROLES.MEMBER,roleLabel:roles.ROLE_LABELS[u.id===APP_OWNER_USER_ID?roles.ROLES.APP_OWNER:u.role]||roles.ROLE_LABELS.member,onboardingCompletedAt:u.onboardingCompletedAt||null,requiresGuidelines:roles.needsGuidelines(u,APP_OWNER_USER_ID),createdAt:u.createdAt}}
+function pub(u,viewer=u.username){return {id:u.id,username:u.username,displayName:u.displayName,avatar:u.avatar||'',title:shopModule.equippedTitle(data,u.id),minecraft:u.minecraft||null,activity:activityPresenceFor(u.username,viewer),showGameActivity:u.showGameActivity===true,presence:presenceFor(u.username),manualPresence:manualPresenceFor(u.username),oauth:u.oauth?{provider:u.oauth.provider}:null,role:u.id===APP_OWNER_USER_ID?roles.ROLES.APP_OWNER:u.role||roles.ROLES.MEMBER,roleLabel:roles.ROLE_LABELS[u.id===APP_OWNER_USER_ID?roles.ROLES.APP_OWNER:u.role]||roles.ROLE_LABELS.member,onboardingCompletedAt:u.onboardingCompletedAt||null,requiresGuidelines:roles.needsGuidelines(u,APP_OWNER_USER_ID),...(u.username===viewer&&roles.needsGuidelines(u,APP_OWNER_USER_ID)?{canChooseOnboardingUsername:canChooseUsername(u)}:{}),createdAt:u.createdAt}}
 function send(ws,o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))} function toUser(name,o){for(const [ws,u] of clients)if(u===name)send(ws,o)} function disconnectUser(name,reason='Account unavailable.'){for(const [ws,u] of clients)if(u===name)try{ws.close(1008,reason)}catch{}}
 function onlineFor(username){return [...new Set(clients.values())].filter(subject=>subject===username||(isAcceptedFriend(username,subject)&&presenceFor(subject)!=='offline'))}
 function visibleProfilesFor(username){const names=new Set([username,...clients.values()]);for(const friendship of Object.values(data.friends||{}))if(friendship.status==='accepted'&&(friendship.a===username||friendship.b===username)){names.add(friendship.a);names.add(friendship.b)}return Object.fromEntries([...names].filter(name=>data.users[name]&&(name===username||isAcceptedFriend(username,name))).map(name=>[name,pub(data.users[name],username)]))}
@@ -278,18 +279,34 @@ shopModule.shopRoutes(app,{data,save,requireAuth,originAllowed,createId:id,canUs
 bans.banRoutes(app,{data,save,requireAuth,originAllowed,ownerUserId:APP_OWNER_USER_ID,createId:id,database,disconnectUser});
 app.post('/api/onboarding/complete',requireAuth,(req,res)=>{
  if(!originAllowed(req))return res.status(403).json({error:'Request origin is not allowed.'});
- if(!roles.needsGuidelines(req.minecordUser,APP_OWNER_USER_ID))return res.status(409).json({error:'Onboarding is already complete.'});
+ const account=req.minecordUser;
+ if(!roles.needsGuidelines(account,APP_OWNER_USER_ID))return res.status(409).json({error:'Onboarding is already complete.',code:'onboarding_complete'});
  if(req.body?.acceptedGuidelines!==true)return res.status(400).json({error:'Confirm the community guidelines to finish onboarding.'});
- const displayName=clean(req.body?.displayName,32);
- if(displayName)req.minecordUser.displayName=displayName;
- const previousRole=req.minecordUser.role;
+ const previous=account.username,canChoose=canChooseUsername(account);
+ const submitted=typeof req.body?.username==='string'?req.body.username.trim():'';
+ // Password accounts already chose a permanent username when registering.
+ const username=canChoose?submitted:previous;
+ if(!canChoose&&submitted&&submitted!==previous)return res.status(400).json({error:'Use the username you chose when creating your account.'});
+ if(canChoose){
+   if(!/^[A-Za-z0-9_]{3,24}$/.test(username))return res.status(400).json({error:'Username must be 3–24 letters, numbers, or underscores.'});
+   if(reservedUsername(username))return res.status(400).json({error:'That username is reserved.'});
+   if(Object.values(data.users).some(other=>other.id!==account.id&&other.username.toLowerCase()===username.toLowerCase())||
+      (username.toLowerCase()!==previous.toLowerCase()&&Object.hasOwn(data.mergedUsernames||{},username.toLowerCase()))) {
+     return res.status(409).json({error:'That username is already taken.',code:'username_taken'});
+   }
+ }
+ const renamed=username!==previous;
+ const before={...data};
+ const next=renamed?renameOnboardingUser(data,previous,username):{...data,users:{...data.users}};
  const acceptedAt=Date.now();
- req.minecordUser.onboardingCompletedAt=acceptedAt;
- req.minecordUser.role=roles.ROLES.MEMBER;
- data.roleAudit.push({id:id('role'),accountId:req.minecordUser.id,actorId:req.minecordUser.id,previousRole,newRole:roles.ROLES.MEMBER,createdAt:acceptedAt});
- save();
- const profile=pub(req.minecordUser);
- toUser(req.minecordUser.username,{type:'profile',me:profile});
+ const user={...next.users[username],...(canChoose?{displayName:username}:{}),role:roles.ROLES.MEMBER,onboardingCompletedAt:acceptedAt};
+ next.users[username]=user;
+ next.roleAudit=[...data.roleAudit,{id:id('role'),accountId:account.id,actorId:account.id,previousRole:account.role,newRole:roles.ROLES.MEMBER,createdAt:acceptedAt}];
+ Object.assign(data,next);
+ try { save(); } catch(error) { Object.assign(data,before); throw error; }
+ const profile=pub(user);
+ if(renamed)disconnectUser(previous,'Username confirmed. Reconnect to continue.');
+ else toUser(username,{type:'profile',me:profile});
  broadcastPresence();
  res.json({user:profile});
 });
@@ -834,7 +851,7 @@ const GUIDELINES_REQUIRED_EVENTS=new Set([
  'message','dm','group_dm_create','group_dm_message','edit_message',
  'voice_join','voice_signal','call_start','call_accept','call_invite','call_media','call_signal'
 ]);
-wss.on('connection',(ws,req)=>{const authenticated=authUser(req);if(!authenticated){ws.close(1008,'Sign in required.');return}const ban=bans.activeBan(data,authenticated);if(ban){ws.close(1008,bans.banMessage(ban));return}const username=authenticated.username;clients.set(ws,username);sendReady(ws,username);broadcastPresence();ws.on('message',raw=>{let m;try{m=JSON.parse(raw)}catch{return}if(!m||typeof m!=='object'||Array.isArray(m))return;if(m.type==='hello'){return sendReady(ws,username)}if(!username)return;const me=data.users[username];
+wss.on('connection',(ws,req)=>{const authenticated=authUser(req);if(!authenticated){ws.close(1008,'Sign in required.');return}const ban=bans.activeBan(data,authenticated);if(ban){ws.close(1008,bans.banMessage(ban));return}const username=authenticated.username;clients.set(ws,username);sendReady(ws,username);broadcastPresence();ws.on('message',raw=>{let m;try{m=JSON.parse(raw)}catch{return}if(!m||typeof m!=='object'||Array.isArray(m)||!data.users[username])return;if(m.type==='hello'){return sendReady(ws,username)}if(!username)return;const me=data.users[username];
   if(GUIDELINES_REQUIRED_EVENTS.has(m.type)&&roles.needsGuidelines(me,APP_OWNER_USER_ID)){
     return send(ws,{type:'error',code:'guidelines_required',message:'Agree to the community rules before chatting or calling.'});
   }

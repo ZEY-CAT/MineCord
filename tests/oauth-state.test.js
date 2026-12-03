@@ -467,3 +467,73 @@ test('native OAuth cancellation returns only a correlated safe error link', asyn
   assert.equal(deepLink.searchParams.get('error'), 'cancelled');
   assert.equal(deepLink.searchParams.has('code'), false);
 });
+
+test('OAuth onboarding requires a unique handle and friends can find it after restart', async t => {
+  const files = createTestFiles();
+  let running = await startServer(files.databaseFile, files.preloadFile);
+  t.after(async () => {
+    await stopServer(running.child);
+    rmSync(files.directory, { recursive: true, force: true });
+  });
+  const register = await fetch(running.origin + '/api/auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Origin: running.origin },
+    body: JSON.stringify({ username: 'Taken_Name', password: 'long-test-password!' })
+  });
+  assert.equal(register.status, 201);
+  const peerCookie = register.headers.getSetCookie().find(value => value.startsWith('mc_session=')).split(';', 1)[0];
+  const post = (session, body) => fetch(running.origin + '/api/onboarding/complete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: session, Origin: running.origin },
+    body: JSON.stringify(body)
+  });
+  assert.equal((await post(peerCookie, { acceptedGuidelines: true, username: 'Different_Name' })).status, 400);
+  assert.equal((await post(peerCookie, { acceptedGuidelines: true, username: 'Taken_Name' })).status, 200);
+  const { state, cookie } = await beginMicrosoftSignIn(running.origin);
+  const callback = await fetch(running.origin + '/auth/microsoft/callback?state=' + encodeURIComponent(state) + '&code=approved-test-code', {
+    headers: { Cookie: cookie }, redirect: 'manual'
+  });
+  const session = callback.headers.getSetCookie().find(value => value.startsWith('mc_session=')).split(';', 1)[0];
+  const me = async () => (await (await fetch(running.origin + '/api/auth/me', { headers: { Cookie: session } })).json()).user;
+  const original = await me();
+  assert.equal(original.canChooseOnboardingUsername, true);
+  for (const username of ['', 'two words', 'constructor', 'a'.repeat(25)]) {
+    assert.equal((await post(session, { acceptedGuidelines: true, username })).status, 400);
+  }
+  const duplicate = await post(session, { acceptedGuidelines: true, username: 'TAKEN_name' });
+  assert.equal(duplicate.status, 409);
+  assert.equal((await duplicate.json()).code, 'username_taken');
+  assert.equal((await me()).requiresGuidelines, true);
+  const finished = await post(session, { acceptedGuidelines: true, username: 'Block_Friend' });
+  assert.equal(finished.status, 200);
+  const chosen = (await finished.json()).user;
+  assert.equal(chosen.username, 'Block_Friend');
+  assert.equal(chosen.displayName, 'Block_Friend');
+  assert.equal(chosen.id, original.id);
+  assert.equal(chosen.requiresGuidelines, false);
+  const repeated = await post(session, { acceptedGuidelines: true, username: 'Different_Name' });
+  assert.equal(repeated.status, 409);
+  assert.equal((await repeated.json()).code, 'onboarding_complete');
+  await stopServer(running.child);
+  running = await startServer(files.databaseFile, files.preloadFile);
+  assert.equal((await me()).username, 'Block_Friend');
+  assert.equal((await me()).id, original.id);
+
+  const { WebSocket } = require('ws');
+  const socket = new WebSocket(running.origin.replace('http:', 'ws:'), { headers: { Cookie: peerCookie } });
+  t.after(() => socket.terminate());
+  await once(socket, 'open');
+  const result = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Friend request did not return')), 3500);
+    socket.on('message', value => {
+      const message = JSON.parse(value);
+      if (message.type === 'error' || (message.type === 'friend_status' && message.user === 'Block_Friend')) {
+        clearTimeout(timer);
+        resolve(message);
+      }
+    });
+  });
+  socket.send(JSON.stringify({ type: 'friend_request', to: 'block_friend' }));
+  assert.equal((await result).status, 'pending');
+  socket.terminate();
+});
