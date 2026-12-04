@@ -35,3 +35,20 @@ production key without planning how existing clients will migrate to it.
 
 Clients built with the updater disabled must install the first trusted signed
 build manually. They cannot turn on signed updates from an unsigned old build.
+
+## Android APK release gate
+
+The public v1.0.2 APK uses package `com.minecord.app`, version code 1001,
+and a release certificate distinct from a debug key. To upgrade installations
+in place, configure the original release keystore in the trusted GitHub
+Actions workflow using `ANDROID_RELEASE_KEYSTORE_B64`,
+`ANDROID_RELEASE_KEYSTORE_PASSWORD`, `ANDROID_RELEASE_KEY_ALIAS`, and
+`ANDROID_RELEASE_KEY_PASSWORD`. Keep the keystore and passwords private.
+Do not generate a replacement key merely to make the release build pass.
+
+A trusted signed-candidate dispatch can produce the signed Android artifact
+when all four inputs are configured; otherwise it still produces a debug APK
+for testers. Publishing requires the release APK, matching certificate, same
+package ID, greater version code than v1.0.2, and all four packaged ABIs.
+Debug APKs are excluded from release assets. On a physical test device, verify
+upgrade over v1.0.2, sign-in persistence, and calls without uninstalling first.

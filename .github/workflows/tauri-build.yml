@@ -589,6 +589,54 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+      - name: Build signed Android release APK
+        id: signed-android
+        if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'ZEY-CAT/MineCord' && ((github.ref == 'refs/heads/main' && (inputs.signed_candidate || inputs.create_release)) || (github.ref == 'refs/heads/dev/minecord-release-candidate' && inputs.signed_candidate && !inputs.create_release)) }}
+        env:
+          ANDROID_RELEASE_KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_B64 }}
+          ORG_GRADLE_PROJECT_MINECORD_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          ORG_GRADLE_PROJECT_MINECORD_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+          ORG_GRADLE_PROJECT_MINECORD_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+          ANDROID_RELEASE_VERSION: ${{ inputs.version }}
+          REQUIRE_ANDROID_RELEASE: ${{ inputs.create_release }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ANDROID_RELEASE_KEYSTORE_B64" ] || [ -z "$ORG_GRADLE_PROJECT_MINECORD_ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ORG_GRADLE_PROJECT_MINECORD_ANDROID_KEY_ALIAS" ] || [ -z "$ORG_GRADLE_PROJECT_MINECORD_ANDROID_KEY_PASSWORD" ]; then
+            if [ "$REQUIRE_ANDROID_RELEASE" = 'true' ]; then
+              echo "::error::The existing Android release keystore and all signing inputs are required before publishing."
+              exit 1
+            fi
+            echo "::notice::Android release signing inputs are unavailable; the debug APK is still available for testing."
+            exit 0
+          fi
+          umask 077
+          KEY_DIR=$(mktemp -d "${RUNNER_TEMP}/minecord-android-key.XXXXXXXX")
+          export ORG_GRADLE_PROJECT_MINECORD_ANDROID_KEYSTORE_PATH="$KEY_DIR/release.jks"
+          trap 'rm -f -- "$ORG_GRADLE_PROJECT_MINECORD_ANDROID_KEYSTORE_PATH"; rmdir -- "$KEY_DIR"' EXIT
+          printf '%s' "$ANDROID_RELEASE_KEYSTORE_B64" | base64 --decode > "$ORG_GRADLE_PROJECT_MINECORD_ANDROID_KEYSTORE_PATH"
+          test -s "$ORG_GRADLE_PROJECT_MINECORD_ANDROID_KEYSTORE_PATH"
+          unset ANDROID_RELEASE_KEYSTORE_B64
+          npm run tauri -- android build --apk --ci
+          mapfile -t APKS < <(find src-tauri/gen/android/app/build/outputs/apk -path '*/universal/release/*.apk' -type f ! -name '*-unsigned.apk')
+          if [ "${#APKS[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one signed universal Android APK."
+            exit 1
+          fi
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          test -n "$APKSIGNER"
+          node scripts/verify-android-release.js "${APKS[0]}" "$(dirname "$APKSIGNER")" "$ANDROID_RELEASE_VERSION"
+          cp "${APKS[0]}" MineCord-Android.apk
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
+
+      - name: Upload signed Android APK
+        if: steps.signed-android.outputs.verified == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: minecord-android-release
+          path: MineCord-Android.apk
+          retention-days: 7
+          if-no-files-found: error
+
   web:
     name: Web (build + tests)
     runs-on: ubuntu-latest
@@ -706,6 +754,9 @@ jobs:
 
       - name: Exclude Android debug APK from release assets
         run: find release-assets -type f -name '*-debug.apk' -delete
+
+      - name: Require the verified Android installer
+        run: test -s release-assets/minecord-android-release/MineCord-Android.apk
 
       - name: List release assets
         run: find release-assets -type f -printf '%s %p\n' | sort -n
