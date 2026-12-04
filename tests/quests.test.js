@@ -59,3 +59,71 @@ test('quest handler rereads owner edits, rejects repo/public paths, and redacts 
   assert.equal((await response(handler)).code, 503);
   assert.deepEqual((await response(createQuestsHandler({ filename: '' }))).body, { quests: [] });
 });
+
+test('an owner approves by stable account ID and a reward is credited at most once', async t => {
+  const fixture = await fs.mkdtemp(path.join(os.tmpdir(), 'minecord-quest-claim-'));
+  t.after(() => fs.rm(fixture, { recursive: true, force: true }));
+  const filename = path.join(fixture, 'private.json');
+  const owner = { id: 'usr-owner-10000000', username: 'Owner' };
+  const approved = { id: 'usr-eligible-20000000', username: 'Eligible' };
+  const other = { id: 'usr-other-30000000', username: 'Other' };
+  const data = { users: { Owner: owner, Eligible: approved, Other: other }, shop: { balances: {}, transactions: [] } };
+  const routes = new Map();
+  const app = {
+    get(path, _auth, route) { routes.set('get:' + path, route); },
+    post(path, _auth, route) { routes.set('post:' + path, route); }
+  };
+  let failSave = false;
+  let persisted;
+  require('../server/quests').mountQuestRoutes(app, {
+    filename, logger, data, save() { if (failSave) throw new Error('fixture private error'); persisted = structuredClone(data.shop); },
+    isOwner: u => u?.id === owner.id,
+    canClaim: u => !!u && Object.values(data.users).includes(u),
+    requireAuth() {}, originAllowed: req => req.trusted,
+    createId: () => 'receipt-' + (data.shop.transactions.length + 1)
+  });
+  const call = (route, user, args = {}) => response((_req, res) => routes.get(route)({ minecordUser: user, trusted: true, ...args }, res));
+  const claim = (user, args = {}) => call('post:/api/quests/claim', user, { body: { questId: quest.id, amount: 10000 }, ...args });
+
+  await fs.writeFile(filename, JSON.stringify({ quests: [quest] }));
+  assert.deepEqual((await call('get:/api/quests', approved)).body, { quests: [quest] });
+  assert.equal((await claim(approved)).code, 403);
+  assert.equal((await call('get:/api/quests', owner)).body.canFindApprovalAccount, true);
+  assert.equal((await call('get:/api/quests/approval-account', other, { query: { username: 'eligible' } })).code, 403);
+  assert.deepEqual((await call('get:/api/quests/approval-account', owner, { query: { username: 'eligible' } })).body,
+    { username: 'Eligible', accountId: approved.id });
+
+  const approvedClaims = [{ questId: quest.id, accountId: approved.id }];
+  await fs.writeFile(filename, JSON.stringify({ quests: [quest], approvedClaims }));
+  assert.equal((await call('get:/api/quests', approved)).body.quests[0].canClaim, true);
+  assert.deepEqual((await call('get:/api/quests', other)).body, { quests: [quest] });
+  assert.equal((await claim(other)).code, 403);
+  assert.equal((await claim(approved, { trusted: false })).code, 403);
+  failSave = true;
+  assert.equal((await claim(approved)).code, 503);
+  assert.deepEqual(data.shop, { balances: {}, transactions: [] });
+  failSave = false;
+  const claims = await Promise.all([claim(approved), claim(approved)]);
+  assert.deepEqual(claims.map(r => r.code).sort(), [200, 201]);
+  assert.equal(data.shop.balances[approved.id], quest.rewardCredits);
+  assert.equal(data.shop.transactions.length, 1);
+  assert.equal(data.shop.transactions[0].kind, 'quest_reward');
+  assert.equal(data.shop.transactions[0].userId, approved.id);
+  assert.equal(data.shop.transactions[0].itemId, 'quest:' + quest.id);
+  assert.equal(data.shop.transactions[0].amount, quest.rewardCredits);
+
+  // A restart, rename, config change, and retry do not award the difference.
+  data.shop = persisted;
+  delete data.users.Eligible;
+  approved.username = 'Renamed';
+  data.users.Renamed = approved;
+  await fs.writeFile(filename, JSON.stringify({ quests: [{ ...quest, rewardCredits: 200 }] }));
+  assert.deepEqual((await claim(approved)).body,
+    { questId: quest.id, claimedReward: 150, balance: 150, replayed: true });
+  assert.equal((await call('get:/api/quests', approved)).body.quests[0].claimedReward, 150);
+  assert.equal((await claim({ ...approved, id: 'usr-newid-40000000' })).code, 403);
+  assert.equal(data.shop.transactions.length, 1);
+
+  await fs.writeFile(filename, JSON.stringify({ quests: [quest], approvedClaims: [{ questId: quest.id, accountId: 'Eligible' }] }));
+  assert.deepEqual((await call('get:/api/quests', other)).body, { error: 'Quests are temporarily unavailable.' });
+});

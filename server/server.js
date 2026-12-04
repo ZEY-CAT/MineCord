@@ -291,7 +291,6 @@ function requireAuth(req,res,next){req.minecordUser=authUser(req);if(!req.mineco
 function setSession(res,user){const token=crypto.randomBytes(32).toString('base64url'),expires=Date.now()+30*24*60*60*1000;database.createSession(crypto.createHash('sha256').update(token).digest('hex'),user.id,expires);res.cookie('mc_session',token,{httpOnly:true,sameSite:'lax',secure:APP_URL.startsWith('https://'),path:'/',maxAge:expires-Date.now()})}
 function localUser(username,password){const salt=crypto.randomBytes(16).toString('hex'),hash=crypto.scryptSync(password,salt,64,{N:16384,r:8,p:1,maxmem:64*1024*1024}).toString('hex');return {salt,hash}}
 function validPassword(password,user){if(!user.passwordHash||!user.passwordSalt)return false;const actual=crypto.scryptSync(password,user.passwordSalt,64,{N:16384,r:8,p:1,maxmem:64*1024*1024}),expected=Buffer.from(user.passwordHash,'hex');return expected.length===actual.length&&crypto.timingSafeEqual(actual,expected)}
-app.get('/api/quests', requireAuth, require('./quests').createQuestsHandler({ publicDir: PUBLIC }));
 function validLocalCredential(password,credential){
  if(!credential?.passwordHash||!credential?.passwordSalt)return false;
  const actual=crypto.scryptSync(password,credential.passwordSalt,64,{N:16384,r:8,p:1,maxmem:64*1024*1024});
@@ -318,6 +317,11 @@ setInterval(()=>{const now=Date.now();for(const [key,entry] of loginAttempts)if(
 accountLinks.accountLinkRoutes(app,{data,save,authUser,requireAuth,setSession,appUrl:APP_URL,ownerUserId:APP_OWNER_USER_ID,createId:id,originAllowed,oauthOrigin,oauthRedirectUri,oauthRedirectUriForState,database,activeBan:user=>bans.activeBan(data,user),banMessage:bans.banMessage,bindBrowserToOAuthState:oauthStateCookie.bindBrowserToOAuthState,hasBrowserOAuthState:oauthStateCookie.hasBrowserOAuthState,clearBrowserOAuthState:oauthStateCookie.clearBrowserOAuthState});
 accountMerge.ensureMergeState(data);
 shopModule.initializeShop(data);
+require('./quests').mountQuestRoutes(app,{
+ publicDir:PUBLIC,requireAuth,originAllowed,data,save,createId:id,
+ isOwner:user=>Boolean(APP_OWNER_USER_ID&&user?.id===APP_OWNER_USER_ID),
+ canClaim:user=>Boolean(APP_OWNER_USER_ID&&user&&!user.isBot&&Object.hasOwn(data.users,user.username)&&data.users[user.username].id===user.id&&!roles.needsGuidelines(user,APP_OWNER_USER_ID)&&!bans.activeBan(data,user))
+});
 const oauthContext={data,save,authUser,requireAuth,setSession,appUrl:APP_URL,ownerUserId:APP_OWNER_USER_ID,createId:id,originAllowed,oauthOrigin,oauthRedirectUri,oauthRedirectUriForState,database,bindBrowserToOAuthState:oauthStateCookie.bindBrowserToOAuthState,hasBrowserOAuthState:oauthStateCookie.hasBrowserOAuthState,clearBrowserOAuthState:oauthStateCookie.clearBrowserOAuthState,validPassword:hasValidPassword,buildAuthorizationUrl:accountLinks.buildAuthorizationUrl,fetchIdentity:accountLinks.fetchIdentity,invalidateConnections:(userIds,usernames=[])=>{for(const [socket,username] of clients)if(usernames.includes(username)||userIds.includes(data.users[username]?.id))socket.close(1008,'Account merged. Sign in again.')}};
 accountMerge.mergeRoutes(app,oauthContext);
 games.gamesRoutes(app,{data,save,requireAuth,id,originAllowed,database});

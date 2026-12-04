@@ -8,3 +8,8 @@
 .minecordQuestList article{padding:12px;border:1px solid var(--line,#494c55);border-radius:10px;overflow-wrap:anywhere}
 .minecordQuestList img{display:block;aspect-ratio:16/9;width:100%;object-fit:cover;border-radius:6px;margin-bottom:10px}
 .minecordQuestList p{white-space:pre-wrap}
+
+.minecordQuestAccount{margin-top:16px;padding-top:12px;border-top:1px solid var(--line,#494c55)}
+.minecordQuestAccount label,.minecordQuestAccount output{display:block;overflow-wrap:anywhere}
+.minecordQuestAccount input{box-sizing:border-box;max-width:100%;width:100%;margin:6px 0 8px}
+.minecordQuestAccount output:not(:empty){margin-top:8px}
