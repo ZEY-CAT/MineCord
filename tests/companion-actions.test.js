@@ -6,7 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const script = fs.readFileSync(path.join(__dirname, '../public/companion.js'), 'utf8');
-const source = script.slice(script.indexOf('  function activePet()'), script.indexOf('  function currentOnlineUsers()'));
+const source = script.slice(script.indexOf('  function pausedByGame()'), script.indexOf('  function currentOnlineUsers()'));
 
 function fixture({ overlayMode = false } = {}) {
   const changes = [];
@@ -21,6 +21,7 @@ function fixture({ overlayMode = false } = {}) {
     preferences: { enabled: true, ambientEnabled: true, reactionsEnabled: true,
       resting: false, animationsEnabled: true, overlayEnabled: overlayMode, animation: 'idle' },
     motion: { matches: false },
+    ownGameActive: false,
     overlayMode,
     document: { visibilityState: 'visible', getElementById: () => node },
     Math: { floor: Math.floor, random: () => 0 },
@@ -53,7 +54,7 @@ function fixture({ overlayMode = false } = {}) {
 test('ambient motion uses one quiet timer and stops when hidden, disabled, napping or reduced motion applies', () => {
   for (const condition of ['motion.matches = true', "document.visibilityState = 'hidden'",
     'preferences.ambientEnabled = false', 'preferences.resting = true', 'preferences.enabled = false',
-    'preferences.animationsEnabled = false', "preferences.animation = 'walking'"]) {
+    'preferences.animationsEnabled = false', 'preferences.pauseWhileGaming = true; ownGameActive = true', "preferences.animation = 'walking'"]) {
     const { run, timers, changes } = fixture();
     run('scheduleAmbient(); scheduleAmbient()');
     assert.equal(timers.size, 1);

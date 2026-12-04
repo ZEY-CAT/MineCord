@@ -19,12 +19,18 @@
 #minecordCompanionMenu button:hover{background:#3c4050}
 .mc-pet-animation-idle svg{animation:mc-pet-idle 2.8s ease-in-out infinite}
 .mc-pet-animation-walking svg{animation:mc-pet-walking .55s steps(2,end) infinite}
+.mc-pet-animation-running svg{animation:mc-pet-run .28s steps(2,end) infinite}
+.mc-pet-animation-sitting svg{animation:mc-pet-sit 3.6s ease-in-out infinite}
+.mc-pet-animation-jumping svg{animation:mc-pet-jump .85s ease-in-out infinite}
 .mc-pet-animation-sleeping svg{animation:mc-pet-sleeping 3s ease-in-out infinite}
 .mc-pet-animation-happy svg{animation:mc-pet-hop .42s ease-in-out 3}
 .mc-pet-animation-excited svg{animation:mc-pet-excited .3s ease-in-out 5}
 .mc-pet-animation-playful svg{animation:mc-pet-play 1s ease-in-out 2}
 @keyframes mc-pet-idle{50%{transform:translateY(-3px)}}
 @keyframes mc-pet-walking{50%{transform:translateY(-3px) rotate(3deg)}}
+@keyframes mc-pet-run{0%,100%{transform:translate(-3px,0) rotate(-9deg) scale(1.06,.96)}50%{transform:translate(3px,-6px) rotate(11deg) scale(.97,1.07)}}
+@keyframes mc-pet-sit{0%,100%{transform:scale(1.06,.86)}50%{transform:scale(1.065,.89)}}
+@keyframes mc-pet-jump{0%,100%{transform:scale(1.08,.89)}38%{transform:translateY(-16px) scale(.96,1.08)}52%{transform:translateY(-15px)}}
 @keyframes mc-pet-sleeping{50%{transform:scaleY(.94) translateY(2px)}}
 @keyframes mc-pet-hop{50%{transform:translateY(-13px) scale(1.04)}}
 @keyframes mc-pet-excited{50%{transform:translateY(-7px) rotate(-5deg)}}
@@ -47,3 +53,9 @@
 .mc-pet-animation-peek svg{animation:mc-pet-peek 1.35s ease-in-out}
 @keyframes mc-pet-stretch{30%{transform:scale(1.12,.86)}65%{transform:scale(.9,1.12)}}
 @keyframes mc-pet-peek{35%{transform:translateX(-4px) rotate(-6deg)}70%{transform:translateX(4px) rotate(6deg)}}
+
+.mc-pet-hint{color:#c9d1e0;font-size:.78rem;margin:5px 0 8px;min-height:0}
+.mc-pet-hint:empty{margin:0}
+#minecordCompanionMenu .mc-pet-actions button{overflow-wrap:anywhere}
+
+#minecordOverlaySizeRow[hidden],#minecordPetShopAccessory[hidden]{display:none!important}

@@ -1,0 +1,20 @@
+'use strict';
+const assert=require('node:assert/strict');
+const test=require('node:test');
+const {readFileSync}=require('node:fs');
+const {appearanceValue,selectedAppearance}=require('../public/app-workspace.js');
+const html=readFileSync(require.resolve('../public/index.html'),'utf8');
+test('appearance supports dark, light and device preferences with a dark application default',()=>{
+  assert.equal(appearanceValue(null),'dark');
+  assert.equal(appearanceValue('unknown'),'dark');
+  assert.equal(selectedAppearance('system',true),'light');
+  assert.equal(selectedAppearance('system',false),'dark');
+  assert.equal(selectedAppearance('light',false),'light');
+});
+test('desktop and mobile controls reuse call state and preserve game navigation',()=>{
+  assert.equal((html.match(/data-mc-audio="mic"/g)||[]).length,2);
+  assert.equal((html.match(/data-mc-audio="headphones"/g)||[]).length,2);
+  assert.match(html,/aria-controls="mcMembersPanel"/);
+  assert.equal((html.match(/class="navItem mcGamesLink"/g)||[]).length,2);
+  assert.match(html,/minecord-icon\.svg\?v=white-cube-v1/);
+});

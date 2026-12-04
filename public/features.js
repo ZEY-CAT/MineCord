@@ -322,6 +322,7 @@
       }
       renderUser();
       showShopStatus(equipped ? 'Cosmetic equipped.' : 'Cosmetic unequipped.');
+      window.dispatchEvent(new Event('minecord:shop-updated'));
     } catch (error) {
       showShopStatus(error.message, true);
     } finally {
@@ -414,6 +415,7 @@
       show('purchaseModal', false);
       shopState.tab = 'inventory';
       showShopStatus(isNitro(item) ? 'MineCord Nitro is active permanently.' : 'Demo cosmetic purchased and added to your inventory.');
+      window.dispatchEvent(new Event('minecord:shop-updated'));
     } catch (error) {
       // A retry of this confirmation reuses its purchase key if the first response was lost.
       $('purchaseStatus').textContent = error.message;

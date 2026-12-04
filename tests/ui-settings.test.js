@@ -56,10 +56,10 @@ test('gamer ui toggle exists and persists', () => {
   assert.match(html, /localStorage\.setItem\('gamerUi'/);
 });
 
-test('first login prompts for gamer ui', () => {
+test('gamer accent does not interrupt first login', () => {
   const html = readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
-  assert.match(html, /localStorage\.getItem\('gamerUi'\)===null/);
-  assert.match(html, /showConfirm\('Enable Gamer UI\?/);
+  assert.match(html, /localStorage\.getItem\('gamerUi'\)==='true'/);
+  assert.doesNotMatch(html, /showConfirm\('Enable Gamer UI\?/);
 });
 
 

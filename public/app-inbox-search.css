@@ -1,0 +1,54 @@
+.mcQuickTools { display:flex; align-items:center; gap:6px; min-width:0 }
+.mcQuickTools[hidden], .mcQuickBadge[hidden] {display:none}
+.mcQuickTools .mcQuickTrigger {
+  display:inline-flex; align-items:center; justify-content:center; gap:8px; position:relative;
+  min-width:36px; min-height:36px; margin:0; padding:6px; border:1px solid transparent;
+  border-radius:8px; color:var(--text,#eee); background:transparent; white-space:nowrap;
+}
+.mcQuickTools .mcQuickSearchTrigger {
+  justify-content:flex-start; min-width:min(176px,26vw); padding-inline:9px;
+  background:var(--mc-inset,#17181d); color:var(--muted,#b6b8c4); border-color:#ffffff16;
+}
+.mcQuickTrigger svg {width:19px;height:19px; flex:none}
+.mcQuickTrigger:hover {background:var(--mc-hover,#393c46)}
+.mcQuickBadge {position:absolute;right:-3px;top:-3px;min-width:16px;padding:1px 4px;border-radius:20px;background:#c33146;color:white;font:700 10px/14px system-ui;text-align:center}
+.mcQuickDialog {
+  position:fixed; inset:0; display:none; box-sizing:border-box; margin:auto;
+  width:min(520px,calc(100% - 24px)); max-width:none; max-height:min(76vh,580px); max-height:min(76dvh,580px);
+  padding:16px; border:1px solid #ffffff22; border-radius:14px;
+  background:var(--mc-surface,#242631); color:var(--text,#eee); box-shadow:0 20px 80px #0009;
+  overflow:auto; overscroll-behavior:contain; color-scheme:dark;
+}
+.mcQuickDialog[open] {display:block}
+.mcQuickDialog::backdrop {background:#0008}
+.mcQuickHead {display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px}
+.mcQuickHead h2 {font:700 19px/1.2 system-ui;margin:0}
+.mcQuickDialog .mcQuickClose {width:36px;height:36px;flex:none;padding:0;margin:0;background:transparent;font:24px/1 system-ui}
+.mcQuickDialog .mcQuickQuery {box-sizing:border-box;width:100%;min-width:0;min-height:44px;margin:0;font-size:16px}
+.mcQuickNote {padding:5px 2px;color:var(--muted,#b6b8c4);font-size:13px}
+.mcQuickResults {display:grid;gap:5px}
+.mcQuickDialog .mcQuickRow,.mcQuickInvite,.mcQuickCall {
+  box-sizing:border-box;display:flex;align-items:center;gap:8px;min-width:0;width:100%;
+  margin:0;min-height:44px;padding:8px 10px;border:1px solid transparent;border-radius:8px;
+  text-align:left;background:var(--mc-inset,#1d1f28);color:inherit;
+}
+.mcQuickDialog .mcQuickRow:hover {background:var(--mc-hover,#393c46)}
+.mcQuickCopy {display:grid;gap:4px;flex:1;min-width:0;overflow:hidden}
+.mcQuickCopy strong,.mcQuickCopy small,.mcQuickCall strong,.mcQuickCall small {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mcQuickDialog small {color:var(--muted,#b6b8c4)}
+.mcQuickChip {flex:none;background:#ffffff14;border-radius:12px;padding:2px 7px;font-size:11px}
+.mcQuickSubhead {margin:18px 0 8px;font:700 14px/1.2 system-ui}
+.mcQuickCall {display:grid;gap:3px}
+.mcQuickDialog .mcQuickInviteAction {width:auto;min-height:38px;flex:none;padding:4px 7px;margin:0}
+.mcQuickTools button:focus-visible,.mcQuickDialog button:focus-visible,.mcQuickDialog input:focus-visible {
+  outline:2px solid #9eb0ff;outline-offset:-2px;
+}
+@media(max-width:700px) {
+  .mcQuickTools .mcQuickSearchTrigger {min-width:36px;padding-inline:6px;justify-content:center}
+  .mcQuickSearchTrigger span {display:none}
+}
+@media(max-width:360px) {
+  .mcQuickDialog {padding:12px}
+  .mcQuickInvite {flex-wrap:wrap}
+  .mcQuickInvite .mcQuickCopy {flex-basis:100%}
+}

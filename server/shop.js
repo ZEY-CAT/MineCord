@@ -12,6 +12,8 @@ const CATALOG = Object.freeze([
   { id: 'demo-theme-forest', category: 'Themes', name: 'Forest Theme', description: 'A calm green accent palette for your client profile.', price: 250, preview: 'linear-gradient(135deg,#12291f,#3b8059)', slot: 'theme' },
   { id: 'demo-badge-builder', category: 'Badges', name: 'Builder Badge', description: 'A profile flair badge. This does not grant permissions.', price: 90, preview: 'linear-gradient(135deg,#687386,#aeb6c4)', slot: 'badge' },
   { id: 'demo-badge-stargazer', category: 'Badges', name: 'Stargazer Badge', description: 'A starfield-inspired profile flair badge.', price: 110, preview: 'linear-gradient(135deg,#171b43,#a174fa)', slot: 'badge' },
+  { id: 'pet-accessory-crown', category: 'Pet Accessories', name: 'Tiny Gold Crown', description: 'Equip a little gold crown for your MineCord pet.', price: 180, preview: 'linear-gradient(135deg,#fff1a4,#d49a32)', slot: 'pet-accessory' },
+  { id: 'pet-accessory-bow', category: 'Pet Accessories', name: 'Starlight Bow', description: 'Equip a lavender bow for your MineCord pet.', price: 140, preview: 'linear-gradient(135deg,#f1d1ff,#9f61de)', slot: 'pet-accessory' },
   { id: 'demo-title-president', category: 'Titles', name: 'PRESIDENT', description: 'A cosmetic title for your inventory.', price: 200, preview: 'linear-gradient(135deg,#143e64,#97752c)', slot: 'title' },
   { id: 'demo-title-dictator', category: 'Titles', name: 'DICTATOR', description: 'A cosmetic title for your inventory.', price: 200, preview: 'linear-gradient(135deg,#412238,#973f42)', slot: 'title' }
 ]);
@@ -57,6 +59,16 @@ function equippedCosmetics(data, userId) {
     if (entry.equipped && ['decoration', 'nameplate', 'badge'].includes(item?.slot)) result[item.slot] = item.id;
   }
   return result;
+}
+
+function companionCosmetics(data, userId) {
+  const inventories = data.shop?.inventory;
+  const entries = inventories && Object.hasOwn(inventories, userId) && Array.isArray(inventories[userId]) ? inventories[userId] : [];
+  const accessories = entries.filter(entry => CATALOG_BY_ID.get(entry?.itemId)?.slot === 'pet-accessory');
+  return {
+    accessory: accessories.find(entry => entry.equipped === true)?.itemId || null,
+    ownedAccessories: [...new Set(accessories.map(entry => entry.itemId))]
+  };
 }
 
 function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, canUseShop, hasUnlimitedCredits = () => false, canOfferNitro = () => true, canClaimFreeNitro = () => false, onCosmeticsChanged, onTitleChanged }) {
@@ -210,10 +222,10 @@ function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, can
     }
     owned.equipped = equipped;
     if (!persistShop(res, before)) return;
-    if (onCosmeticsChanged) onCosmeticsChanged(req.minecordUser);
+    if (item.slot !== 'pet-accessory' && onCosmeticsChanged) onCosmeticsChanged(req.minecordUser);
     else if (item.slot === 'title') onTitleChanged?.(req.minecordUser);
     res.json({ inventory: inventoryFor(userId), title: equippedTitle(data, userId), cosmetics: equippedCosmetics(data, userId) });
   });
 }
 
-module.exports = { hasNitro, grantNitroToConfiguredOwner, CATALOG, DEMO_CURRENCY, INITIAL_DEMO_CREDITS, initializeShop, equippedTitle, equippedCosmetics, shopRoutes };
+module.exports = { hasNitro, grantNitroToConfiguredOwner, CATALOG, DEMO_CURRENCY, INITIAL_DEMO_CREDITS, initializeShop, equippedTitle, equippedCosmetics, companionCosmetics, shopRoutes };

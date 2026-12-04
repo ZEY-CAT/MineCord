@@ -1,0 +1,56 @@
+/* Workspace controls sit below the scrollable chat navigation. */
+.mcAudioControls { display:flex; gap:5px; align-items:center; }
+.app > .side .userBar { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; }
+.app > .side .userBar .mcAudioControls { grid-column:1/-1; justify-content:flex-end; border-top:1px solid var(--line); padding-top:4px; }
+.mcAudioControls button, #mcToggleMembers { min-height:34px; min-width:36px; padding:5px; color:var(--ink); background:transparent; box-shadow:none; border-color:transparent; }
+.mcAudioControls button:hover, #mcToggleMembers:hover { background:var(--hover); }
+.mcAudioControls button[aria-pressed="true"] { color:var(--red); background:var(--hover); }
+.mcDrawerAudio { margin-top:auto; flex:0 0 auto; padding:6px 12px max(6px,env(safe-area-inset-bottom,0px)); border-top:1px solid var(--line); background:var(--side); }
+.mcDrawerAudio button { min-height:44px; min-width:44px; }
+.mcDrawerAudio button:last-child { margin-left:auto; }
+.mcAppearanceRow { display:grid; gap:6px; max-width:275px; margin:10px 0 14px; }
+.mcAppearanceRow select { width:100%; }
+#mcToggleMembers { display:none; }
+@media (min-width:981px) {
+  #mcToggleMembers { display:inline-grid; place-items:center; }
+  .app[data-mc-members="hidden"] { grid-template-columns:72px 240px minmax(0,1fr); }
+  .app[data-mc-members="hidden"] > #mcMembersPanel { display:none; }
+}
+
+html[data-mc-appearance="light"] {
+  color-scheme:light;
+  --ink:#15251b; --text:#15251b; --muted:#475e4e; --canvas:#edf4ee; --side:#e1ece2;
+  --rail:#d3e2d6; --panel:#f7faf7; --panel-border:#b8cdbc; --surface-edge:#bacdbd;
+  --line:#bacdbd; --hover:#cbdfcf; --input-bg:#fff; --input-border:#849e8a;
+  --blue:#17613b; --green:#246e43; --red:#ac252c; --yellow:#775911;
+}
+html[data-mc-appearance="light"] body { background:var(--canvas); color:var(--ink); }
+html[data-mc-appearance="light"] .app > :is(.rail,.side,.right), html[data-mc-appearance="light"] :is(.drawerHeader,.sideDrawer,.rightDrawer,.sideHead,.top,.rightHead,.userBar) { background:var(--side); color:var(--ink); border-color:var(--line); }
+html[data-mc-appearance="light"] .app > .main, html[data-mc-appearance="light"] :is(.composer,.composerBox) { background:var(--panel); color:var(--ink); border-color:var(--line); }
+html[data-mc-appearance="light"] :is(.modal .card,.modalCard,.settingsWindow,.callBar,.incoming,.toast,.shopCard,.questCard,.activityCard) { background:var(--panel); color:var(--ink); border-color:var(--line); }
+html[data-mc-appearance="light"] :is(.section,.rightHead,.channelSectionLabel,.channelNavItem,.activityLine,label,.topTools button.icon) { color:var(--muted); }
+html[data-mc-appearance="light"] :is(.navItem,.friendRow,.person,.msg):hover, html[data-mc-appearance="light"] :is(.navItem.active,.channelNavItem.active) { background:var(--hover); color:var(--ink); }
+html[data-mc-appearance="light"] :is(.serverIcon:not(.active),.serverNavItem:not(.active)) { background:#c1d6c6; color:#193d28; }
+html[data-mc-appearance="light"] .serverNavItem.active { background:#246e43; color:#fff; }
+html[data-mc-appearance="light"] .rail .serverNavItem::before { background:#246e43; }
+html[data-mc-appearance="light"] button:not(.primary,.danger,.serverIcon,.channelNavItem) { background-color:var(--panel); color:var(--ink); border-color:var(--line); }
+html[data-mc-appearance="light"] button.primary, html[data-mc-appearance="light"] .primary { background:#1e6940; color:#fff; }
+html[data-mc-appearance="light"] :is(input,select,textarea) { background-color:var(--input-bg); color:var(--ink); border-color:var(--input-border); }
+html[data-mc-appearance="light"] :is(.composer,.main) .messages .msg .bubble { color:var(--ink); }
+html[data-mc-appearance="light"] .mcAudioControls button[aria-pressed="true"] { color:var(--red); }
+html[data-mc-appearance="light"] .appOwnerName { color:#880000!important; }
+html[data-mc-appearance="light"] { --mc-inset:#edf4ee; --mc-surface:#f7faf7; --mc-hover:#cbdfcf; }
+html[data-mc-appearance="light"] :is(.mcQuickDialog,.settingsGroup,.settingsTop,.settingsNavigation,.settingsContent) { color-scheme:light; background:var(--panel); color:var(--ink); border-color:var(--line); }
+html[data-mc-appearance="light"] :is(.mcQuickDialog .mcQuickRow,.mcQuickInvite,.mcQuickCall) { background:var(--mc-inset); }
+@media(max-width:480px){
+  .app .main > .top { padding-inline:6px; gap:4px; }
+  .app .topTools { gap:2px; }
+  .app .topTools button.icon { padding:4px; min-width:34px; }
+  .app .mcSearchMount { min-width:0; }
+  .app .mcQuickTools { gap:1px; }
+  .app .mcQuickTools .mcQuickTrigger { min-width:36px; padding-inline:4px; min-height:44px; }
+  .app .top #helpTopBtn { display:none!important; } /* Still available in mobile navigation. */
+}
+html[data-mc-gamer-accent="true"]:not([data-mc-appearance="light"]) body {
+  background:linear-gradient(135deg,#161c19,#232e29);
+}

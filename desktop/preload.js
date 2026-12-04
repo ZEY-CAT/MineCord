@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('minecordDesktop', {
-  setCompanionOverlay: visible => ipcRenderer.invoke('minecord:set-companion-overlay', visible),
+  setCompanionOverlay: (visible, options) => ipcRenderer.invoke('minecord:set-companion-overlay', visible, options),
   openExternalAuth: url => ipcRenderer.invoke('minecord:open-external-auth', url),
   openAppInBrowser: () => ipcRenderer.invoke('minecord:open-app-in-browser'),
   getInitialOAuthUrl: () => ipcRenderer.invoke('minecord:get-initial-oauth-url'),

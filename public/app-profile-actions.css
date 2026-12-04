@@ -1,0 +1,20 @@
+.mc-profile-actions{position:fixed;inset:auto;margin:0;box-sizing:border-box;width:min(18rem,calc(100% - 16px));max-height:calc(100% - 16px);overflow:auto;border:1px solid var(--border,#42464f);border-radius:16px;padding:8px;color:var(--text,#f5f5f5);background:var(--surface,#22252b);box-shadow:0 14px 44px #0008}
+.mc-profile-actions::backdrop{background:#0004}
+.mc-profile-actions header{position:static;display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 8px}
+.mc-profile-actions h2{font:700 1rem/1.3 var(--font-ui,system-ui);margin:0;overflow-wrap:anywhere}
+.mc-actions-close,.mc-actions-item,.mc-actions-trigger,.mc-message-profile{border:0;background:transparent;color:inherit;font:inherit;cursor:pointer}
+.mc-actions-item,.mc-actions-close{min-height:44px;border-radius:8px}
+.mc-actions-item{display:block;width:100%;text-align:start;padding:8px 12px}
+.mc-actions-close,.mc-actions-trigger{min-width:36px}
+.mc-actions-trigger{min-height:28px;margin-inline-start:auto;flex:none;border-radius:7px;line-height:1}
+.mc-message-profile{padding:0;text-align:start;max-width:100%;min-width:0}
+.mc-message-profile:hover{text-decoration:underline}
+.mc-actions-item:hover,.mc-actions-close:hover,.mc-actions-trigger:hover{background:#8e96ac30}
+.mc-actions-item:focus-visible,.mc-actions-close:focus-visible,.mc-actions-trigger:focus-visible,.mc-message-profile:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+.mc-actions-danger{color:#ff9da2}
+.mc-actions-profile{display:flex;align-items:center;gap:10px;padding:8px;overflow-wrap:anywhere}
+.mc-actions-profile p{margin:3px 0}
+.mc-actions-profile img,.mc-actions-initial{display:grid;place-items:center;width:46px;height:46px;object-fit:cover;border-radius:12px;background:#8e96ac30;flex:none}
+.friendRemove[hidden],.msgEdit[hidden],.msgDelete[hidden]{display:none!important}
+@media(pointer:coarse){.mc-actions-trigger{min-width:44px;min-height:44px}}
+.mc-pet-wave-toast:not(:empty){position:fixed;z-index:90;inset-inline:12px;inset-block-end:max(20px,env(safe-area-inset-bottom));width:max-content;max-width:calc(100% - 24px);margin-inline:auto;padding:10px 14px;border:1px solid var(--line,#42464f);border-radius:12px;color:var(--text,#fafafa);background:var(--surface,#22252b);box-shadow:0 8px 22px #0005;overflow-wrap:anywhere;pointer-events:none}

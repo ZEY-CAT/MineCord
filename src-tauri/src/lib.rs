@@ -31,8 +31,50 @@ fn updates_enabled() -> bool {
     !cfg!(target_os = "ios") && !cfg!(debug_assertions) && option_env!("MINECORD_UPDATER_ENABLED") == Some("1")
 }
 
+#[cfg(not(mobile))]
+fn size_companion_on_monitor(
+    main: &tauri::WebviewWindow,
+    overlay: &tauri::WebviewWindow,
+    width: f64,
+    height: f64,
+) {
+    use tauri::{LogicalSize, PhysicalPosition, PhysicalSize};
+
+    if let Some(monitor) = main.current_monitor().ok().flatten()
+        .or_else(|| main.primary_monitor().ok().flatten())
+    {
+        let work = monitor.work_area();
+        let desired = LogicalSize::new(width, height).to_physical::<u32>(monitor.scale_factor());
+        let padding = (16.0 * monitor.scale_factor()).round() as u32;
+        let width = desired.width.min(work.size.width).max(1);
+        let height = desired.height.min(work.size.height).max(1);
+        let x = work.position.x.saturating_add(work.size.width.saturating_sub(width).saturating_sub(padding) as i32);
+        let y = work.position.y.saturating_add(work.size.height.saturating_sub(height).min(padding) as i32);
+        // Absolute positioning is controlled by the compositor on some Linux desktops.
+        let _ = overlay.set_position(PhysicalPosition::new(x, y));
+        let _ = overlay.set_size(PhysicalSize::new(width, height));
+    } else {
+        let _ = overlay.set_size(LogicalSize::new(width, height));
+    }
+}
+
 #[tauri::command]
-async fn set_companion_overlay(app: tauri::AppHandle, visible: bool) -> Result<(), String> {
+async fn set_companion_overlay(
+    app: tauri::AppHandle,
+    main: tauri::WebviewWindow,
+    visible: bool,
+    size: Option<String>,
+) -> Result<(), String> {
+    if main.label() != "main" {
+        return Err("The desktop pet can only be changed from the MineCord app.".into());
+    }
+    #[cfg(not(mobile))]
+    if !main.url().is_ok_and(|url| {
+        url.origin().ascii_serialization() == "https://minecord-8vg2.onrender.com"
+            && url.path() == "/app" && url.username().is_empty() && url.password().is_none()
+    }) {
+        return Err("The desktop pet request did not come from the MineCord app.".into());
+    }
     if !visible {
         if let Some(window) = app.get_webview_window("companion") {
             window.close().map_err(|_| "The desktop pet could not be closed.".to_string())?;
@@ -42,6 +84,7 @@ async fn set_companion_overlay(app: tauri::AppHandle, visible: bool) -> Result<(
 
     #[cfg(mobile)]
     {
+        let _ = size;
         return Err("A desktop pet overlay is not available on this device.".into());
     }
 
@@ -50,28 +93,45 @@ async fn set_companion_overlay(app: tauri::AppHandle, visible: bool) -> Result<(
         use tauri::webview::WebviewWindowBuilder;
         use tauri::WebviewUrl;
 
+        let (width, height) = match size.as_deref() {
+            Some("small") => (128.0, 120.0),
+            None | Some("medium") => (176.0, 164.0),
+            Some("large") => (240.0, 220.0),
+            Some(_) => return Err("Choose a supported desktop pet size.".into()),
+        };
         if let Some(window) = app.get_webview_window("companion") {
+            if size.is_some() {
+                size_companion_on_monitor(&main, &window, width, height);
+            }
             window.show().map_err(|_| "The desktop pet could not be shown.".to_string())?;
             return Ok(());
         }
 
-        let url = "https://minecord-8vg2.onrender.com/companion.html?companionOverlay=1"
-            .parse()
-            .map_err(|_| "The desktop pet address is invalid.".to_string())?;
-        WebviewWindowBuilder::new(&app, "companion", WebviewUrl::External(url))
+        const ADDRESS: &str = "https://minecord-8vg2.onrender.com/companion.html?companionOverlay=1";
+        let url = ADDRESS.parse().map_err(|_| "The desktop pet address is invalid.".to_string())?;
+        let window = WebviewWindowBuilder::new(&app, "companion", WebviewUrl::External(url))
             .title("MineCord Companion")
-            .inner_size(176.0, 164.0)
-            .min_inner_size(140.0, 130.0)
-            .max_inner_size(240.0, 220.0)
-            .position(48.0, 48.0)
+            .inner_size(width, height)
             .transparent(true)
             .decorations(false)
             .always_on_top(true)
             .skip_taskbar(true)
             .resizable(false)
             .focused(false)
+            .visible(false)
+            .on_navigation(|url| url.as_str() == ADDRESS)
             .build()
             .map_err(|_| "The desktop pet overlay could not be opened.".to_string())?;
+        size_companion_on_monitor(&main, &window, width, height);
+        #[cfg(any(windows, target_os = "macos"))]
+        if window.set_ignore_cursor_events(true).is_err() {
+            let _ = window.close();
+            return Err("The desktop pet could not be made click-through.".into());
+        }
+        if window.show().is_err() {
+            let _ = window.close();
+            return Err("The desktop pet could not be shown.".into());
+        }
         Ok(())
     }
 }

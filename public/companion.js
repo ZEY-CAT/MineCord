@@ -5,9 +5,25 @@
     slime: { label: 'Moss Slime', color: '#7ad987', dark: '#378d57', light: '#b8f4a8', eyes: '#283a42' },
     fox: { label: 'Ember Fox', color: '#f39a52', dark: '#b95838', light: '#fff0cf', eyes: '#3e2c31' },
     bee: { label: 'Honey Bee', color: '#f4cf4e', dark: '#4c3c33', light: '#fff2a7', eyes: '#332e35' },
-    axolotl: { label: 'Bubble Axolotl', color: '#ed9fbd', dark: '#b85f8b', light: '#ffe0ed', eyes: '#413342' }
+    axolotl: { label: 'Bubble Axolotl', color: '#ed9fbd', dark: '#b85f8b', light: '#ffe0ed', eyes: '#413342' },
+    misty: { label: 'Misty Tabby', color: '#a48d7d', dark: '#634f49', light: '#f1d8c1', eyes: '#38543c' },
+    cat: { label: 'Moonlight Cat', color: '#626e8f', dark: '#383e64', light: '#e3dcff', eyes: '#25273d' },
+    dog: { label: 'Biscuit Dog', color: '#cd925e', dark: '#73442e', light: '#f5d4a8', eyes: '#3b2a24' },
+    wolf: { label: 'Frost Wolf', color: '#93a4b5', dark: '#4f6074', light: '#f0f6ff', eyes: '#334255' },
+    rabbit: { label: 'Clover Rabbit', color: '#efe4de', dark: '#a3818e', light: '#ffeef2', eyes: '#473747' }
   };
-  const animations = ['idle', 'walking', 'sleeping', 'happy', 'excited', 'playful'];
+  const accessories = { none: 'None', bandana: 'Bandana', flower: 'Flower' };
+  const shopAccessories = { 'pet-accessory-crown': 'Shop Crown', 'pet-accessory-bow': 'Shop Bow' };
+  const toys = {
+    ball: { label: 'Ball', art: '●', animation: 'excited', text: 'Chasing the ball!', notes: [440, 660, 880] },
+    feather: { label: 'Feather', art: '✦', animation: 'playful', text: 'Pounce!', notes: [660, 523, 784] },
+    treat: { label: 'Treat', art: '◆', animation: 'happy', text: 'Crunch! Thanks for the treat.', notes: [392, 523] }
+  };
+  const labelOptions = (items) => Object.entries(items).map(([id, item]) => `<option value="${id}">${item.label || item}</option>`).join('');
+  const overlaySizes = { small: 'Small', medium: 'Medium', large: 'Large' };
+  const cloudFields = ['enabled', 'name', 'skin', 'animation', 'animationsEnabled', 'reactionsEnabled', 'ambientEnabled', 'resting', 'styleAccessory', 'toy', 'soundsEnabled', 'friendWavesEnabled'];
+  let cloud = null;
+  const animations = ['idle', 'walking', 'running', 'sitting', 'jumping', 'sleeping', 'happy', 'excited', 'playful'];
   const reactions = {
     happy: ['A new message! ✨', 'That made my day!', 'Sending a tiny wave!'],
     excited: ['A friend is here!', 'Adventure time!', 'Yay, a familiar face!'],
@@ -16,9 +32,14 @@
     invite: ['A new adventure awaits!', 'Let’s go together!', 'Someone saved you a spot!'],
     ringing: ['Incoming call!', 'Someone’s calling!']
   };
-  const defaults = { enabled: false, name: 'Sprout', skin: 'slime', animation: 'idle', animationsEnabled: true, reactionsEnabled: true, ambientEnabled: true, resting: false, overlayEnabled: false, x: null, y: null };
+  const defaults = { enabled: false, name: 'Sprout', skin: 'slime', animation: 'idle', animationsEnabled: true, reactionsEnabled: true, ambientEnabled: true, resting: false, styleAccessory: 'none', toy: 'ball', soundsEnabled: false, friendWavesEnabled: false, pauseWhileGaming: false, overlayEnabled: false, overlaySize: null, x: null, y: null };
   let preferences = { ...defaults };
   let accountId = 'guest';
+  let localAccountPreferences = false;
+  let equippedAccessory = null;
+  let ownGameActive = false;
+  let audioContext;
+  let lastSound = 0;
   let temporaryAnimation = '';
   let returnTimer = 0;
   let bubbleTimer = 0;
@@ -36,13 +57,17 @@
   styleLink.href = '/companion.css';
   document.head.append(styleLink);
 
-  function petSvg(skinName, resting) {
-    const skin = skins[skinName] || skins.slime;
-    const earMarkup = skinName === 'fox'
+  function petSvg(skinName, resting, accessory, premium) {
+    const skin = Object.hasOwn(skins, skinName) ? skins[skinName] : skins.slime;
+    const feline = ['cat', 'misty'].includes(skinName);
+    const canine = ['dog', 'wolf'].includes(skinName);
+    const earMarkup = skinName === 'fox' || feline || skinName === 'wolf'
       ? `<path d="M8 14 9 3l8 8M24 11 31 3l1 12" fill="${skin.dark}"/><path d="m11 10 1-3 2 4m13-1 3-4v5" fill="${skin.light}"/>`
       : skinName === 'axolotl'
         ? `<path d="M7 16 2 10l2-4 5 6m20 4 5-6-2-4-6 6" fill="${skin.dark}"/><path d="m5 9 3 4m20 0 3-4" stroke="${skin.light}" stroke-width="2"/>`
-        : '';
+        : skinName === 'rabbit'
+          ? `<path d="M10 16V3h5v10h8V3h5v13" fill="${skin.color}" stroke="${skin.dark}" stroke-width="2"/><path d="M12 5v8m14-8v8" stroke="#e9aebc" stroke-width="2"/>`
+          : '';
     const wings = skinName === 'bee'
       ? `<path d="M8 17 3 13l-2 5 7 4m19-5 5-4 2 5-7 4" fill="#dff5ff" opacity=".85"/>`
       : '';
@@ -57,7 +82,18 @@
       ? `<path d="M7 16h25v13l-3 5H10l-3-5z" fill="${skin.color}"/><path d="M10 30h3v3h14v-3h3v4H10z" fill="${skin.dark}"/><rect x="10" y="16" width="5" height="3" fill="${skin.light}" opacity=".8"/>`
       : `<rect x="7" y="15" width="25" height="17" rx="2" fill="${skin.color}"/><rect x="11" y="30" width="5" height="4" fill="${skin.dark}"/><rect x="24" y="30" width="5" height="4" fill="${skin.dark}"/>`;
     const extra = skinName === 'fox' ? `<path d="M27 29 34 32l-7 2" fill="${skin.light}"/>` : '';
-    return `<svg viewBox="0 0 40 40" role="img" aria-label="${skin.label}" xmlns="http://www.w3.org/2000/svg">${wings}${earMarkup}${body}${bands}${extra}${face}</svg>`;
+    const details = skinName === 'misty'
+      ? `<path data-pet-detail="tabby" d="M12 16h2v3h2v-2h2v2h2v-2h2v2h2v-3h2M8 21h4m-4 4h4m15-4h4m-4 4h4" fill="none" stroke="${skin.dark}" stroke-width="1.5"/>`
+      : skinName === 'dog' ? `<path d="M5 16h6v9H5zm23 0h6v9h-6z" fill="${skin.dark}"/>`
+      : skinName === 'wolf' ? `<path d="m12 27 3-3h8l4 3-3 5H15z" fill="${skin.light}"/>`
+      : '';
+    const whiskers = feline ? `<path d="M7 28h5m-5 2h5m15-2h5m-5 2h5" stroke="${skin.light}"/>` : '';
+    const muzzle = canine ? `<rect x="16" y="25" width="7" height="3" fill="${skin.dark}"/>` : '';
+    const acc = accessory === 'bandana' ? '<path data-pet-accessory="bandana" d="M9 30h22l-3 4-7 5-7-5z" fill="#ef725d"/>'
+      : accessory === 'flower' ? '<path data-pet-accessory="flower" d="M28 11h3V8h3v3h3v3h-3v3h-3v-3h-3z" fill="#f696c7"/><rect x="31" y="11" width="3" height="3" fill="#ffd879"/>' : '';
+    const shop = premium === 'pet-accessory-crown' ? '<path data-pet-accessory="crown" d="m11 7 5 3 4-6 4 6 5-3-2 8H13z" fill="#ffd65e" stroke="#b47835"/>'
+      : premium === 'pet-accessory-bow' ? '<path data-pet-accessory="bow" d="m7 9 7 3 6-3v7l-6-3-7 3z" fill="#f38dbd" stroke="#9c4373"/>' : '';
+    return `<svg viewBox="0 0 40 40" role="img" aria-label="${skin.label}" xmlns="http://www.w3.org/2000/svg">${wings}${earMarkup}${body}${bands}${extra}${details}${face}${whiskers}${muzzle}${acc}${shop}</svg>`;
   }
 
   const toggle = document.createElement('button');
@@ -86,17 +122,94 @@
   widget.id = 'minecordCompanion';
   widget.hidden = true;
   widget.setAttribute('aria-label', 'MineCord Companion');
-  widget.innerHTML = `<div class="mc-pet-bubble" id="minecordPetBubble" role="status" aria-live="polite"></div><div class="mc-pet-card"><button class="mc-pet-art mc-pet-animation-idle" id="minecordPetArt" type="button" aria-label="Pet your companion"></button><span class="mc-pet-name" id="minecordPetName"></span></div><div id="minecordCompanionMenu" role="region" aria-labelledby="minecordPetSettingsTitle" hidden><h3 id="minecordPetSettingsTitle" tabindex="-1">Companion</h3><div class="mc-pet-actions"><button id="minecordPetPlay" type="button">Play</button><button id="minecordPetRest" type="button">Nap</button></div><label class="mc-pet-field">Name<input id="minecordPetNameInput" type="text" maxlength="24" autocomplete="off"></label><label class="mc-pet-field">Appearance<select id="minecordPetSkin"><option value="slime">Moss Slime</option><option value="fox">Ember Fox</option><option value="bee">Honey Bee</option><option value="axolotl">Bubble Axolotl</option></select></label><label class="mc-pet-field">Animation<select id="minecordPetAnimation"><option value="idle">Idle</option><option value="walking">Walking</option><option value="sleeping">Sleeping</option><option value="happy">Happy</option><option value="excited">Excited</option><option value="playful">Playful</option></select></label><label><input id="minecordPetVisible" type="checkbox"> Show pet in MineCord</label><label><input id="minecordPetReactions" type="checkbox"> React to MineCord activity</label><label><input id="minecordPetAnimations" type="checkbox"> Enable animations</label><label><input id="minecordPetAmbient" type="checkbox"> Animate on its own</label><label id="minecordOverlayRow"><input id="minecordPetOverlay" type="checkbox"> Show small desktop pet</label><button id="minecordPetClose" type="button">Done</button></div>`;
+  widget.innerHTML = `<div class="mc-pet-bubble" id="minecordPetBubble" role="status" aria-live="polite"></div><div class="mc-pet-card"><button class="mc-pet-art mc-pet-animation-idle" id="minecordPetArt" type="button" aria-label="Pet your companion"></button><span class="mc-pet-name" id="minecordPetName"></span></div><div id="minecordCompanionMenu" role="region" aria-labelledby="minecordPetSettingsTitle" hidden><h3 id="minecordPetSettingsTitle" tabindex="-1">Companion</h3><div class="mc-pet-actions"><button id="minecordPetPlay" type="button">Play</button><button id="minecordPetRest" type="button">Nap</button></div><label class="mc-pet-field">Name<input id="minecordPetNameInput" type="text" maxlength="24" autocomplete="off"></label><label class="mc-pet-field">Appearance<select id="minecordPetSkin">${labelOptions(skins)}</select></label><label class="mc-pet-field">Accessory<select id="minecordPetAccessory">${labelOptions(accessories)}</select></label><p id="minecordPetShopAccessory" class="mc-pet-hint" hidden></p><label class="mc-pet-field">Toy<select id="minecordPetToy">${labelOptions(toys)}</select></label><p id="minecordPetActionStatus" role="status" class="mc-pet-hint"></p><label class="mc-pet-field">Animation<select id="minecordPetAnimation"><option value="idle">Idle</option><option value="walking">Walking</option><option value="running">Running</option><option value="sitting">Sitting</option><option value="jumping">Jumping</option><option value="sleeping">Sleeping</option><option value="happy">Happy</option><option value="excited">Excited</option><option value="playful">Playful</option></select></label><label><input id="minecordPetVisible" type="checkbox"> Show pet in MineCord</label><label><input id="minecordPetReactions" type="checkbox"> React to MineCord activity</label><label><input id="minecordPetAnimations" type="checkbox"> Enable animations</label><label><input id="minecordPetAmbient" type="checkbox"> Animate on its own</label><label><input id="minecordPetSounds" type="checkbox"> Play sounds when I interact</label><label><input id="minecordPetFriendWaves" type="checkbox"> Let accepted friends send pet waves</label><label><input id="minecordPetGaming" type="checkbox"> Pause while my game activity is active</label><label id="minecordOverlayRow"><input id="minecordPetOverlay" type="checkbox"> Show a floating desktop pet</label><label class="mc-pet-field" id="minecordOverlaySizeRow">Desktop pet size<select id="minecordPetOverlaySize">${labelOptions(overlaySizes)}</select></label><button id="minecordPetClose" type="button">Done</button></div>`;
   const menu = widget.querySelector('#minecordCompanionMenu');
   document.body.append(widget, menu);
 
   function storageKey() { return `minecord.companion.v1.${accountId}`; }
   function publishOverlayState(visible = preferences.overlayEnabled) {
-    channel?.postMessage({ type: 'state', state: { ...preferences, overlayEnabled: visible, accountId } });
+    channel?.postMessage({ type: 'state', state: { ...preferences, overlayEnabled: visible, accountId, equippedAccessory, ownGameActive: pausedByGame() } });
   }
-  function save() {
+  function save(field) {
     try { localStorage.setItem(storageKey(), JSON.stringify(preferences)); } catch {}
     publishOverlayState();
+    if (cloud && cloudFields.includes(field)) {
+      cloud.dirty.set(field, preferences[field]);
+      clearTimeout(cloud.timer);
+      cloud.timer = setTimeout(() => syncCloud(cloud), 450);
+    }
+  }
+  function configureCloud() {
+    if (cloud) {
+      clearTimeout(cloud.timer);
+      cloud.controller.abort();
+    }
+    cloud = overlayMode || accountId === 'guest' ? null : {
+      dirty: new Map(), timer: 0, busy: false, loaded: false, unavailable: false,
+      controller: new AbortController(), existing: localAccountPreferences
+    };
+    if (cloud) void syncCloud(cloud);
+  }
+  function applyCloud(state, result) {
+    const received = result.cosmetics?.accessory;
+    equippedAccessory = Object.hasOwn(shopAccessories, received) ? received : null;
+    for (const field of cloudFields) {
+      if (!state.dirty.has(field) && Object.hasOwn(result.preferences || {}, field)) preferences[field] = result.preferences[field];
+    }
+    save();
+    render();
+  }
+  async function syncCloud(state, reload = false) {
+    if (!state || cloud !== state || state.unavailable) return;
+    if (state.busy) {
+      state.reloadPending ||= reload;
+      return;
+    }
+    state.busy = true;
+    let completed = false;
+    const request = (options = {}) => fetch('/api/companion/preferences', {
+      cache: 'no-store', credentials: 'same-origin', signal: state.controller.signal, ...options
+    });
+    try {
+      if (!state.loaded || reload) {
+        let response = await request();
+        if (response.status === 404) { state.unavailable = true; return; }
+        if (!response.ok) return;
+        let result = await response.json();
+        if (cloud !== state) return;
+        if (result.preferences === null && state.existing && !state.loaded) {
+          const previous = Object.fromEntries(cloudFields.map(field => [field, preferences[field]]));
+          response = await request({ method: 'PATCH', headers: { 'Content-Type': 'application/json', 'If-None-Match': '*' }, body: JSON.stringify(previous) });
+          if (response.status === 412) response = await request();
+          if (!response.ok) return;
+          result = await response.json();
+          if (cloud !== state) return;
+        }
+        state.loaded = true;
+        applyCloud(state, result);
+      }
+      if (state.dirty.size) {
+        const changes = new Map(state.dirty);
+        const response = await request({ method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.fromEntries(changes)) });
+        if (!response.ok) return;
+        const result = await response.json();
+        if (cloud !== state) return;
+        for (const [field, value] of changes) {
+          if (state.dirty.get(field) === value) state.dirty.delete(field);
+        }
+        applyCloud(state, result);
+      }
+      completed = true;
+    } catch {
+      // This device keeps its saved choices if cloud preferences are unavailable.
+    } finally {
+      state.busy = false;
+      if (completed && cloud === state && (state.dirty.size || state.reloadPending)) {
+        const pending = state.reloadPending;
+        state.reloadPending = false;
+        void syncCloud(state, pending);
+      }
+    }
   }
   function desktopOverlayAvailable() {
     const mobile = /Android|iPhone|iPad/i.test(navigator.userAgent) ||
@@ -104,11 +217,11 @@
     return !mobile && (typeof window.__TAURI__?.core?.invoke === 'function'
       || typeof window.minecordDesktop?.setCompanionOverlay === 'function');
   }
-  function updateDesktopOverlay(visible) {
+  function updateDesktopOverlay(visible, { size = preferences.overlaySize } = {}) {
     if (typeof window.minecordDesktop?.setCompanionOverlay === 'function') {
-      return window.minecordDesktop.setCompanionOverlay(visible);
+      return size ? window.minecordDesktop.setCompanionOverlay(visible, { size }) : window.minecordDesktop.setCompanionOverlay(visible);
     }
-    return window.__TAURI__.core.invoke('set_companion_overlay', { visible });
+    return window.__TAURI__.core.invoke('set_companion_overlay', size ? { visible, size } : { visible });
   }
   async function restoreDesktopOverlay(previouslyEnabled = false) {
     if (!desktopOverlayAvailable() || accountId === 'guest') return;
@@ -121,12 +234,18 @@
     }
   }
   function load() {
+    localAccountPreferences = false;
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey()) || 'null');
-      preferences = { ...defaults, ...(saved && typeof saved === 'object' ? saved : {}) };
+      localAccountPreferences = Boolean(saved && typeof saved === 'object' && !Array.isArray(saved));
+      preferences = { ...defaults, ...(localAccountPreferences ? saved : {}) };
     } catch { preferences = { ...defaults }; }
     preferences.name = String(preferences.name || 'Sprout').slice(0, 24);
-    if (!skins[preferences.skin]) preferences.skin = 'slime';
+    if (!Object.hasOwn(skins, preferences.skin)) preferences.skin = 'slime';
+    if (!Object.hasOwn(accessories, preferences.styleAccessory)) preferences.styleAccessory = 'none';
+    if (!Object.hasOwn(toys, preferences.toy)) preferences.toy = 'ball';
+    preferences.soundsEnabled = preferences.soundsEnabled === true;
+    if (!Object.hasOwn(overlaySizes, preferences.overlaySize)) preferences.overlaySize = null;
     if (!animations.includes(preferences.animation)) preferences.animation = 'idle';
     render();
   }
@@ -153,28 +272,40 @@
       const nameField = document.getElementById('minecordPetNameInput');
       if (document.activeElement !== nameField) nameField.value = preferences.name;
       document.getElementById('minecordPetSkin').value = preferences.skin;
+      document.getElementById('minecordPetAccessory').value = preferences.styleAccessory;
+      document.getElementById('minecordPetToy').value = preferences.toy;
+      document.getElementById('minecordPetSounds').checked = preferences.soundsEnabled;
+      document.getElementById('minecordPetFriendWaves').checked = preferences.friendWavesEnabled;
+      document.getElementById('minecordPetGaming').checked = preferences.pauseWhileGaming;
+      const toy = toys[preferences.toy];
+      document.getElementById('minecordPetPlay').textContent = `Play with ${toy.label.toLowerCase()}`;
+      const accessoryHint = document.getElementById('minecordPetShopAccessory');
+      accessoryHint.hidden = !equippedAccessory;
+      accessoryHint.textContent = equippedAccessory ? `Also wearing: ${shopAccessories[equippedAccessory]}` : '';
       document.getElementById('minecordPetAnimation').value = preferences.animation;
       document.getElementById('minecordPetVisible').checked = preferences.enabled;
       document.getElementById('minecordPetReactions').checked = preferences.reactionsEnabled;
       document.getElementById('minecordPetAnimations').checked = preferences.animationsEnabled;
       document.getElementById('minecordPetOverlay').checked = preferences.overlayEnabled;
+      document.getElementById('minecordPetOverlaySize').value = preferences.overlaySize || 'medium';
       document.getElementById('minecordPetAmbient').checked = preferences.ambientEnabled;
       document.getElementById('minecordPetAmbient').disabled = !preferences.animationsEnabled || motion.matches;
       document.getElementById('minecordPetRest').textContent = preferences.resting ? 'Wake up' : 'Nap';
       document.getElementById('minecordPetPlay').disabled = preferences.resting;
     }
     const art = document.getElementById('minecordPetArt');
-    art.innerHTML = petSvg(preferences.skin, preferences.resting);
+    art.innerHTML = petSvg(preferences.skin, preferences.resting, preferences.styleAccessory, equippedAccessory);
     art.setAttribute('aria-label', `${preferences.resting ? 'Wake' : 'Pet'} ${preferences.name}`);
     const animation = preferences.resting ? 'sleeping' : temporaryAnimation || preferences.animation;
-    const animate = preferences.animationsEnabled && !motion.matches;
+    const animate = preferences.animationsEnabled && !motion.matches && !pausedByGame();
     art.className = `mc-pet-art${animate ? ' mc-pet-animation-' + animation : ''}`;
     art.querySelector('svg').style.animationPlayState = !widget.hidden && document.visibilityState === 'visible' && animate ? 'running' : 'paused';
     setPosition();
     scheduleAmbient();
   }
+  function pausedByGame() { return preferences.pauseWhileGaming === true && ownGameActive; }
   function activePet() {
-    return document.visibilityState === 'visible' && (overlayMode ? preferences.overlayEnabled : preferences.enabled);
+    return !pausedByGame() && document.visibilityState === 'visible' && (overlayMode ? preferences.overlayEnabled : preferences.enabled);
   }
   function canAnimateAmbient() {
     return activePet() && preferences.ambientEnabled && preferences.animationsEnabled
@@ -211,17 +342,51 @@
     if (overlayMode) return;
     resetMood();
     preferences.resting = resting;
-    save();
+    save('resting');
     if (resting) { render(); bubble('Zzz…'); }
     else action('happy', 1350, 'I’m awake!');
   }
-  function play() {
+  function interactionSound(notes) {
+    if (!preferences.soundsEnabled || pausedByGame() || Date.now() - lastSound < 400) return;
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (!Audio) return;
+    try {
+      audioContext ||= new Audio();
+      lastSound = Date.now();
+      void audioContext.resume().then(() => {
+        if (!preferences.soundsEnabled) return;
+        const now = audioContext.currentTime;
+        notes.forEach((frequency, index) => {
+          const tone = audioContext.createOscillator();
+          const volume = audioContext.createGain();
+          const start = now + index * .085;
+          tone.type = 'sine';
+          tone.frequency.value = frequency;
+          volume.gain.setValueAtTime(.045, start);
+          volume.gain.exponentialRampToValueAtTime(.001, start + .12);
+          tone.connect(volume);
+          volume.connect(audioContext.destination);
+          tone.start(start);
+          tone.stop(start + .13);
+          tone.onended = () => { tone.disconnect(); volume.disconnect(); };
+        });
+      }).catch(() => {});
+    } catch {}
+  }
+  function play(event, useToy = false) {
     if (dragged) return;
     if (preferences.resting) {
       if (!overlayMode) setResting(false);
       return;
     }
-    action('playful', 1600, 'Boop!');
+    const toy = useToy ? toys[preferences.toy] : null;
+    action(toy?.animation || 'playful', 1600, toy?.text || 'Boop!');
+    if (!overlayMode && toy) {
+      const status = document.getElementById('minecordPetActionStatus');
+      status.textContent = `${toy.art} ${toy.text}`;
+    }
+    // Never make sounds in response to messages, broadcasts, timers, or synthetic clicks.
+    if (event?.isTrusted === true) interactionSound(toy?.notes || [550, 740]);
     if (!overlayMode && preferences.overlayEnabled) channel?.postMessage({ type: 'companion-play' });
   }
   function bubble(text) {
@@ -240,7 +405,7 @@
     action(next, 2200, choices[Math.floor(Math.random() * choices.length)]);
   }
   function announce(kind) {
-    if (!preferences.reactionsEnabled || preferences.resting ||
+    if (pausedByGame() || !preferences.reactionsEnabled || preferences.resting ||
         (!preferences.enabled && !preferences.overlayEnabled)) return;
     const detail = { kind };
     window.dispatchEvent(new CustomEvent('minecord:pet-reaction', { detail }));
@@ -268,6 +433,7 @@
     render();
     // Focus the heading, not a text field, so a phone opens the whole panel without the keyboard.
     document.getElementById('minecordPetSettingsTitle').focus({ preventScroll: true });
+    if (typeof syncCloud === 'function') void syncCloud(cloud, true);
   }
   function closeSettings() {
     menu.hidden = true;
@@ -284,22 +450,51 @@
   });
   document.getElementById('minecordPetNameInput').addEventListener('input', event => {
     preferences.name = event.target.value.slice(0, 24).trim() || 'Sprout';
-    save();
+    save('name');
     document.getElementById('minecordPetName').textContent = preferences.name;
     document.getElementById('minecordPetArt').setAttribute('aria-label', `${preferences.resting ? 'Wake' : 'Pet'} ${preferences.name}`);
   });
-  document.getElementById('minecordPetPlay').addEventListener('click', play);
+  document.getElementById('minecordPetPlay').addEventListener('click', event => play(event, true));
   document.getElementById('minecordPetRest').addEventListener('click', () => setResting(!preferences.resting));
   document.getElementById('minecordPetAmbient').addEventListener('change', event => {
     preferences.ambientEnabled = event.target.checked;
     if (ambientMoves.includes(temporaryAnimation)) resetMood();
+    save('ambientEnabled'); render();
+  });
+  document.getElementById('minecordPetAccessory').addEventListener('change', event => { preferences.styleAccessory = event.target.value; save('styleAccessory'); render(); });
+  document.getElementById('minecordPetToy').addEventListener('change', event => {
+    preferences.toy = event.target.value;
+    document.getElementById('minecordPetActionStatus').textContent = '';
+    save('toy'); render();
+  });
+  document.getElementById('minecordPetGaming').addEventListener('change', event => {
+    preferences.pauseWhileGaming = event.target.checked;
+    if (pausedByGame()) resetMood();
     save(); render();
   });
-  document.getElementById('minecordPetSkin').addEventListener('change', event => { preferences.skin = event.target.value; save(); render(); });
-  document.getElementById('minecordPetAnimation').addEventListener('change', event => { preferences.animation = event.target.value; temporaryAnimation = ''; save(); render(); });
-  document.getElementById('minecordPetVisible').addEventListener('change', event => { preferences.enabled = event.target.checked; save(); render(); });
-  document.getElementById('minecordPetReactions').addEventListener('change', event => { preferences.reactionsEnabled = event.target.checked; save(); render(); });
-  document.getElementById('minecordPetAnimations').addEventListener('change', event => { preferences.animationsEnabled = event.target.checked; save(); render(); });
+  document.getElementById('minecordPetFriendWaves').addEventListener('change', event => { preferences.friendWavesEnabled = event.target.checked; save('friendWavesEnabled'); });
+  document.getElementById('minecordPetSounds').addEventListener('change', event => { preferences.soundsEnabled = event.target.checked; save('soundsEnabled'); });
+  document.getElementById('minecordPetSkin').addEventListener('change', event => { preferences.skin = event.target.value; save('skin'); render(); });
+  document.getElementById('minecordPetAnimation').addEventListener('change', event => { preferences.animation = event.target.value; temporaryAnimation = ''; save('animation'); render(); });
+  document.getElementById('minecordPetVisible').addEventListener('change', event => { preferences.enabled = event.target.checked; save('enabled'); render(); });
+  document.getElementById('minecordPetReactions').addEventListener('change', event => { preferences.reactionsEnabled = event.target.checked; save('reactionsEnabled'); render(); });
+  document.getElementById('minecordPetAnimations').addEventListener('change', event => { preferences.animationsEnabled = event.target.checked; save('animationsEnabled'); render(); });
+  document.getElementById('minecordPetOverlaySize').addEventListener('change', async event => {
+    const select = event.target;
+    const next = select.value;
+    if (!desktopOverlayAvailable() || !Object.hasOwn(overlaySizes, next)) return;
+    select.disabled = true;
+    try {
+      if (preferences.overlayEnabled) await updateDesktopOverlay(true, { size: next });
+      preferences.overlaySize = next;
+      save();
+    } catch {
+      select.value = preferences.overlaySize || 'medium';
+      bubble('Could not resize the floating pet.');
+    } finally {
+      select.disabled = false;
+    }
+  });
   document.getElementById('minecordPetOverlay').addEventListener('change', async event => {
     if (!desktopOverlayAvailable()) { event.target.checked = false; return; }
     const visible = event.target.checked;
@@ -350,6 +545,8 @@
   if (typeof motion.addEventListener === 'function') motion.addEventListener('change', updateMotionPreference);
   else motion.addListener?.(updateMotionPreference);
   window.addEventListener('minecord:pet-reaction', event => react(event.detail?.kind));
+  window.addEventListener('minecord:pet-wave', () => { if (preferences.friendWavesEnabled) announce('excited'); });
+  window.addEventListener('minecord:shop-updated', () => { if (cloud) void syncCloud(cloud, true); });
 
   if ('BroadcastChannel' in window) {
     channel = new BroadcastChannel('minecord-companion-v1');
@@ -366,12 +563,27 @@
     window.handle = function (message) {
       const oldOnline = new Set(currentOnlineUsers());
       const result = previousHandle.apply(this, arguments);
+      if (message?.type === 'ready' || (message?.type === 'activity_update' && typeof me !== 'undefined' && message.username === me?.username)) {
+        const nowActive = message.type === 'ready'
+          ? message.activities?.[message.me?.username]?.active === true
+          : message.activity?.active === true;
+        if (nowActive !== ownGameActive) {
+          ownGameActive = nowActive;
+          if (pausedByGame()) resetMood();
+          if (message.type !== 'ready' || String(message.me?.id) === accountId) {
+            render();
+            publishOverlayState();
+          }
+        }
+      }
       if (message?.type === 'ready' && message.me?.id && String(message.me.id) !== accountId) {
         const previouslyEnabled = preferences.overlayEnabled;
         accountId = String(message.me.id);
         resetMood();
         lastReaction = -Infinity;
+        equippedAccessory = null;
         load();
+        configureCloud();
         publishOverlayState();
         restoreDesktopOverlay(previouslyEnabled);
       }
@@ -404,6 +616,10 @@
         lastReaction = -Infinity;
       }
       preferences = { ...defaults, ...event.data.state };
+      ownGameActive = event.data.state?.ownGameActive === true;
+      if (pausedByGame()) resetMood();
+      const received = event.data.state?.equippedAccessory;
+      equippedAccessory = Object.hasOwn(shopAccessories, received) ? received : null;
       preferences.enabled = Boolean(preferences.overlayEnabled);
       accountId = event.data.state.accountId || accountId;
       render();
@@ -412,8 +628,11 @@
   } else {
     const row = document.getElementById('minecordOverlayRow');
     row.hidden = !desktopOverlayAvailable();
+    document.getElementById('minecordOverlaySizeRow').hidden = row.hidden;
     document.getElementById('signOut')?.addEventListener('click', () => {
       publishOverlayState(false);
+      accountId = 'guest';
+      configureCloud();
       if (desktopOverlayAvailable()) updateDesktopOverlay(false).catch(() => {});
     });
     load();

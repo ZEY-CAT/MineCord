@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell, session, dialog, ipcMain, screen } = require('electron');
+const { app, BrowserWindow, shell, session, dialog, ipcMain, screen, Tray, Menu, nativeImage, systemPreferences } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { startActivityMonitor } = require('./activity-monitor');
@@ -24,8 +24,35 @@ const currentVersion = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')).vers
 
 let mainWindow = null;
 let pendingOAuthUrl = '';
+const readCompanionSetting = name => {
+  const file = path.join(app.getPath('userData'), name);
+  return fs.statSync(file).size <= 32 ? fs.readFileSync(file, 'utf8').trim() : undefined;
+};
+const saveCompanionSetting = (name, setting) => {
+  const file = path.join(app.getPath('userData'), name);
+  fs.writeFileSync(file + '.tmp', setting, { mode: 0o600 });
+  fs.renameSync(file + '.tmp', file);
+};
 const companionOverlay = createCompanionOverlay({
-  BrowserWindow, screen, getMainWindow: () => mainWindow, serverUrl, packaged: app.isPackaged
+  BrowserWindow, screen, getMainWindow: () => mainWindow, serverUrl, packaged: app.isPackaged,
+  readSize: () => readCompanionSetting('companion-overlay-size.txt'),
+  saveSize: size => saveCompanionSetting('companion-overlay-size.txt', size),
+  readRoaming: () => readCompanionSetting('companion-overlay-roam.txt') === '1',
+  saveRoaming: enabled => saveCompanionSetting('companion-overlay-roam.txt', enabled ? '1' : '0'),
+  allowsMotion: () => {
+    try {
+      const motion = systemPreferences.getAnimationSettings?.();
+      return motion?.prefersReducedMotion === false && motion.shouldRenderRichAnimation === true;
+    } catch { return false; }
+  },
+  makeTray: () => {
+    const image = nativeImage.createFromPath(path.join(__dirname, '../public/icons/icon-512.png'));
+    if (image.isEmpty()) return undefined;
+    const tray = new Tray(image.resize({ width: 16, height: 16 }));
+    tray.setToolTip('MineCord Companion');
+    return tray;
+  },
+  buildMenu: template => Menu.buildFromTemplate(template)
 });
 ipcMain.handle('minecord:set-companion-overlay', companionOverlay.setVisible);
 

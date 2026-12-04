@@ -38,6 +38,7 @@ const {canChooseUsername,renameOnboardingUser}=require('./onboarding-username');
 const games=require('./games');
 const { updaterRoutes } = require('./updater-routes');
 const shopModule=require('./shop');
+const {companionPreferenceRoutes}=require('./companion-preferences');
 const {officialServerRoutes,provisionOfficialServers,NITRO_SERVER_ID}=require('./official-server');
 const bans=require('./bans');
 const multiplayer=require('./games-multiplayer');
@@ -320,6 +321,7 @@ setInterval(()=>{const now=Date.now();for(const [key,entry] of loginAttempts)if(
 accountLinks.accountLinkRoutes(app,{data,save,authUser,requireAuth,setSession,appUrl:APP_URL,ownerUserId:APP_OWNER_USER_ID,createId:id,originAllowed,oauthOrigin,oauthRedirectUri,oauthRedirectUriForState,database,activeBan:user=>bans.activeBan(data,user),banMessage:bans.banMessage,bindBrowserToOAuthState:oauthStateCookie.bindBrowserToOAuthState,hasBrowserOAuthState:oauthStateCookie.hasBrowserOAuthState,clearBrowserOAuthState:oauthStateCookie.clearBrowserOAuthState});
 accountMerge.ensureMergeState(data);
 shopModule.initializeShop(data);
+companionPreferenceRoutes(app,{data,save,requireAuth,originAllowed,companionCosmetics:shopModule.companionCosmetics,onError:()=>console.warn('[companion] Could not persist companion preferences.')});
 require('./quests').mountQuestRoutes(app,{
  publicDir:PUBLIC,requireAuth,originAllowed,data,save,createId:id,
  isOwner:user=>Boolean(APP_OWNER_USER_ID&&user?.id===APP_OWNER_USER_ID),
@@ -973,8 +975,12 @@ function scheduleCallTimeout(call){
 app.get('/api/calls/missed',requireAuth,(req,res)=>{
  res.set('Cache-Control','no-store').json({calls:data.missedCalls?.[req.minecordUser.id]||[]});
 });
+const petWave=require('./pet-waves').createPetWaves({
+ getUser:name=>Object.hasOwn(data.users,name)?data.users[name]:null,
+ canonicalUsername,isAcceptedFriend,notify:toUser
+});
 const GUIDELINES_REQUIRED_EVENTS=new Set([
- 'message','dm','group_dm_create','group_dm_message','edit_message',
+ 'message','dm','group_dm_create','group_dm_message','edit_message','pet_wave',
  'voice_join','voice_signal','call_start','call_accept','call_invite','call_media','call_signal'
 ]);
 wss.on('connection',(ws,req)=>{const authenticated=authUser(req);if(!authenticated){ws.close(1008,'Sign in required.');return}const ban=bans.activeBan(data,authenticated);if(ban){ws.close(1008,bans.banMessage(ban));return}const username=authenticated.username;clients.set(ws,username);sendReady(ws,username);broadcastPresence();ws.on('message',raw=>{let m;try{m=JSON.parse(raw)}catch{return}if(!m||typeof m!=='object'||Array.isArray(m)||!data.users[username])return;if(m.type==='hello'){return sendReady(ws,username)}if(!username)return;const me=data.users[username];
@@ -982,6 +988,7 @@ wss.on('connection',(ws,req)=>{const authenticated=authUser(req);if(!authenticat
     return send(ws,{type:'error',code:'guidelines_required',message:'Agree to the community rules before chatting or calling.'});
   }
   const wsTimer = process.hrtime.bigint();
+if(m.type==='pet_wave')return petWave(username,m.to);
 if(m.type==='profile'){const avatar=m.avatar===undefined?(me.avatar||''):cleanAvatar(m.avatar);if(avatar===null)return send(ws,{type:'error',message:'Avatar must be a valid HTTPS image URL without embedded credentials.'});me.displayName=clean(m.displayName,32)||username;me.avatar=avatar;save();const profile=pub(me);send(ws,{type:'profile',me:profile});for(const [client,viewer] of clients)if(viewer!==username&&isAcceptedFriend(viewer,username))send(client,{type:'friend_profile',user:pub(me,viewer)});return}
 if(m.type==='app_visibility'){
  if(typeof m.visible!=='boolean'||socketVisibility.get(ws)===m.visible)return;
