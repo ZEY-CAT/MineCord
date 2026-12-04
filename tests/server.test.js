@@ -38,7 +38,7 @@ function availablePort() {
   });
 }
 
-async function startServer(port, ownerUserId = '', developerLoginsPath = '', ringTimeout = '') {
+async function startServer(port, ownerUserId = '', developerLoginsPath = '', ringTimeout = '', nitroGrantUsername = '') {
   const origin = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ['server/server.js'], {
     cwd: path.resolve(__dirname, '..'),
@@ -52,6 +52,7 @@ async function startServer(port, ownerUserId = '', developerLoginsPath = '', rin
       MINECORD_DEV_LOGINS_PATH: developerLoginsPath,
       APP_OWNER_USER_ID: ownerUserId,
       APP_OWNER_USERNAME: '',
+      APP_OWNER_NITRO_USERNAME: nitroGrantUsername,
       GOOGLE_CLIENT_ID: '',
       GOOGLE_CLIENT_SECRET: '',
       MICROSOFT_CLIENT_ID: '',
@@ -1590,6 +1591,61 @@ test('group DM creation, membership, realtime messages, unread state, and persis
     for (const socket of sockets) {
       try { await closeSocket(socket); } catch {}
     }
+    await stopServer(running.child);
+  }
+});
+
+test('configured app owner earns one free Nitro grant and co-owner controls only after joining', { timeout: 60000 }, async () => {
+  const port = await availablePort();
+  let running = await startServer(port);
+  const sockets = [];
+  try {
+    const ownerCookie = await createAccount(running.origin, 'ConfiguredAppOwner');
+    const creatorCookie = await createAccount(running.origin, 'CoOwnerServerCreator');
+    const memberCookie = await createAccount(running.origin, 'CoOwnerRegularMember');
+    const origin = running.origin;
+    const { user } = await (await fetch(origin + '/api/auth/me', { headers: { Cookie: ownerCookie } })).json();
+    await stopServer(running.child);
+    running = await startServer(port, user.id, '', '', 'ConfiguredAppOwner');
+    const appOwner = await openSocket(origin, ownerCookie);
+    const creator = await openSocket(origin, creatorCookie);
+    const member = await openSocket(origin, memberCookie);
+    sockets.push(appOwner.socket, creator.socket, member.socket);
+    assert.equal(appOwner.ready.me.role, 'app_owner');
+    assert.equal(appOwner.ready.me.nameColor, '#880000');
+    assert.equal(appOwner.ready.me.cosmetics.nitro, true);
+    assert.equal(member.ready.me.cosmetics.nitro, undefined);
+    assert.notEqual(member.ready.me.nameColor, '#880000');
+
+    const created = await sendAndWait(creator.socket, { type: 'create_server', name: 'Co-owner test server' }, m => m.type === 'server_created');
+    const serverId = created.server.id;
+    const blocked = await sendAndWait(appOwner.socket, { type: 'create_channel', serverId, name: 'not-joined', channelType: 'text' }, m => m.type === 'error');
+    assert.match(blocked.message, /server not found/i);
+    const invite = await sendAndWait(creator.socket, { type: 'invite_create', serverId }, m => m.type === 'invite');
+    const joined = await sendAndWait(appOwner.socket, { type: 'invite_join', code: invite.code }, m => m.type === 'server_joined');
+    assert.equal(joined.server.owner, 'CoOwnerServerCreator');
+    assert.equal(joined.server.coOwner, 'ConfiguredAppOwner');
+    const channel = await sendAndWait(appOwner.socket, { type: 'create_channel', serverId, name: 'owner-room', channelType: 'text' }, m => m.type === 'channel_created');
+    assert.equal(channel.channel.name, 'owner-room');
+    const role = await sendAndWait(appOwner.socket, { type: 'role_create', serverId, name: 'App owner created', permissions: { manageChannels: true } }, m => m.type === 'server_updated' && m.server.roles.some(r => r.name === 'App owner created'));
+    assert.equal(role.server.owner, 'CoOwnerServerCreator');
+    const cannotKickCreator = await sendAndWait(appOwner.socket, { type: 'server_member_kick', serverId, username: 'CoOwnerServerCreator' }, m => m.type === 'error');
+    assert.match(cannotKickCreator.message, /owner cannot be kicked/i);
+    const cannotKickAppOwner = await sendAndWait(creator.socket, { type: 'server_member_kick', serverId, username: 'ConfiguredAppOwner' }, m => m.type === 'error');
+    assert.match(cannotKickAppOwner.message, /app owner cannot be kicked/i);
+    const shopBefore = await (await fetch(origin + '/api/shop', { headers: { Cookie: ownerCookie } })).json();
+    assert.equal(shopBefore.inventory.filter(i => i.itemId === 'minecord-nitro').length, 1);
+    assert.equal(shopBefore.transactions.filter(t => t.kind === 'owner_nitro_grant' && t.amount === 0).length, 1);
+    assert.equal(shopBefore.transactions.some(t => t.kind === 'nitro_rebate'), false);
+    for (const socket of sockets.splice(0)) await closeSocket(socket);
+    await stopServer(running.child);
+    running = await startServer(port, user.id, '', '', 'ConfiguredAppOwner');
+    const shopAfter = await (await fetch(origin + '/api/shop', { headers: { Cookie: ownerCookie } })).json();
+    assert.equal(shopAfter.inventory.filter(i => i.itemId === 'minecord-nitro').length, 1);
+    assert.equal(shopAfter.transactions.filter(t => t.kind === 'owner_nitro_grant').length, 1);
+    assert.equal(shopAfter.balance, shopBefore.balance);
+  } finally {
+    for (const socket of sockets) { try { await closeSocket(socket); } catch {} }
     await stopServer(running.child);
   }
 });

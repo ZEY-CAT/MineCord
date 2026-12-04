@@ -9,7 +9,7 @@
     developer: 'Developer',
     moderator: 'Moderator',
     administrator: 'Administrator',
-    app_owner: 'App Owner'
+    app_owner: 'APP OWNER'
   };
   const roleClass = role => `role-${labels[role] ? role : 'member'}`;
   const badge = role => `<span class="roleBadge ${roleClass(role)}">${esc(labels[role] || labels.member)}</span>`;
@@ -39,8 +39,17 @@
   function identityAvatar(profile) {
     return `<span class="avatar shopIdentityAvatar${lookClass('decoration', profile.cosmetics?.decoration)}" aria-hidden="true">${avatar(profile)}</span>`;
   }
+  function nameColorFor(profile) {
+    return /^#[0-9a-f]{6}$/i.test(profile?.nameColor || '') ? profile.nameColor : '';
+  }
+  function applyIdentityColor(element, profile, role = profile?.role) {
+    if (!element) return;
+    element.classList.toggle('appOwnerName', role === 'app_owner');
+    element.style.color = nameColorFor(profile);
+  }
   function identityName(profile, username) {
-    return `<span class="shopIdentityName shopDisplayName${lookClass('nameplate', profile.cosmetics?.nameplate)}">${esc(profile.displayName || username)}</span>`;
+    const color = nameColorFor(profile);
+    return `<span class="shopIdentityName shopDisplayName${lookClass('nameplate', profile.cosmetics?.nameplate)}${profile.role === 'app_owner' ? ' appOwnerName' : ''}"${color ? ` style="color:${color}"` : ''}>${esc(profile.displayName || username)}</span>`;
   }
   function refreshMessageCosmetics(profile, container = $('messages')) {
     if (!profile?.username || !container) return;
@@ -48,6 +57,7 @@
       if (message.dataset.shopAuthor !== profile.username) continue;
       applyLook(message.querySelector('.avatar'), 'decoration', profile.cosmetics?.decoration);
       applyLook(message.querySelector('.meta .name'), 'nameplate', profile.cosmetics?.nameplate);
+      applyIdentityColor(message.querySelector('.meta .name'), profile);
       const flair = message.querySelector('.messageCosmetics');
       if (flair) flair.innerHTML = cosmeticBadge(profile.cosmetics?.badge) + titleBadge(profile.title) + nitroTag(profile);
     }
@@ -144,7 +154,7 @@
     :root[data-cosmetic-theme] :is(.app .bubble,.app .composerBox){background:var(--look-bubble)}
     :root[data-cosmetic-theme] .app .composerBox:focus-within{border-color:var(--look-accent)}
     .role-new_member{border-color:#60646c;color:#c2c6ce;background:#303238}.role-developer{border-color:#43b581;color:#93e4b5;background:#19382b}
-    .role-moderator{border-color:#55a9ea;color:#9ad2ff;background:#183249}.role-administrator,.role-app_owner{border-color:#efaa56;color:#ffd09a;background:#3a2c1b}
+    .appOwnerName{color:#880000!important;background:#fff0f0!important;border-radius:4px;padding:0 .23em}.role-moderator{border-color:#55a9ea;color:#9ad2ff;background:#183249}.role-administrator,.role-app_owner{border-color:#efaa56;color:#ffd09a;background:#3a2c1b}
     #shopModal{z-index:1210}#purchaseModal{z-index:1220}
     #shopModal>.featureCard{width:min(960px,100%);max-height:calc(100dvh - 40px);min-height:0;margin:0;padding:0;overflow:hidden;display:flex;flex-direction:column}
     #purchaseModal>.card{width:min(480px,100%);min-height:0;margin:0;overflow-wrap:anywhere}
@@ -332,6 +342,7 @@
     applyLook($('meAvatar'), 'decoration', own.decoration);
     applyLook($('settingsAvatar'), 'decoration', own.decoration);
     applyLook($('meName'), 'nameplate', own.nameplate);
+    applyIdentityColor($('meName'), me);
     const ids = new Set(equipped.map(entry => entry.itemId));
     const root = document.documentElement;
     const theme = ids.has('demo-theme-forest') ? 'forest' : ids.has('demo-theme-midnight') ? 'midnight' : '';
@@ -356,7 +367,7 @@
       ownNitroTag.id = 'ownNitroTag';
       $('meName').after(ownNitroTag);
     }
-    if (ownNitroTag) ownNitroTag.innerHTML = nitroTag(me);
+    if (ownNitroTag) ownNitroTag.innerHTML = (me?.role === 'app_owner' ? badge(me.role) : '') + nitroTag(me);
     const names = equipped.map(entry => shopState.data?.catalog.find(item => item.id === entry.itemId)?.name).filter(Boolean);
     cosmetics.textContent = names.length ? `Equipped cosmetics: ${names.join(', ')}` : 'No cosmetics equipped.';
   }
@@ -603,14 +614,14 @@
   addMessage = function (message) {
     const element = document.createElement('div');
     const profile = memberProfiles[message.from] || (message.from === me?.username ? me : { username: message.from, displayName: message.from });
-    const nameColor = /^#[0-9a-f]{6}$/i.test(profile.nameColor || '') ? profile.nameColor : '';
+    const effectiveRole = message.role || profile.role;
     element.className = 'msg';
     element.dataset.shopAuthor = message.from || '';
     if (message.id) element.dataset.messageId = message.id;
     const when = new Date(message.at || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const canDelete = Boolean(message.id && currentChannel?.type === 'text' && currentServer && typeof currentServerPerms === 'function' && currentServerPerms().manageMessages);
-    element.innerHTML = `<div class="avatar${lookClass('decoration', profile.cosmetics?.decoration)}">${avatar(profile)}</div><div class="msgBody"><div class="meta"><span class="name${lookClass('nameplate', profile.cosmetics?.nameplate)}">${esc(message.botName ? message.botName + ' (BOT)' : profile.displayName || profile.username)}</span>${badge(message.role || profile.role)}<span class="messageCosmetics">${cosmeticBadge(profile.cosmetics?.badge)}${titleBadge(profile.title)}${nitroTag(profile)}</span><span class="time">${when}</span></div><div class="bubble">${esc(message.text || '')}${canDelete ? `<button type="button" class="msgDelete" onclick="deleteMessage('${esc(message.id)}')" title="Delete message" aria-label="Delete message" style="margin-left:8px;background:none;border:0;color:var(--muted);cursor:pointer;font-size:12px">Delete</button>` : ''}</div></div>`;
-    if (nameColor) element.querySelector('.name').style.color = nameColor;
+    element.innerHTML = `<div class="avatar${lookClass('decoration', profile.cosmetics?.decoration)}">${avatar(profile)}</div><div class="msgBody"><div class="meta"><span class="name${lookClass('nameplate', profile.cosmetics?.nameplate)}">${esc(message.botName ? message.botName + ' (BOT)' : profile.displayName || profile.username)}</span>${badge(effectiveRole)}<span class="messageCosmetics">${cosmeticBadge(profile.cosmetics?.badge)}${titleBadge(profile.title)}${nitroTag(profile)}</span><span class="time">${when}</span></div><div class="bubble">${esc(message.text || '')}${canDelete ? `<button type="button" class="msgDelete" onclick="deleteMessage('${esc(message.id)}')" title="Delete message" aria-label="Delete message" style="margin-left:8px;background:none;border:0;color:var(--muted);cursor:pointer;font-size:12px">Delete</button>` : ''}</div></div>`;
+    applyIdentityColor(element.querySelector('.name'), message.botName ? null : profile, message.botName ? null : effectiveRole);
     $('messages').appendChild(element);
     $('messages').scrollTop = $('messages').scrollHeight;
   };
@@ -641,7 +652,7 @@
     }
     const ownLooks = me?.cosmetics || ownInventoryLooks();
     const nameplatePreview = me && look('nameplate', ownLooks.nameplate) ? identityName({ ...me, cosmetics: ownLooks }, me.username) + ' ' : '';
-    roleBadge.innerHTML = nameplatePreview + badge(me?.role) + cosmeticBadge(ownLooks.badge) + titleBadge(me?.title);
+    roleBadge.innerHTML = nameplatePreview + badge(me?.role) + nitroTag(me) + cosmeticBadge(ownLooks.badge) + titleBadge(me?.title);
     renderOwnPresence();
     applyEquippedCosmetics();
   };

@@ -38,6 +38,18 @@ function hasNitro(data, userId) {
     data.shop.inventory[userId].some(entry => entry.itemId === NITRO_ITEM_ID);
 }
 
+// An explicit maintainer grant persists on the exact account without a price or rebate.
+function grantNitroToConfiguredOwner(data, owner, approvedUsername, createId) {
+  if (!owner?.id || !approvedUsername || owner.username.toLowerCase() !== approvedUsername.toLowerCase()) return false;
+  initializeShop(data);
+  if (hasNitro(data, owner.id)) return false;
+  const now = Date.now();
+  (data.shop.inventory[owner.id] ||= []).push({ itemId: NITRO_ITEM_ID, equipped: false, ownedAt: now });
+  data.shop.transactions.push({ id: createId('txn'), userId: owner.id, itemId: NITRO_ITEM_ID,
+    amount: 0, kind: 'owner_nitro_grant', idempotencyKey: null, createdAt: now });
+  return true;
+}
+
 function equippedCosmetics(data, userId) {
   const result = hasNitro(data, userId) ? { nitro: true } : {};
   for (const entry of data.shop?.inventory?.[userId] || []) {
@@ -204,4 +216,4 @@ function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, can
   });
 }
 
-module.exports = { hasNitro, CATALOG, DEMO_CURRENCY, INITIAL_DEMO_CREDITS, initializeShop, equippedTitle, equippedCosmetics, shopRoutes };
+module.exports = { hasNitro, grantNitroToConfiguredOwner, CATALOG, DEMO_CURRENCY, INITIAL_DEMO_CREDITS, initializeShop, equippedTitle, equippedCosmetics, shopRoutes };
