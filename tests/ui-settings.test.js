@@ -131,3 +131,29 @@ test('required rules modal is loaded for every edition and has no skip action', 
   assert.match(script, /username: username\.value\.trim\(\)/);
   assert.match(script, /result\.code === 'onboarding_complete'/);
 });
+
+test('Settings has an accessible category rail, bounded content, and compact phone layout', () => {
+  const html = readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  const theme = readFileSync(path.join(__dirname, '..', 'public', 'app-theme.css'), 'utf8');
+  assert.match(html, /class="card settingsWindow" role="dialog" aria-modal="true" aria-labelledby="settingsTitle"/);
+  assert.match(html, /aria-label="Close Settings"/);
+  assert.match(html, /class="settingsNavigation" aria-label="Settings navigation"/);
+  for (const [key, panel] of [['account', 'Account'], ['minecraft', 'Minecraft'], ['activity', 'Activity']]) {
+    assert.match(html, new RegExp(`data-settings-category="${key}" aria-controls="settingsPanel${panel}" aria-pressed=`));
+  }
+  assert.match(theme, /#settingsModal\s*\{[^}]*align-items:\s*flex-start/);
+  assert.match(theme, /\.settingsLayout\s*\{[^}]*grid-template-columns:\s*188px minmax\(0, 1fr\)/);
+  assert.match(theme, /\.settingsNavigation, \.settingsContent\s*\{[^}]*overflow:\s*auto/);
+  assert.match(theme, /@media \(max-width: 720px\)[\s\S]*\.settingsCategories\s*\{ grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
+});
+
+test('onboarding explains call devices without requesting permissions or bypassing guidelines', () => {
+  const html = readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  const script = readFileSync(path.join(__dirname, '..', 'public', 'onboarding.js'), 'utf8');
+  const dialog = html.match(/<dialog id="onboardingModal"[\s\S]*?<\/dialog>/)?.[0];
+  assert.match(dialog, /Voice and video calls/);
+  assert.match(dialog, /allow microphone access/);
+  assert.match(dialog, /camera is only needed for video/);
+  assert.match(dialog, /id="onboardingGuidelines"[^>]*\brequired\b/);
+  assert.doesNotMatch(dialog + script, /getUserMedia|navigator\.permissions|not now/i);
+});

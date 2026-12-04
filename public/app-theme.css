@@ -431,3 +431,107 @@ button:disabled { cursor: not-allowed; }
 }
 
 .sideDrawer:not(.open), .rightDrawer:not(.open) { visibility: hidden; }
+
+/* Settings use a left-hand category rail and independently scrolling content. */
+#settingsModal {
+  --settings-top: max(12px, env(safe-area-inset-top, 0px));
+  --settings-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+  align-items: flex-start;
+  padding: var(--settings-top) max(12px, env(safe-area-inset-right, 0px))
+    var(--settings-bottom) max(12px, env(safe-area-inset-left, 0px));
+}
+#settingsModal > .settingsWindow {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: min(100%, 1040px);
+  max-width: none;
+  max-height: calc(var(--phone-visible-height, 100dvh) - var(--settings-top) - var(--settings-bottom));
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.settingsTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.settingsTop h2 { margin: 0; }
+.settingsClose {
+  font-size: 22px; line-height: 1; min-width: 44px; min-height: 44px;
+  padding: 0; cursor: pointer;
+}
+.settingsLayout {
+  display: grid;
+  grid-template-columns: 188px minmax(0, 1fr);
+  min-height: 0;
+}
+.settingsNavigation, .settingsContent {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  min-height: 0;
+  min-width: 0;
+}
+.settingsNavigation {
+  background: color-mix(in srgb, var(--panel) 86%, #000);
+  border-inline-end: 1px solid var(--line);
+  padding: 12px;
+}
+.settingsNavigation details { margin: 0 0 12px; }
+.settingsSearchLabel { display: block; margin: 0 0 4px; }
+.settingsNavigation input { box-sizing: border-box; width: 100%; min-width: 0; }
+.settingsCategories { display: grid; gap: 4px; margin-top: 8px; }
+.settingsCategories button { text-align: start; min-width: 0; padding: 8px 10px; }
+.settingsCategories button[aria-pressed=true] { background: var(--hover); color: var(--ink); border-color: var(--line); }
+.settingsContent { padding: 16px 18px; }
+.settingsAccountLayout,
+.settingsActivityLayout,
+.settingsMinecraftLayout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.settingsMinecraftLayout { grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); }
+.settingsGroup {
+  box-sizing: border-box;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.settingsGroup h3 { margin: 0 0 10px; }
+.settingsGroup input:not([type="checkbox"]), .settingsGroup select { box-sizing: border-box; max-width: 100%; min-width: 0; }
+.settingsSubgroup { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+.settingsSubgroup summary { margin-bottom: 8px; }
+.settingsActions { flex-wrap: wrap; margin-top: 14px; }
+#settingsAvatar { width: 58px; height: 58px; margin: 8px 0; font-size: 22px; }
+.onboardingVoiceTip {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin: 12px 0;
+}
+.onboardingVoiceTip h3 { margin: 0 0 4px; font-size: 0.95rem; }
+.onboardingVoiceTip p { margin: 0; }
+
+@media (max-width: 720px) {
+  #settingsModal {
+    --settings-top: max(6px, env(safe-area-inset-top, 0px));
+    --settings-bottom: max(6px, env(safe-area-inset-bottom, 0px));
+    padding-inline: max(6px, env(safe-area-inset-left, 0px)) max(6px, env(safe-area-inset-right, 0px));
+  }
+  .settingsTop { padding: 4px 10px; }
+  .settingsLayout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .settingsNavigation { border-inline-end: 0; border-bottom: 1px solid var(--line); padding: 7px 10px; scrollbar-gutter: auto; }
+  .settingsNavigation details { margin-bottom: 5px; }
+  .settingsNavigation input { margin: 0; }
+  .settingsCategories { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: 5px; }
+  .settingsCategories button { text-align: center; min-height: 38px; padding: 4px; }
+  .settingsContent { padding: 10px; }
+  .settingsAccountLayout, .settingsActivityLayout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-height: 400px) and (max-width: 720px) {
+  .settingsNavigation details, .settingsSearchLabel, .settingsNavigation #settingsSearch { display: none; }
+  .settingsCategories { margin-top: 0; }
+}
