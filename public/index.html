@@ -771,7 +771,44 @@ window.showAlert = showAlert;
 window.modalPrompt = showPrompt;
 window.modalConfirm = showConfirm;
 
-async function connect(){try{const response=await fetch('/api/rtc-config');if(response.ok){const config=await response.json();rtcConfig={iceServers:config.iceServers};rtcWarnings=config.warnings||[]}else throw new Error(`Voice configuration request failed (${response.status}).`)}catch(error){console.warn('Voice configuration unavailable:',error.message);rtcWarnings=['Voice network configuration is unavailable. Voice may not connect.']}ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host);ws.onopen=()=>$('meStatus').textContent='online';ws.onmessage=e=>{try{handle(JSON.parse(e.data))}catch(err){console.error(err)}};ws.onclose=()=>{$('meStatus').textContent='offline';leaveServerVoice(false);finishCall(false);hideIncomingCall();incomingQueue=[];for(const peer of callPeers.keys())closeCallPeer(peer);setTimeout(()=>{if(me&&document.visibilityState!=='unloaded')connect()},3000)}}
+let chatTransportState = 'offline';
+function setChatTransportState(state) {
+  chatTransportState = state;
+  if (window.renderMineCordOwnPresence) window.renderMineCordOwnPresence();
+  else $('meStatus').textContent = { connecting: 'Connecting…', reconnecting: 'Reconnecting…', offline: 'Offline' }[state] || 'Online';
+}
+function connect({ retry = false } = {}) {
+  if (!me || ws?.readyState === WebSocket.CONNECTING || ws?.readyState === WebSocket.OPEN) return;
+  const socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+  const accountId = me.id;
+  ws = socket;
+  setChatTransportState(retry ? 'reconnecting' : 'connecting');
+  socket.onmessage = event => {
+    if (ws !== socket || me?.id !== accountId) return;
+    try {
+      const message = JSON.parse(event.data);
+      if (message.type === 'ready') chatTransportState = 'connected';
+      handle(message);
+      if (message.type === 'ready') {
+        setChatTransportState('connected');
+        // Warm the relay for future calls without delaying chat or presence.
+        window.warmMineCordVoice?.();
+      }
+    } catch (error) { console.error(error); }
+  };
+  socket.onclose = event => {
+    if (ws !== socket || me?.id !== accountId) return;
+    setChatTransportState(event.code === 1008 ? 'offline' : 'reconnecting');
+    leaveServerVoice(false);
+    finishCall(false);
+    hideIncomingCall();
+    incomingQueue = [];
+    for (const peer of callPeers.keys()) closeCallPeer(peer);
+    if (event.code !== 1008) setTimeout(() => {
+      if (ws === socket && me?.id === accountId) connect({ retry: true });
+    }, 3000);
+  };
+}
 function promptFriendRequests(list){const from=list.shift();if(!from)return;showConfirm('Accept friend request from '+from+'?','Friend Request').then(ok=>{send(ok?{type:'friend_accept',with:from}:{type:'friend_reject',with:from});promptFriendRequests(list)})}
 
 // Multiplayer game handlers

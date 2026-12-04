@@ -77,22 +77,24 @@
   }
   document.addEventListener('visibilitychange', reportAppVisibility);
   function renderOwnPresence() {
-    const status = me?.presence || statusFor(me?.username);
+    const status = me ? (chatTransportState === 'connected' ? (me.presence || statusFor(me.username)) : chatTransportState) : 'offline';
+    const statusText = { connecting: 'Connecting…', reconnecting: 'Reconnecting…' }[status] || presenceLabel(status);
     const dot = $('mePresenceDot');
     if (dot) {
       dot.className = `presenceDot ${presenceDotClass(status)}`;
-      dot.title = presenceLabel(status);
-      dot.setAttribute('aria-label', `Status: ${presenceLabel(status)}`);
+      dot.title = statusText;
+      dot.setAttribute('aria-label', `Status: ${statusText}`);
     }
     const label = $('meStatus');
     if (label) {
-      label.textContent = presenceLabel(status);
-      label.title = `${presenceLabel(status)} - click to change`;
+      label.textContent = statusText;
+      label.title = `${statusText} - click to change`;
     }
     const select = $('settingsPresence');
     if (select) select.value = status === 'in_call' ? 'in_call' : (me?.manualPresence || 'online');
     document.body.classList.toggle('presence-dnd', me?.manualPresence === 'dnd');
   }
+  window.renderMineCordOwnPresence = renderOwnPresence;
   if ($('meStatus')) {
     $('meStatus').addEventListener('click', () => {
       renderUser();

@@ -1550,6 +1550,7 @@
 
   enhanceIncomingCall();
   enhanceHandle();
+  window.warmMineCordVoice = () => refreshPrivateCallIce();
   window.startCall = startCall;
   window.finishCall = finishCall;
   window.clearCallUi = clearCallUi;
