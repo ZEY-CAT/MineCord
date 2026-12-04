@@ -36,6 +36,12 @@
     if (!element) return;
     for (const name of Object.values(publicLooks[slot])) element.classList.toggle(`cosmetic-${slot}-${name}`, look(slot, key) === name);
   }
+  function identityAvatar(profile) {
+    return `<span class="avatar shopIdentityAvatar${lookClass('decoration', profile.cosmetics?.decoration)}" aria-hidden="true">${avatar(profile)}</span>`;
+  }
+  function identityName(profile, username) {
+    return `<span class="shopIdentityName shopDisplayName${lookClass('nameplate', profile.cosmetics?.nameplate)}">${esc(profile.displayName || username)}</span>`;
+  }
   function refreshMessageCosmetics(profile, container = $('messages')) {
     if (!profile?.username || !container) return;
     for (const message of container.querySelectorAll('[data-shop-author]')) {
@@ -126,6 +132,9 @@
     .shopProfileBadge{display:inline-flex;align-items:center;justify-content:center;flex:none;width:19px;height:19px;border:1px solid currentColor;border-radius:5px;font:700 13px/1 system-ui,sans-serif;margin-inline:4px 1px}
     .shopProfileBadge.builder{background:#263a47;color:#dcf0ff}
     .shopProfileBadge.stargazer{background:#30224e;color:#efddff}
+    .shopIdentityAvatar{display:grid;place-items:center;flex:none;width:22px;height:22px;margin-inline:1px;font-size:11px}
+    .shopIdentityAvatar img{width:100%;height:100%;object-fit:cover}
+    .shopIdentityName{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .messageCosmetics{display:inline-flex;align-items:center;gap:3px}
     .messageCosmetics:empty{display:none}
     :root[data-cosmetic-theme="forest"]{--look-main:#12291f;--look-surface:#203b2b;--look-bubble:#243f30;--look-accent:#84dfa3}
@@ -479,7 +488,7 @@
       renderPeople();
     }
     if (message.type === 'profile' && message.me) refreshMessageCosmetics(message.me);
-    if (message.type === 'ready' || (message.type === 'profile' && me?.requiresGuidelines === false && shopState.data?.canPurchase === false)) {
+    if (message.type === 'ready' || (message.type === 'profile' && message.me?.id === me?.id)) {
       loadShop().catch(() => {});
     }
   };
@@ -549,7 +558,7 @@
       row.tabIndex = 0;
       row.setAttribute('role', 'button');
       row.setAttribute('aria-label', `Open conversation with ${profile.displayName || username}, ${presenceText}`);
-      row.innerHTML = `${presenceDot(status)}<span class="friendName"><span class="shopDisplayName${lookClass('nameplate', profile.cosmetics?.nameplate)}">${esc(profile.displayName || username)}</span>${cosmeticBadge(profile.cosmetics?.badge)}${titleBadge(profile.title)}${nitroTag(profile)}</span><span class="friendState status-${presenceDotClass(status)}">${esc(presenceText)}</span>`;
+      row.innerHTML = `${presenceDot(status)}${identityAvatar(profile)}<span class="friendName">${identityName(profile, username)}${cosmeticBadge(profile.cosmetics?.badge)}${titleBadge(profile.title)}${nitroTag(profile)}</span><span class="friendState status-${presenceDotClass(status)}">${esc(presenceText)}</span>`;
       row.addEventListener('click', () => openDM(username));
       row.addEventListener('keydown', event => {
         if (event.key === 'Enter' || event.key === ' ') {
@@ -585,7 +594,7 @@
       const status = statusFor(username);
       const presenceText = richPresenceLabel(username, profile, status);
       row.title = presenceText;
-      row.innerHTML = `${presenceDot(status)}<span class="personInfo"><span class="row" style="gap:5px">${esc(profile.displayName || username)}${username === me?.username ? ' (you)' : ''}${badge(profile.role)}</span><span class="activityLine">${esc(presenceText)}</span></span>`;
+      row.innerHTML = `${presenceDot(status)}${identityAvatar(profile)}<span class="personInfo"><span class="row" style="gap:5px">${identityName(profile, username)}${username === me?.username ? ' (you)' : ''}${badge(profile.role)}${cosmeticBadge(profile.cosmetics?.badge)}${titleBadge(profile.title)}${nitroTag(profile)}</span><span class="activityLine">${esc(presenceText)}</span></span>`;
       $('people').appendChild(row);
     }
     if (!online.length) $('people').innerHTML = '<div class="muted" style="padding:10px">Nobody online.</div>';
@@ -630,7 +639,9 @@
       roleBadge.style.marginTop = '8px';
       container.appendChild(roleBadge);
     }
-    roleBadge.innerHTML = badge(me?.role) + cosmeticBadge((me?.cosmetics || ownInventoryLooks()).badge) + titleBadge(me?.title);
+    const ownLooks = me?.cosmetics || ownInventoryLooks();
+    const nameplatePreview = me && look('nameplate', ownLooks.nameplate) ? identityName({ ...me, cosmetics: ownLooks }, me.username) + ' ' : '';
+    roleBadge.innerHTML = nameplatePreview + badge(me?.role) + cosmeticBadge(ownLooks.badge) + titleBadge(me?.title);
     renderOwnPresence();
     applyEquippedCosmetics();
   };
