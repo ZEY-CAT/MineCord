@@ -128,6 +128,12 @@ pub fn run() {
             startup::wait_for_service(window);
         }
         Ok(())
+    }).on_window_event(|window, event| {
+        if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+            if let Some(overlay) = window.app_handle().get_webview_window("companion") {
+                let _ = overlay.close();
+            }
+        }
     });
 
     #[cfg(desktop)]

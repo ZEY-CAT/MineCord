@@ -1,9 +1,10 @@
-const { app, BrowserWindow, shell, session, dialog, ipcMain } = require('electron');
+const { app, BrowserWindow, shell, session, dialog, ipcMain, screen } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { startActivityMonitor } = require('./activity-monitor');
 const MineCordUpdater = require('./updater-bridge');
 const { waitForMineCord } = require('./startup');
+const { createCompanionOverlay } = require('./companion-overlay');
 
 const configFile = path.join(__dirname, 'config.json');
 let savedServerUrl = '';
@@ -23,6 +24,10 @@ const currentVersion = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8')).vers
 
 let mainWindow = null;
 let pendingOAuthUrl = '';
+const companionOverlay = createCompanionOverlay({
+  BrowserWindow, screen, getMainWindow: () => mainWindow, serverUrl, packaged: app.isPackaged
+});
+ipcMain.handle('minecord:set-companion-overlay', companionOverlay.setVisible);
 
 function validOAuthUrl(value) {
   if (typeof value !== 'string' || value.length > 2048) return '';
@@ -261,6 +266,10 @@ function createWindow() {
     }
   });
   mainWindow = win;
+  win.once('closed', () => { if (mainWindow === win) companionOverlay.close(); });
+  win.webContents.on('did-start-navigation', event => {
+    if (mainWindow === win && event.isMainFrame && !event.isSameDocument) companionOverlay.close();
+  });
 
   const splash = path.join(__dirname, '../src-tauri/splash/index.html');
   const startupStatus = message => {

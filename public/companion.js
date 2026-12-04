@@ -92,9 +92,13 @@
   function desktopOverlayAvailable() {
     const mobile = /Android|iPhone|iPad/i.test(navigator.userAgent) ||
       (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-    return !mobile && typeof window.__TAURI__?.core?.invoke === 'function';
+    return !mobile && (typeof window.__TAURI__?.core?.invoke === 'function'
+      || typeof window.minecordDesktop?.setCompanionOverlay === 'function');
   }
   function updateDesktopOverlay(visible) {
+    if (typeof window.minecordDesktop?.setCompanionOverlay === 'function') {
+      return window.minecordDesktop.setCompanionOverlay(visible);
+    }
     return window.__TAURI__.core.invoke('set_companion_overlay', { visible });
   }
   async function restoreDesktopOverlay(previouslyEnabled = false) {
