@@ -77,7 +77,7 @@
   widget.id = 'minecordCompanion';
   widget.hidden = true;
   widget.setAttribute('aria-label', 'MineCord Companion');
-  widget.innerHTML = `<div class="mc-pet-bubble" id="minecordPetBubble" role="status" aria-live="polite"></div><div class="mc-pet-card"><button class="mc-pet-art mc-pet-animation-idle" id="minecordPetArt" type="button" aria-label="Pet your companion"></button><span class="mc-pet-name" id="minecordPetName"></span></div><div id="minecordCompanionMenu" hidden><h3>Companion</h3><label class="mc-pet-field">Name<input id="minecordPetNameInput" type="text" maxlength="24" autocomplete="off"></label><label class="mc-pet-field">Appearance<select id="minecordPetSkin"><option value="slime">Moss Slime</option><option value="fox">Ember Fox</option><option value="bee">Honey Bee</option><option value="axolotl">Bubble Axolotl</option></select></label><label class="mc-pet-field">Animation<select id="minecordPetAnimation"><option value="idle">Idle</option><option value="walking">Walking</option><option value="sleeping">Sleeping</option><option value="happy">Happy</option><option value="excited">Excited</option><option value="playful">Playful</option></select></label><label><input id="minecordPetVisible" type="checkbox"> Show pet in MineCord</label><label><input id="minecordPetReactions" type="checkbox"> React to MineCord activity</label><label><input id="minecordPetAnimations" type="checkbox"> Enable animations</label><label id="minecordOverlayRow"><input id="minecordPetOverlay" type="checkbox"> Show small desktop pet</label><button id="minecordPetClose" type="button">Done</button></div>`;
+  widget.innerHTML = `<div class="mc-pet-bubble" id="minecordPetBubble" role="status" aria-live="polite"></div><div class="mc-pet-card"><button class="mc-pet-art mc-pet-animation-idle" id="minecordPetArt" type="button" aria-label="Pet your companion"></button><span class="mc-pet-name" id="minecordPetName"></span></div><div id="minecordCompanionMenu" role="region" aria-labelledby="minecordPetSettingsTitle" hidden><h3 id="minecordPetSettingsTitle" tabindex="-1">Companion</h3><label class="mc-pet-field">Name<input id="minecordPetNameInput" type="text" maxlength="24" autocomplete="off"></label><label class="mc-pet-field">Appearance<select id="minecordPetSkin"><option value="slime">Moss Slime</option><option value="fox">Ember Fox</option><option value="bee">Honey Bee</option><option value="axolotl">Bubble Axolotl</option></select></label><label class="mc-pet-field">Animation<select id="minecordPetAnimation"><option value="idle">Idle</option><option value="walking">Walking</option><option value="sleeping">Sleeping</option><option value="happy">Happy</option><option value="excited">Excited</option><option value="playful">Playful</option></select></label><label><input id="minecordPetVisible" type="checkbox"> Show pet in MineCord</label><label><input id="minecordPetReactions" type="checkbox"> React to MineCord activity</label><label><input id="minecordPetAnimations" type="checkbox"> Enable animations</label><label id="minecordOverlayRow"><input id="minecordPetOverlay" type="checkbox"> Show small desktop pet</label><button id="minecordPetClose" type="button">Done</button></div>`;
   const menu = widget.querySelector('#minecordCompanionMenu');
   document.body.append(widget, menu);
 
@@ -189,21 +189,26 @@
   }
 
   let lastToggle = toggle;
+  let returnToDrawer = false;
   function openSettings(button) {
     if (overlayMode) return;
+    if (!menu.hidden) return closeSettings();
     lastToggle = button;
-    if (button === mobileToggle && typeof closeDrawer === 'function') closeDrawer('side');
-    menu.hidden = !menu.hidden;
-    for (const control of toggles) control.setAttribute('aria-expanded', String(!menu.hidden));
+    returnToDrawer = Boolean(button.closest('#sideDrawer.open'));
+    if (returnToDrawer && typeof closeDrawer === 'function') closeDrawer('side');
+    menu.hidden = false;
+    for (const control of toggles) control.setAttribute('aria-expanded', 'true');
     render();
-    if (!menu.hidden) document.getElementById('minecordPetNameInput').focus();
+    // Focus the heading, not a text field, so a phone opens the whole panel without the keyboard.
+    document.getElementById('minecordPetSettingsTitle').focus({ preventScroll: true });
   }
   function closeSettings() {
     menu.hidden = true;
     for (const control of toggles) control.setAttribute('aria-expanded', 'false');
     render();
-    if (lastToggle === mobileToggle && typeof openDrawer === 'function') openDrawer('side');
-    lastToggle.focus();
+    if (returnToDrawer && lastToggle.closest('#sideDrawer') && typeof openDrawer === 'function') openDrawer('side');
+    returnToDrawer = false;
+    lastToggle.focus({ preventScroll: true });
   }
   for (const button of toggles) button.addEventListener('click', () => openSettings(button));
   document.getElementById('minecordPetClose').addEventListener('click', closeSettings);
