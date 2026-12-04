@@ -535,3 +535,71 @@ button:disabled { cursor: not-allowed; }
   .settingsNavigation details, .settingsSearchLabel, .settingsNavigation #settingsSearch { display: none; }
   .settingsCategories { margin-top: 0; }
 }
+
+/* Compact community navigation, keeping the original MineCord green and responsive drawers. */
+.rail .serverNavItem, .drawerServerRow .serverNavItem {
+  position: relative;
+  isolation: isolate;
+  padding: 0;
+  border-radius: 50%;
+  background: #23372a;
+  color: #e3f5e7;
+  min-height: 0;
+  box-shadow: none;
+  font-size: 15px;
+  font-weight: 750;
+}
+.rail .serverNavItem:hover, .rail .serverNavItem.active,
+.drawerServerRow .serverNavItem:hover, .drawerServerRow .serverNavItem.active {
+  border-radius: 14px;
+  background: #356847;
+  transform: none;
+}
+.rail .serverNavItem::before {
+  position: absolute;
+  left: -7px;
+  top: 50%;
+  width: 3px;
+  height: 8px;
+  border-radius: 0 5px 5px 0;
+  background: #8febaa;
+  opacity: 0;
+  transform: translateY(-50%);
+  content: "";
+}
+.rail .serverNavItem:hover::before, .rail .serverNavItem:focus-visible::before { opacity: 1; }
+.rail .serverNavItem.active::before { height: 28px; opacity: 1; }
+.serverNavItem img { position: absolute; inset: 50% auto auto 50%; transform: translate(-50%, -50%); border-radius: 11px; object-fit: cover; background: #16241c; }
+.rail .railCreateServer { padding: 0; box-shadow: none; color: #8febaa; }
+.channelSectionLabel { padding: 11px 8px 4px; color: #9ab2a0; font-size: 11px; font-weight: 750; letter-spacing: .065em; text-transform: uppercase; }
+.channelNavItem {
+  width: 100%;
+  min-height: 35px;
+  padding: 5px 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  background: transparent;
+  color: #bed0c1;
+  border: 1px solid transparent;
+  box-shadow: none;
+}
+.channelNavItem span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.channelNavItem:hover { transform: none; box-shadow: none; border-color: transparent; }
+.channelNavItem.active { color: #ecfff1; }
+.channelSettings { margin-top: 8px; }
+.topTools button.icon { min-width: 34px; min-height: 34px; color: #bed0c1; background: transparent; }
+.topTools button.icon:hover { color: #fff; background: #304b39; }
+@media (max-width: 768px), (pointer: coarse) {
+  .channelNavItem, .topTools button.icon { min-height: 44px; }
+  .topTools button.icon { min-width: 44px; }
+  .rail .serverNavItem, .drawerServerRow .serverNavItem { min-width: 40px; min-height: 40px; }
+}
+
+/* Let the conversation read as one continuous surface rather than stacked cards. */
+.app .main .messages { gap: 2px; }
+.app .main .msg { padding-block: 7px; border-radius: 7px; }
+.app .main .msg:hover, .app .main .msg:focus-within { background: #ffffff08; }
+.app .main .msg .bubble { padding: 3px 0 0; border: 0; background: transparent; }
+.app .main .msg .meta { min-width: 0; flex-wrap: wrap; gap: 6px; }

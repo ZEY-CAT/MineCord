@@ -39,3 +39,11 @@
   #minecordCompanionMenu label:not(.mc-pet-field){min-height:44px;margin-block:4px}
   #minecordCompanionMenu{bottom:max(12px,env(safe-area-inset-bottom),calc(100dvh - var(--phone-visible-height,100dvh) + 12px));max-height:calc(var(--phone-visible-height,100dvh) - 28px)}
 }
+
+.mc-pet-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px}
+#minecordCompanionMenu button:disabled{opacity:.48;cursor:default}
+#minecordCompanion[data-resting=true] .mc-pet-card::after{content:'Zz';position:absolute;top:4px;right:10px;color:#c6cbff;font-weight:800;pointer-events:none}
+.mc-pet-animation-stretch svg{animation:mc-pet-stretch 1.4s ease-in-out}
+.mc-pet-animation-peek svg{animation:mc-pet-peek 1.35s ease-in-out}
+@keyframes mc-pet-stretch{30%{transform:scale(1.12,.86)}65%{transform:scale(.9,1.12)}}
+@keyframes mc-pet-peek{35%{transform:translateX(-4px) rotate(-6deg)}70%{transform:translateX(4px) rotate(6deg)}}

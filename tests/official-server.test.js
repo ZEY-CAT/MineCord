@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { officialServerRoutes, SERVER_ID, NITRO_SERVER_ID } = require('../server/official-server');
+const { officialServerRoutes, provisionOfficialServers, SERVER_ID, NITRO_SERVER_ID } = require('../server/official-server');
 
 const owner = { id: 'usr-owner', username: 'ZEY-CAT', role: 'app_owner' };
 const admin = { id: 'usr-admin', username: 'admin', role: 'administrator' };
@@ -169,4 +169,67 @@ test('Nitro authorization is fail-closed and existing invite routes cannot see N
   assert.match(source, /officialServer\.isOfficial\(s\)\|\|nitroServer\.isOfficial\(s\)/);
   assert.match(source, /channelForUser[^\n]+serverHasMember\(server,username\)/);
   assert.match(source, /sendReady[^\n]+serverHasMember\(server,username\)\)\.map\(serverForMemberView\)/);
+});
+
+const provision = (x, expectedUsername, ownerUserId = owner.id, save = () => {}) =>
+  provisionOfficialServers({ data: x.data, save, expectedUsername, ownerUserId });
+
+test('both official communities bootstrap only for an explicitly matching tracked owner', () => {
+  let writes = 0;
+  const x = setup();
+  const save = () => { writes++; };
+  assert.deepEqual(provision(x, '', owner.id, save), { status: 'disabled' });
+  assert.deepEqual(provision(x, member.username, owner.id, save), { status: 'owner-mismatch' });
+  assert.deepEqual(provision(x, owner.username, 'wrong-id', save), { status: 'owner-mismatch' });
+  assert.equal(writes, 0);
+  assert.deepEqual(provision(x, owner.username.toLowerCase(), owner.id, save),
+    { status: 'ready', created: [SERVER_ID, NITRO_SERVER_ID], iconsAdded: [] });
+  assert.deepEqual(x.data.servers.map(s => [s.id, s.owner, s.members, s.icon]), [
+    [SERVER_ID, owner.username, [owner.username], '/icons/minecord-icon.svg'],
+    [NITRO_SERVER_ID, owner.username, [owner.username], '/icons/minecord-nitro.svg']
+  ]);
+  assert.equal(x.send('', member).body.server.joined, false);
+  assert.equal(x.sendNitro('', member).body.server, null);
+  assert.deepEqual(provision(x, owner.username, owner.id, save),
+    { status: 'ready', created: [], iconsAdded: [] });
+  assert.equal(writes, 1);
+});
+
+test('existing canonical server preserves customized channels, icon, roles and memberships', () => {
+  const x = setup();
+  x.send('/create', owner);
+  x.send('/join', member);
+  const existing = x.data.servers[0];
+  existing.name = 'MineCord Community Renamed';
+  existing.channels.push({ id: 'custom-channel', name: 'custom-channel', type: 'voice' });
+  existing.roles.push({ id: 'custom-role' });
+  existing.memberRoles[member.username] = ['custom-role'];
+  existing.icon = '/custom-existing-icon.png';
+  const snapshot = structuredClone(existing);
+  assert.deepEqual(provision(x, owner.username), { status: 'ready', created: [NITRO_SERVER_ID], iconsAdded: [] });
+  assert.deepEqual(existing, snapshot);
+});
+
+test('same-name owner server, stale marker, or duplicate reservation causes no write', () => {
+  const namesake = { id: 'legacy', name: '  MINECORD   NITRO ', owner: owner.username, members: [owner.username] };
+  const x = setup({ servers: [namesake] });
+  assert.deepEqual(provision(x, owner.username), { status: 'conflict', community: NITRO_SERVER_ID, reason: 'owner-namesake' });
+  assert.equal(x.sendNitro('/create', owner).status, 409);
+  assert.deepEqual(x.data.servers, [namesake]);
+  const y = setup({ officialServer: { ownerId: owner.id } });
+  assert.deepEqual(provision(y, owner.username), { status: 'conflict', community: SERVER_ID, reason: 'reserved-id' });
+  const z = setup();
+  z.send('/create', owner);
+  z.data.servers.push(structuredClone(z.data.servers[0]));
+  assert.deepEqual(provision(z, owner.username), { status: 'conflict', community: SERVER_ID, reason: 'reserved-id' });
+  assert.equal(z.send('', member).body.server, null);
+});
+
+test('failed atomic provisioning rolls back both marker creation and existing icon changes', () => {
+  const x = setup();
+  x.send('/create', owner);
+  delete x.data.servers[0].icon;
+  const original = structuredClone(x.data);
+  assert.throws(() => provision(x, owner.username, owner.id, () => { throw Error('save failed'); }), /save failed/);
+  assert.deepEqual(x.data, original);
 });

@@ -1,5 +1,5 @@
-const CACHE_NAME = 'minecord-shell-v22';
-const SHELL = ['/app', '/app-theme.css', '/password-settings.js', '/manifest.json', '/calls.js', '/native-oauth.js', '/onboarding.js', '/mobile-layout.js', '/quests.js', '/quests.css', '/developer-bots.js', '/trusted-contacts.js', '/official-server.js', '/message-editing.js', '/companion.js', '/companion.css', '/companion.html', '/notifications.js', '/sw.js', '/edition.js', '/features.js', '/desktop-updater.js', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/minecord-icon.svg', '/icons/notification-badge.png'];
+const CACHE_NAME = 'minecord-shell-v23';
+const SHELL = ['/app', '/app-theme.css', '/server-navigation.js', '/password-settings.js', '/manifest.json', '/calls.js', '/native-oauth.js', '/onboarding.js', '/mobile-layout.js', '/quests.js', '/quests.css', '/developer-bots.js', '/trusted-contacts.js', '/official-server.js', '/message-editing.js', '/companion.js', '/companion.css', '/companion.html', '/notifications.js', '/sw.js', '/edition.js', '/features.js', '/desktop-updater.js', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/minecord-icon.svg', '/icons/minecord-nitro.svg', '/icons/notification-badge.png'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(SHELL.map(path => new Request(path, { cache: 'reload' })))).then(() => self.skipWaiting()));

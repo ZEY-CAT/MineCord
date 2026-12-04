@@ -38,7 +38,7 @@ const {canChooseUsername,renameOnboardingUser}=require('./onboarding-username');
 const games=require('./games');
 const { updaterRoutes } = require('./updater-routes');
 const shopModule=require('./shop');
-const {officialServerRoutes,NITRO_SERVER_ID}=require('./official-server');
+const {officialServerRoutes,provisionOfficialServers,NITRO_SERVER_ID}=require('./official-server');
 const bans=require('./bans');
 const multiplayer=require('./games-multiplayer');
 const roles=require('./roles');
@@ -335,6 +335,9 @@ const communityServerContext={
 };
 const officialServer=officialServerRoutes(app,communityServerContext);
 const nitroServer=officialServerRoutes(app,communityServerContext,true);
+const provisioning=provisionOfficialServers({...communityServerContext,expectedUsername:process.env.APP_OWNER_COMMUNITY_USERNAME});
+if(provisioning.status==='owner-mismatch')console.warn('[community] Configured provisioning did not match the tracked owner. No communities were changed.');
+if(provisioning.status==='conflict')console.warn('[community] Existing community identity conflict. No communities were changed. Reserved ID:',provisioning.community,'reason:',provisioning.reason);
 const hasFreeNitroOffer=freeNitro({blockedRoots:[path.resolve(__dirname,".."),PUBLIC]});
 function serverHasMember(server,username){return server?.id===NITRO_SERVER_ID?nitroServer.isMember(server,data.users[username]):Boolean(server?.members?.includes(username))}
 function serverVisibleMembers(server){return (server?.members||[]).filter(username=>serverHasMember(server,username))}

@@ -569,7 +569,7 @@
       row.tabIndex = 0;
       row.setAttribute('role', 'button');
       row.setAttribute('aria-label', `Open conversation with ${profile.displayName || username}, ${presenceText}`);
-      row.innerHTML = `${presenceDot(status)}${identityAvatar(profile)}<span class="friendName">${identityName(profile, username)}${cosmeticBadge(profile.cosmetics?.badge)}${titleBadge(profile.title)}${nitroTag(profile)}</span><span class="friendState status-${presenceDotClass(status)}">${esc(presenceText)}</span>`;
+      row.innerHTML = `${presenceDot(status)}${identityAvatar(profile)}<span class="friendName">${identityName(profile, username)}${profile.role === 'app_owner' ? badge(profile.role) : ''}${cosmeticBadge(profile.cosmetics?.badge)}${titleBadge(profile.title)}${nitroTag(profile)}</span><span class="friendState status-${presenceDotClass(status)}">${esc(presenceText)}</span>`;
       row.addEventListener('click', () => openDM(username));
       row.addEventListener('keydown', event => {
         if (event.key === 'Enter' || event.key === ' ') {
