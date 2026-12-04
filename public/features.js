@@ -647,7 +647,7 @@
   };
 
   if (!liteEdition) {
-  const settingsCard = $('settingsModal').querySelector('.card');
+  const settingsCard = $('settingsPanelAccount');
   const accountsSection = document.createElement('section');
   accountsSection.id = 'accountsAndMergeSettings';
   accountsSection.className = 'accountPanel';
@@ -860,7 +860,14 @@
       const mergeError = hash.get('merge-error');
       $('mergeNotice').textContent = Object.hasOwn(mergeErrorMessages, mergeError) ? mergeErrorMessages[mergeError] : 'Merge verification failed. Both MineCord accounts are unchanged.';
     }
-    if (hash.has('merge-target-verified') || hash.has('merge-error') || mergeToken) focusMergeNotice();
+    if (hash.has('merge-target-verified') || hash.has('merge-error') || mergeToken) {
+      const category = $('settingsCategory');
+      if (category && category.value !== 'account') {
+        category.value = 'account';
+        category.dispatchEvent(new Event('change'));
+      }
+      focusMergeNotice();
+    }
     if (mergeToken) fetchJson(`/api/accounts/merge/preview/${encodeURIComponent(mergeToken)}`)
       .then(result => {
         $('mergeNotice').textContent = 'Both accounts verified. Review which account will be kept before confirming.';

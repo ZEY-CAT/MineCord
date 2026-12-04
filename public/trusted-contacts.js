@@ -1,7 +1,6 @@
 (() => {
   const endpoint = '/api/profile/trusted-color';
-  const modal = document.getElementById('settingsModal');
-  const card = modal?.querySelector('.card');
+  const card = document.getElementById('settingsPanelAccount');
   if (!card) return;
   const section = document.createElement('details');
   section.hidden = true;

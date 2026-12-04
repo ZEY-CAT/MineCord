@@ -141,6 +141,8 @@ test('Settings has an accessible category rail, bounded content, and compact pho
   for (const [key, panel] of [['account', 'Account'], ['minecraft', 'Minecraft'], ['activity', 'Activity']]) {
     assert.match(html, new RegExp(`data-settings-category="${key}" aria-controls="settingsPanel${panel}" aria-pressed=`));
   }
+  assert.match(readFileSync(path.join(__dirname, '..', 'public', 'features.js'), 'utf8'), /const settingsCard = \$\('settingsPanelAccount'\)/);
+  assert.match(readFileSync(path.join(__dirname, '..', 'public', 'trusted-contacts.js'), 'utf8'), /const card = document.getElementById\('settingsPanelAccount'\)/);
   assert.match(theme, /#settingsModal\s*\{[^}]*align-items:\s*flex-start/);
   assert.match(theme, /\.settingsLayout\s*\{[^}]*grid-template-columns:\s*188px minmax\(0, 1fr\)/);
   assert.match(theme, /\.settingsNavigation, \.settingsContent\s*\{[^}]*overflow:\s*auto/);
