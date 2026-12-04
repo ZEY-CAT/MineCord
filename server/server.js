@@ -804,8 +804,20 @@ async function finishMinecraftLink(code,redirectUri){const token=await microsoft
  return {username:profile.name,uuid:profile.id.toLowerCase(),edition:'Java',linkedAt:Date.now(),source:'minecraft-services'}}
 async function finishBedrockLink(code,redirectUri){const token=await microsoftJson('https://login.live.com/oauth20_token.srf',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:process.env.MICROSOFT_CLIENT_ID,client_secret:process.env.MICROSOFT_CLIENT_SECRET,code,redirect_uri:redirectUri,grant_type:'authorization_code',scope:'XboxLive.signin offline_access'})});if(typeof token.access_token!=='string')throw new Error('Microsoft did not return an access token.');
   const xbox=await microsoftJson('https://user.auth.xboxlive.com/user/authenticate',{method:'POST',headers:{'content-type':'application/json','accept':'application/json'},body:JSON.stringify({Properties:{AuthMethod:'RPS',SiteName:'user.auth.xboxlive.com',RpsTicket:'d=' + token.access_token},RelyingParty:'http://auth.xboxlive.com',TokenType:'JWT'})});if(typeof xbox.Token!=='string')throw new Error('Xbox authentication failed.');
-  const xsts=await microsoftJson('https://xsts.auth.xboxlive.com/xsts/authorize',{method:'POST',headers:{'content-type':'application/json','accept':'application/json'},body:JSON.stringify({Properties:{SandboxId:'RETAIL',UserTokens:[xbox.Token]},RelyingParty:'http://xboxlive.com',TokenType:'JWT'})});const xuid=xsts.DisplayClaims?.xui?.[0]?.xid;if(typeof xsts.Token!=='string'||typeof xuid!=='string'||!/^\d{16}$/.test(xuid))throw new Error('Xbox security authorization failed or XUID not found.');
-  const profile=await microsoftJson('https://profile.xboxlive.com/users/me/profile/settings',{headers:{Authorization:'Bearer ' + xsts.Token,Accept:'application/json'}});let gamertag=null;if(profile?.profileSettings){const g=profile.profileSettings.find(s=>s.id==='Gamertag');if(g)gamertag=g.value}if(!gamertag||typeof gamertag!=='string')throw new Error('Could not retrieve Xbox gamertag.');
+  const xsts=await microsoftJson('https://xsts.auth.xboxlive.com/xsts/authorize',{method:'POST',headers:{'content-type':'application/json','accept':'application/json'},body:JSON.stringify({Properties:{SandboxId:'RETAIL',UserTokens:[xbox.Token]},RelyingParty:'http://xboxlive.com',TokenType:'JWT'})});
+  const claims=xsts.DisplayClaims?.xui?.[0];
+  const xuid=claims?.xid;
+  if(typeof xuid!=='string'||!/^\d{16}$/.test(xuid))throw new Error('Xbox security authorization failed or XUID not found.');
+  if(typeof xsts.Token!=='string'||!xsts.Token||typeof claims?.uhs!=='string'||!claims.uhs)throw new Error('The identity service rejected the authorization.');
+  // Xbox Profile API v2 expects the XSTS authorization header and an explicit settings request.
+  const profile=await microsoftJson('https://profile.xboxlive.com/users/batch/profile/settings',{
+    method:'POST',
+    headers:{Authorization:`XBL3.0 x=${claims.uhs};${xsts.Token}`,Accept:'application/json','content-type':'application/json','x-xbl-contract-version':'2'},
+    body:JSON.stringify({userIds:[xuid],settings:['Gamertag']})
+  });
+  const matched=Array.isArray(profile?.profileUsers)?profile.profileUsers.find(user=>user?.id===xuid):null;
+  const gamertag=Array.isArray(matched?.settings)?matched.settings.find(setting=>setting?.id==='Gamertag')?.value:null;
+  if(typeof gamertag!=='string'||!gamertag.trim())throw new Error('Could not retrieve Xbox gamertag.');
   return {username:gamertag,xuid:xuid,edition:'Bedrock',linkedAt:Date.now(),source:'xbox-profile'}}
 
 app.get('/auth/microsoft/callback',async(q,r)=>{
