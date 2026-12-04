@@ -126,6 +126,32 @@ test('voice-only calls render avatars instead of an empty video area', () => {
   assert.match(calls, /Waiting for someone to join/);
 });
 
+test('each caller sees their own voice tile in call and accurate remote connection status', () => {
+  const startup = calls.lastIndexOf('  enhanceIncomingCall();');
+  assert.ok(startup > 0);
+  for (const [local, remote] of [['alex', 'sam'], ['sam', 'alex']]) {
+    const grid = { innerHTML: '', childElementCount: 2 };
+    const states = new Map();
+    const ctx = {
+      window: {}, me: { username: local }, connectionStates: states,
+      speakingPeers: new Set(), $: id => id === 'callAvatarGrid' ? grid : null,
+      esc: value => value, userObj: username => ({ username }), avatar: () => '',
+      serverMemberProfiles: {}, memberDirectory: {}
+    };
+    vm.runInNewContext(calls.slice(0, startup) + 'window.renderCallAvatarGrid = renderCallAvatarGrid;\n})();', ctx);
+    const statuses = () => [...grid.innerHTML.matchAll(/<b>([^<]+)<\/b><small>([^<]+)<\/small>/g)]
+      .map(([, name, status]) => [name, status]);
+    ctx.window.renderCallAvatarGrid(['alex', 'sam']);
+    assert.deepEqual(Object.fromEntries(statuses()), { You: 'In call', [remote]: 'Connecting…' });
+    states.set(remote, 'connected');
+    ctx.window.renderCallAvatarGrid(['alex', 'sam']);
+    assert.deepEqual(Object.fromEntries(statuses()), { You: 'In call', [remote]: 'Connected' });
+    states.set(remote, 'disconnected');
+    ctx.window.renderCallAvatarGrid(['alex', 'sam']);
+    assert.deepEqual(Object.fromEntries(statuses()), { You: 'In call', [remote]: 'Reconnecting…' });
+  }
+});
+
 test('mobile call layout keeps controls in the viewport', () => {
   assert.match(head, /\.callBar\{position:fixed;[^}]*bottom:18px/);
   assert.match(head, /@media\(max-width:768px\)\{[\s\S]*?\.callBar\{[^}]*left:8px[^}]*right:8px[^}]*bottom:8px/);

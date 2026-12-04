@@ -53,6 +53,8 @@
   const callPanelVisible = () => Boolean(activeCall || voiceRoom || callUi.notice);
 
   function connectionLabel(name) {
+    // Only remote participants have a peer connection.
+    if (name === me?.username) return 'In call';
     const state = connectionStates.get(name);
     if (!state || state === 'new' || state === 'connecting') return 'Connecting…';
     if (state === 'connected' || state === 'completed') return 'Connected';
