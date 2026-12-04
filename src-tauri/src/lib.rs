@@ -111,10 +111,12 @@ async fn install_update(
     let update = pending.0.lock().map_err(|_| "The updater state is unavailable.")?
         .take().ok_or("There is no verified update ready to install.")?;
     let progress_app = app.clone();
+    let mut received = 0_u64;
     update.download_and_install(
         move |chunk, total| {
+            received = received.saturating_add(chunk as u64);
             let total = total.map_or("null".to_string(), |value| value.to_string());
-            show_update_state(&progress_app, "minecordUpdateProgress", &format!("{chunk}, {total}"));
+            show_update_state(&progress_app, "minecordUpdateProgress", &format!("{received}, {total}"));
         },
         || {},
     ).await.map_err(|_| "The update could not be downloaded or verified. Your installed version was not replaced.".to_string())?;

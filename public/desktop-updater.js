@@ -18,6 +18,8 @@
   document.body.appendChild(card);
 
   let offeredVersion = '';
+  let installing = false;
+  let needsRecheck = false;
   const progressBar = card.querySelector('#minecordUpdateProgressBar');
   const text = card.querySelector('#minecordUpdateText');
   const install = card.querySelector('#minecordUpdateInstall');
@@ -26,10 +28,12 @@
   function offerUpdate(update) {
     if (!update?.version || sessionStorage.getItem('minecord-dismissed-update') === update.version) return;
     offeredVersion = update.version;
+    needsRecheck = false;
     card.querySelector('#minecordUpdateTitle').textContent = `MINECORD ${update.version} is ready`;
     text.textContent = update.notes || 'A signed MINECORD update is available.';
     progressBar.hidden = true;
     install.disabled = false;
+    later.disabled = false;
     install.textContent = 'Install and restart';
     card.hidden = false;
   }
@@ -37,10 +41,10 @@
   window.minecordUpdateAvailable = offerUpdate;
   window.minecordUpdateProgress = (received, total) => {
     progressBar.hidden = false;
-    if (Number.isFinite(total) && total > 0) {
+    if (Number.isFinite(received) && Number.isFinite(total) && total > 0) {
       progressBar.max = total;
-      progressBar.value = Math.min(received, total);
-      text.textContent = `Downloading verified update… ${Math.floor(received / total * 100)}%`;
+      progressBar.value = Math.min(Math.max(0, received), total);
+      text.textContent = `Downloading signed update… ${Math.floor(progressBar.value / total * 100)}%`;
     } else {
       progressBar.removeAttribute('value');
       text.textContent = 'Downloading and verifying the signed update…';
@@ -49,30 +53,57 @@
 
   later.addEventListener('click', () => {
     sessionStorage.setItem('minecord-dismissed-update', offeredVersion);
+    needsRecheck = false;
     card.hidden = true;
   });
 
   install.addEventListener('click', async () => {
+    if (installing) return;
+    installing = true;
     install.disabled = true;
     later.disabled = true;
     progressBar.hidden = false;
     progressBar.removeAttribute('value');
-    text.textContent = 'Preparing the signed update…';
+    text.textContent = needsRecheck ? 'Checking whether the signed update is still available…' : 'Preparing the signed update…';
+    let restarting = false;
     try {
+      if (needsRecheck) {
+        // The native installer consumes its pending update before downloading.
+        const update = await invoke('check_update');
+        if (!update?.version) {
+          text.textContent = 'No signed update is available right now. Your installed version was not changed.';
+          install.textContent = 'Check again';
+          return;
+        }
+        if (update.version !== offeredVersion) {
+          // Never substitute a different release for the one the user approved.
+          offerUpdate(update);
+          return;
+        }
+        needsRecheck = false;
+      }
       await invoke('install_update');
+      restarting = true;
     } catch (error) {
+      needsRecheck = true;
       text.textContent = typeof error === 'string' ? error : 'The signed update could not be installed. Your current version is unchanged.';
-      install.disabled = false;
-      later.disabled = false;
-      progressBar.hidden = true;
+      install.textContent = 'Retry update';
+    } finally {
+      if (!restarting) {
+        installing = false;
+        install.disabled = false;
+        later.disabled = false;
+        progressBar.hidden = true;
+      }
     }
   });
 
   async function checkForUpdates() {
+    if (installing || needsRecheck) return;
     try {
-      if (!(await invoke('updates_enabled'))) return;
+      if (!(await invoke('updates_enabled')) || installing || needsRecheck) return;
       const update = await invoke('check_update');
-      if (update) offerUpdate(update);
+      if (update && !installing && !needsRecheck) offerUpdate(update);
     } catch (error) {
       console.warn('MINECORD update check failed; the current app remains available.');
     }
