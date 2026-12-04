@@ -317,6 +317,14 @@ function mergeRoutes(app, context) {
   const { data, save, database, requireAuth, authUser, validPassword, originAllowed, createId, buildAuthorizationUrl, fetchIdentity, setSession, invalidateConnections } = context;
   ensureMergeState(data);
 
+  function buildMergeAuthorizationUrl(provider, state, redirectUri) {
+    const authorizeUrl = buildAuthorizationUrl(provider, state, redirectUri);
+    if (provider !== 'github') return authorizeUrl;
+    const url = new URL(authorizeUrl);
+    url.searchParams.set('prompt', 'select_account');
+    return url.href;
+  }
+
   app.post('/api/accounts/merge/target-password', requireAuth, (req, res) => {
     if (!originAllowed(req)) return res.status(403).json({ error: 'Request origin is not allowed.' });
     if (!validPassword(req.body?.password, req.minecordUser)) return res.status(401).json({ error: 'Current account password was not verified.' });
@@ -338,7 +346,7 @@ function mergeRoutes(app, context) {
     const redirectUri = context.oauthRedirectUri(provider, origin);
     database.createOAuthState(state, { purpose: 'merge-target-proof', provider, userId: req.minecordUser.id, sessionHash: sessionHash(req), origin, redirectUri, createdAt }, createdAt + PROOF_LIFETIME);
     context.bindBrowserToOAuthState(res, provider, state, origin);
-    res.json({ authorizeUrl: buildAuthorizationUrl(provider, state, redirectUri) });
+    res.json({ authorizeUrl: buildMergeAuthorizationUrl(provider, state, redirectUri) });
   });
 
   app.post('/api/accounts/merge/source-oauth/start', requireAuth, (req, res) => {
@@ -366,7 +374,7 @@ function mergeRoutes(app, context) {
       createdAt
     }, createdAt + PROOF_LIFETIME);
     context.bindBrowserToOAuthState(res, provider, state, origin);
-    res.json({ authorizeUrl: buildAuthorizationUrl(provider, state, redirectUri) });
+    res.json({ authorizeUrl: buildMergeAuthorizationUrl(provider, state, redirectUri) });
   });
 
   app.post('/api/accounts/merge/source-password', requireAuth, (req, res) => {

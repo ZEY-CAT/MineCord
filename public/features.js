@@ -620,6 +620,8 @@
   const baseRenderUser = renderUser;
   renderUser = function () {
     baseRenderUser();
+    const mergeDestination = $('mergeDestinationUsername');
+    if (mergeDestination) mergeDestination.textContent = me?.username || 'Your signed-in MineCord account';
     const container = $('settingsAvatar').parentElement;
     let roleBadge = document.getElementById('profileRoleBadge');
     if (!roleBadge) {
@@ -639,12 +641,14 @@
   accountsSection.id = 'accountsAndMergeSettings';
   accountsSection.className = 'accountPanel';
   accountsSection.innerHTML = `
-    <h3>Accounts</h3><div id="mergeNotice" class="muted" role="status"></div>
-    <h4>Merge two accounts you own</h4><p class="muted">First re-authenticate this destination account, then prove the source account with its password or a linked Google, Microsoft, or GitHub identity. Email matches alone are never accepted. Account merge is permanent.</p>
+    <h3>Accounts</h3><div id="mergeNotice" class="muted" role="status" tabindex="-1"></div>
+    <h4>Merge two accounts you own</h4>
+    <p><b>Keep account:</b> <span id="mergeDestinationUsername">Your signed-in MineCord account</span></p>
+    <p class="muted">First verify the account you want to keep. Then enter the other account's exact MineCord username and verify it as the source. Choose each account's own linked sign-in provider or password. For example, if you’re keeping a GitHub-linked account and merging in a Google-linked one, use GitHub for the destination and Google for the source. Stay signed in to the destination MineCord account throughout. Email matches alone are never accepted. A merge is permanent.</p>
     <div class="mergeGrid"><div><label for="mergeTargetPassword">Destination account password</label><input id="mergeTargetPassword" type="password" autocomplete="current-password"><button id="verifyMergeTarget" class="primary">Re-authenticate destination</button></div>
-    <div><label for="mergeProvider">OAuth provider for proof</label><select id="mergeProvider"><option value="google">Google</option><option value="microsoft">Microsoft</option><option value="github">GitHub</option></select><button id="verifyMergeTargetOAuth">Verify destination with OAuth</button></div></div>
+    <div><label for="mergeProvider">Provider linked to the account you’re keeping</label><select id="mergeProvider"><option value="google">Google</option><option value="microsoft">Microsoft</option><option value="github">GitHub</option></select><button id="verifyMergeTargetOAuth">Verify destination with provider</button></div></div>
     <div class="mergeGrid"><div><label for="mergeSourceUsername">Source MineCord username</label><input id="mergeSourceUsername" maxlength="24" autocomplete="username"><label for="mergeSourcePassword">Source account password</label><input id="mergeSourcePassword" type="password" autocomplete="current-password"><button id="verifyMergeSource" class="primary">Verify source and preview</button></div>
-    <div><label for="mergeSourceProvider">OAuth provider linked to source</label><select id="mergeSourceProvider"><option value="google">Google</option><option value="microsoft">Microsoft</option><option value="github">GitHub</option></select><button id="verifyMergeSourceOAuth">Verify source with OAuth</button></div></div>
+    <div><label for="mergeSourceProvider">OAuth provider linked to source</label><select id="mergeSourceProvider"><option value="google">Google</option><option value="microsoft">Microsoft</option><option value="github">GitHub</option></select><button id="verifyMergeSourceOAuth">Verify source with provider</button></div></div>
     <div id="mergePreview" class="mergePreview hidden"></div>
     <h4>Merged DM archives</h4><div id="mergeArchives" class="muted">Conversation archives are loaded when you open Settings.</div>`;
   document.getElementById('ownerRoleSettings')?.remove();
@@ -657,6 +661,23 @@
   async function mergeRequest(url, body = {}) {
     return fetchJson(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   }
+  function updateMergeDestination() {
+    if (me?.username) $('mergeDestinationUsername').textContent = me.username;
+  }
+  function focusMergeNotice() {
+    requestAnimationFrame(() => {
+      const notice = $('mergeNotice');
+      notice?.scrollIntoView?.({ block: 'nearest' });
+      notice?.focus({ preventScroll: true });
+    });
+  }
+  const mergeErrorMessages = {
+    'target-proof-failed': 'The provider account you chose isn’t linked to the MineCord account you’re signed into. Stay signed in to the MineCord account you want to keep. Try destination verification again and choose the GitHub, Google, or Microsoft account linked to it.',
+    'source-proof-failed': 'The provider account you chose isn’t linked to the source MineCord username you entered. Check the exact MineCord username and choose the provider account linked to that source, not the destination account.',
+    'proof-expired': 'Destination verification expired. Verify the destination again before verifying the source.',
+    'provider-failed': 'The sign-in provider could not verify this account. Retry the provider linked to this account, or use its MineCord password if it has one.',
+    cancelled: 'Provider verification was canceled. Both MineCord accounts are unchanged.'
+  };
   async function verifyDestinationPassword() {
     try {
       await mergeRequest('/api/accounts/merge/target-password', { password: $('mergeTargetPassword').value });
@@ -665,6 +686,11 @@
     } catch (error) { $('mergeNotice').textContent = error.message; }
   }
   async function startMergeOAuth(endpoint, provider, extra = {}) {
+    if (endpoint.includes('/source-') && !extra.username) {
+      $('mergeNotice').textContent = 'Enter the other account’s exact MineCord username before verifying the source.';
+      $('mergeSourceUsername').focus();
+      return;
+    }
     try {
       const result = await mergeRequest(endpoint, { provider, ...extra });
       location.href = result.authorizeUrl;
@@ -806,6 +832,7 @@
     }
   }
   $('profileBtn').addEventListener('click', () => {
+    updateMergeDestination();
     refreshRoleAdmin();
     loadMergeArchives();
   });
@@ -817,14 +844,22 @@
     show('settingsModal');
     if (query.has('account_link')) $('accountLinkSettings')?.querySelector('#accountLinkError') && ($('accountLinkSettings').querySelector('#accountLinkError').textContent = 'Account linked successfully.');
     if (query.has('account_link_error')) $('accountLinkSettings')?.querySelector('#accountLinkError') && ($('accountLinkSettings').querySelector('#accountLinkError').textContent = 'Account linking failed. Verify provider setup and try again.');
-    if (hash.has('merge-target-verified')) $('mergeNotice').textContent = 'Destination account re-authenticated. Now verify the source account.';
-    if (hash.has('merge-error')) $('mergeNotice').textContent = `Merge verification failed: ${hash.get('merge-error').replaceAll('-', ' ')}.`;
+    if (hash.has('merge-target-verified')) $('mergeNotice').textContent = 'Destination verified. Enter the source MineCord username and verify it with its own linked provider or password.';
+    if (hash.has('merge-error')) {
+      const mergeError = hash.get('merge-error');
+      $('mergeNotice').textContent = Object.hasOwn(mergeErrorMessages, mergeError) ? mergeErrorMessages[mergeError] : 'Merge verification failed. Both MineCord accounts are unchanged.';
+    }
+    if (hash.has('merge-target-verified') || hash.has('merge-error') || mergeToken) focusMergeNotice();
     if (mergeToken) fetchJson(`/api/accounts/merge/preview/${encodeURIComponent(mergeToken)}`)
-      .then(result => showMergePreview(mergeToken, result.preview))
+      .then(result => {
+        $('mergeNotice').textContent = 'Both accounts verified. Review which account will be kept before confirming.';
+        showMergePreview(mergeToken, result.preview);
+      })
       .catch(error => { $('mergeNotice').textContent = error.message; });
     history.replaceState({}, '', '/app');
   }
   if (me) {
+    updateMergeDestination();
     refreshRoleAdmin();
     loadMergeArchives();
   }
