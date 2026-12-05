@@ -81,7 +81,7 @@
     if (profile?.manualPresence === 'dnd' || status === 'dnd') return presenceLabel('dnd');
     if (status === 'in_call') return presenceLabel(status);
     const activity = activities?.[username];
-    const game = activity?.active === true && Object.hasOwn(gameNames, activity.game) ? gameNames[activity.game] : '';
+    const game = activity?.active === true ? (typeof activityGameLabel==='function' ? activityGameLabel(activity.game) : (Object.hasOwn(gameNames,activity.game)?gameNames[activity.game]:'')) : '';
     if (game) return activity.manual ? `Playing on ${game} (manual)` : `Playing ${game}`;
     if (profile?.appPresence === 'off_app' || status === 'offline') return 'Not on MineCord';
     if (profile?.appPresence === 'background') return 'Away from tab';

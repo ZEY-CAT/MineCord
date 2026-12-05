@@ -2032,6 +2032,11 @@ test('multiplayer game invitations, synchronized actions, and non-player rejecti
     const carol = await openSocket(running.origin, carolCookie);
     sockets.push(alice.socket, bob.socket, carol.socket);
     await befriend(alice, bob, 'GameAlice', 'GameBob');
+    const setSharing = async enabled => fetch(running.origin + '/api/activity/settings', {
+      method: 'POST', headers:{Cookie:aliceCookie, Origin:running.origin,'Content-Type':'application/json'},
+      body:JSON.stringify({enabled})
+    });
+    assert.equal((await setSharing(true)).status, 200);
 
     const unsupported = await sendAndWait(alice.socket, { type: 'game_invite', gameType: 'unknown-game', opponent: 'GameBob' }, message => message.type === 'error');
     assert.match(unsupported.message, /unsupported game type/i);
@@ -2046,6 +2051,7 @@ test('multiplayer game invitations, synchronized actions, and non-player rejecti
     const unauthorizedDecline = await sendAndWait(carol.socket, { type: 'game_decline', inviteId: invitation.inviteId }, message => message.type === 'error');
     assert.match(unauthorizedDecline.message, /not invited/i);
 
+    const startedActivity = waitFor(bob.socket, m => m.type === 'activity_update' && m.username === 'GameAlice' && m.activity?.game === 'minecord-flappy');
     const aliceStarted = waitFor(alice.socket, message => message.type === 'game_state' && message.gameId === invitation.gameId && message.state === 'playing');
     const bobStarted = await sendAndWait(bob.socket, { type: 'game_accept', inviteId: invitation.inviteId }, message => message.type === 'game_state' && message.gameId === invitation.gameId && message.state === 'playing');
     const aliceState = await aliceStarted;
@@ -2053,6 +2059,15 @@ test('multiplayer game invitations, synchronized actions, and non-player rejecti
     assert.ok(bobStarted.gameData.birds.GameAlice);
     assert.ok(bobStarted.gameData.birds.GameBob);
     assert.equal(aliceState.players.length, 2);
+    const {activity} = await startedActivity;
+    assert.deepEqual(activity, {game:'minecord-flappy',active:true,startedAt:activity.startedAt,detail:'In a multiplayer match'});
+    const outsider = await sendAndWait(carol.socket, {type:'hello'}, m => m.type === 'ready');
+    assert.equal(outsider.members.GameAlice?.activity ?? null, null);
+    assert.equal(outsider.activities.GameAlice, undefined);
+    const optedOut = waitFor(bob.socket, m => m.type === 'activity_update' && m.username === 'GameAlice' && m.activity === null);
+    assert.equal((await setSharing(false)).status, 200);
+    await optedOut;
+    assert.equal((await setSharing(true)).status, 200);
 
     const duplicateAccept = await sendAndWait(bob.socket, { type: 'game_accept', inviteId: invitation.inviteId }, message => message.type === 'error');
     assert.match(duplicateAccept.message, /no longer awaiting acceptance/i);
@@ -2067,9 +2082,11 @@ test('multiplayer game invitations, synchronized actions, and non-player rejecti
     const carolDenied = await sendAndWait(carol.socket, { type: 'game_action', gameId: invitation.gameId, action: { type: 'flap' } }, message => message.type === 'error');
     assert.match(carolDenied.message, /not a player/i);
 
+    const endedActivity = waitFor(bob.socket, m => m.type === 'activity_update' && m.username === 'GameAlice' && m.activity === null);
     const bobLeft = waitFor(bob.socket, message => message.type === 'game_leave' && message.gameId === invitation.gameId);
     alice.socket.send(JSON.stringify({ type: 'game_leave', gameId: invitation.gameId }));
     assert.equal((await bobLeft).by, 'GameAlice');
+    await endedActivity;
   } finally {
     for (const socket of sockets) {
       try { await closeSocket(socket); } catch {}
@@ -2188,6 +2205,49 @@ test('a channel bot posts with distinct attribution and persists across a restar
     assert.equal(saved.botName, 'Build Helper');
   } finally {
     if (userSocket) await closeSocket(userSocket);
+    await stopServer(running.child);
+  }
+});
+
+test('Registered Games reaches accepted friends only and clears at logout or opt-out', async () => {
+  const running=await startServer(await availablePort());
+  const sockets=[];
+  try {
+    const make=async name=>createAccount(running.origin,name);
+    const alice=await make('RegisteredPlayer'), bob=await make('RegisteredFriend');
+    const post=(route,body,cookie=alice,origin=running.origin)=>fetch(running.origin+route,{
+      method:'POST',headers:{Origin:origin,Cookie:cookie,'Content-Type':'application/json'},body:JSON.stringify(body)
+    });
+    const report=(game,cookie=alice,origin=running.origin)=>post('/api/activity/registered',{game},cookie,origin);
+    assert.equal((await report('roblox','')).status,401);
+    assert.equal((await report('roblox',alice,'https://unrelated.invalid')).status,403);
+    assert.equal((await report('some-other-app')).status,400);
+    assert.equal((await (await report('roblox')).json()).disabled,true);
+    await post('/api/activity/settings',{enabled:true});
+    const mine=await openSocket(running.origin,alice);
+    const a=mine.socket, name=mine.ready.me.username;
+    const b=(await openSocket(running.origin,bob)).socket;
+    sockets.push(a,b);
+    await sendAndWait(a,{type:'friend_request',to:'registeredfriend'},m=>m.type==='friend_status'&&m.status==='pending');
+    await sendAndWait(b,{type:'friend_accept',with:'registeredplayer'},m=>m.type==='friend_status'&&m.status==='accepted');
+    const received=waitFor(b,m=>m.type==='activity_update'&&m.username===name&&m.activity?.game==='roblox');
+    assert.equal((await report('roblox')).status,200);
+    const activity=(await received).activity;
+    assert.deepEqual(Object.keys(activity).sort(),['active','game','lastSeenAt','source','startedAt']);
+    const stranger=await make('RegisteredStranger'), strangerSocket=await openSocket(running.origin,stranger);
+    sockets.push(strangerSocket.socket);
+    assert.equal(strangerSocket.ready.activities[name],undefined);
+    const cleared=waitFor(b,m=>m.type==='activity_update'&&m.username===name&&m.activity===null);
+    assert.equal((await post('/api/auth/logout',{})).status,200);
+    await cleared;
+    const relogged=await loginAccount(running.origin,'RegisteredPlayer');
+    assert.equal((await report('among-us',relogged)).status,200);
+    const clearedAgain=waitFor(b,m=>m.type==='activity_update'&&m.username===name&&m.activity===null);
+    await post('/api/activity/settings',{enabled:false},relogged);
+    await clearedAgain;
+    assert.equal((await (await report('roblox',relogged)).json()).disabled,true);
+  } finally {
+    for(const socket of sockets)await closeSocket(socket);
     await stopServer(running.child);
   }
 });

@@ -1,0 +1,19 @@
+.mcRegisteredGames { grid-column:1/-1; min-width:0 }
+.mcRegisteredGames h3 { margin-top:0 }
+.mcRegisteredGames :is(#minecordRegisteredGamesHelp,#minecordRegisteredGamesStatus),
+.mcRegisteredConnectionsNote { color:var(--muted); line-height:1.45 }
+.mcRegisteredGames #minecordRegisteredGamesStatus:empty { display:none }
+.mcRegisteredGames #minecordRegisteredGamesStatus { margin:.75rem 0 0 }
+.mcRegisteredGamesChoices {
+  min-width:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr)); gap:7px;
+  margin:0; padding:0; border:0
+}
+.mcRegisteredGamesChoices legend { padding:0 0 7px; font-weight:700 }
+.mcRegisteredGamesChoice {
+  display:flex; align-items:center; gap:.5rem; min-width:0; min-height:44px; padding:.3rem .6rem;
+  border:1px solid var(--line); border-radius:8px; background:var(--input-bg); overflow-wrap:anywhere
+}
+.mcRegisteredGamesChoice input[type=checkbox] {
+  inline-size:1.12rem; block-size:1.12rem; flex:none; margin:0; accent-color:var(--blue)
+}
+.mcRegisteredGamesChoice:focus-within { outline:2px solid var(--blue); outline-offset:-2px }

@@ -223,7 +223,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init());
 
     #[cfg(target_os = "ios")]
-    let builder = builder.invoke_handler(tauri::generate_handler![updates_enabled, set_companion_overlay, activity::detect_minecraft_activity]);
+    let builder = builder.invoke_handler(tauri::generate_handler![updates_enabled, set_companion_overlay, activity::detect_minecraft_activity, activity::detect_registered_games]);
 
     #[cfg(not(target_os = "ios"))]
     let builder = builder.manage(PendingUpdate(std::sync::Mutex::new(None)))
@@ -232,7 +232,8 @@ pub fn run() {
             check_update,
             install_update,
             set_companion_overlay,
-            activity::detect_minecraft_activity
+            activity::detect_minecraft_activity,
+            activity::detect_registered_games
         ])
         .plugin(tauri_plugin_updater::Builder::new().build());
 

@@ -42,6 +42,7 @@ const {companionPreferenceRoutes}=require('./companion-preferences');
 const {officialServerRoutes,provisionOfficialServers,NITRO_SERVER_ID}=require('./official-server');
 const bans=require('./bans');
 const multiplayer=require('./games-multiplayer');
+const {matchPresence}=require('./match-presence');
 const roles=require('./roles');
 const turnConfig=require('./turn-config');
 const {createEaglercraftArchive}=require('./extension-archive');
@@ -480,7 +481,7 @@ app.post('/api/auth/native/exchange',(q,r)=>{
   return r.json({user:pub(user)});
 });
 app.get('/api/auth/me',requireAuth,(q,r)=>r.json({user:pub(q.minecordUser)}));
-app.post('/api/auth/logout',(q,r)=>{if(!originAllowed(q))return r.status(403).json({error:'Request origin is not allowed.'});const token=cookieToken(q);if(token)database.deleteSession(crypto.createHash('sha256').update(token).digest('hex'));r.clearCookie('mc_session',{httpOnly:true,sameSite:'lax',secure:APP_URL.startsWith('https://'),path:'/'});r.json({ok:true})});
+app.post('/api/auth/logout',(q,r)=>{if(!originAllowed(q))return r.status(403).json({error:'Request origin is not allowed.'});const token=cookieToken(q);if(token){const user=authUser(q),session=crypto.createHash('sha256').update(token).digest('hex');database.deleteSession(session);if(user&&registeredActivity.set(user.username,session,null))broadcastActivity(user.username)}r.clearCookie('mc_session',{httpOnly:true,sameSite:'lax',secure:APP_URL.startsWith('https://'),path:'/'});r.json({ok:true})});
 app.post('/api/auth/password/change',requireAuth,(q,r)=>{
  r.set('Cache-Control','no-store');
  if(!originAllowed(q))return r.status(403).json({error:'Request origin is not allowed.'});
@@ -695,6 +696,9 @@ app.post('/api/invite/friend', requireAuth, (req, res) => {
   res.json({ ok: true, code, url: inviteUrl(code), serverId: server.id, target, expiresAt: data.invites[code].expires });
 });
 
+const {validRegisteredGame,createRegisteredActivity}=require('./registered-activity');
+const registeredActivity=createRegisteredActivity();
+
 const MANUAL_ACTIVITY_PLATFORMS = new Set(['switch', 'switch2', 'iphone', 'ipad']);
 const MANUAL_ACTIVITY_DURATION = 60 * 60 * 1000;
 
@@ -716,6 +720,8 @@ function activityFor(username) {
     if (!latest || entry.lastSeenAt > latest.lastSeenAt) latest = activity;
   }
   if (latest) return latest;
+  const registered = registeredActivity.read(username);
+  if (registered) return registered;
   return database.hasActivityConnector(data.users[username].id)
     ? {game:'eaglercraft', active:false, startedAt:null, lastSeenAt:null}
     : null;
@@ -723,7 +729,13 @@ function activityFor(username) {
 function activityPresenceFor(username, viewer = username) {
   if (data.users[username]?.showGameActivity !== true) return null;
   if (viewer !== username && (manualPresenceFor(username) === 'offline' || !isAcceptedFriend(viewer, username))) return null;
-  return activityFor(username);
+  const existing = activityFor(username);
+  if (existing?.active) return existing;
+  if ([...clients.values()].includes(username)) {
+    const match = matchPresence(multiplayer.getGameSessionsForUser(username));
+    if (match) return match;
+  }
+  return existing;
 }
 function canViewActivity(viewer,subject){return viewer===subject||Object.values(data.friends).some(f=>f.status==='accepted'&&((f.a===viewer&&f.b===subject)||(f.b===viewer&&f.a===subject)))}
 function acceptedFriendsFor(username){return [...new Set(Object.values(data.friends||{}).filter(friendship=>friendship?.status==='accepted'&&(canonicalUsername(friendship.a)===username||canonicalUsername(friendship.b)===username)).map(friendship=>canonicalUsername(canonicalUsername(friendship.a)===username?friendship.b:friendship.a)).filter(name=>name&&name!==username&&data.users[name]))].sort((a,b)=>a.localeCompare(b))}
@@ -776,13 +788,24 @@ setInterval(() => {
     if (!Object.keys(entries).length) delete data.gameActivities[username];
     changed.push(username);
   }
-  if (!changed.length) return;
-  save();
-  for (const username of changed) broadcastActivity(username);
+  if (changed.length) save();
+  for (const username of new Set([...changed,...registeredActivity.expire()])) {
+    if (data.users[username]) broadcastActivity(username);
+  }
 }, 10000).unref();
 app.post('/api/activity/presence',requireAuth,(q,r)=>{if(!originAllowed(q))return r.status(403).json({error:'Request origin is not allowed.'});const game=q.body?.game,active=q.body?.active;if(!['java','bedrock'].includes(game)||typeof active!=='boolean')return r.status(400).json({error:'Unsupported activity update.'});if(q.minecordUser.showGameActivity!==true)return r.json({ok:true,disabled:true});updateActivity(q.minecordUser.username,game,active);r.json({ok:true})});
+app.post('/api/activity/registered',requireAuth,(q,r)=>{
+ if(!originAllowed(q))return r.status(403).json({error:'Request origin is not allowed.'});
+ const game=q.body?.game;
+ if(!validRegisteredGame(game))return r.status(400).json({error:'Choose a supported registered game.'});
+ const user=q.minecordUser;
+ if(user.showGameActivity!==true||roles.needsGuidelines(user,APP_OWNER_USER_ID))return r.json({ok:true,disabled:true});
+ const session=crypto.createHash('sha256').update(cookieToken(q)).digest('hex');
+ if(registeredActivity.set(user.username,session,game))broadcastActivity(user.username);
+ r.json({ok:true});
+});
 app.get('/api/activity/settings',requireAuth,(q,r)=>{r.set('Cache-Control','no-store').json({enabled:q.minecordUser.showGameActivity===true})});
-app.post('/api/activity/settings',requireAuth,(q,r)=>{if(!originAllowed(q))return r.status(403).json({error:'Request origin is not allowed.'});if(typeof q.body?.enabled!=='boolean')return r.status(400).json({error:'Activity setting must be boolean.'});const wasEnabled=q.minecordUser.showGameActivity===true;q.minecordUser.showGameActivity=q.body.enabled;if(!q.body.enabled||!wasEnabled){delete data.gameActivities[q.minecordUser.username];database.revokeActivityConnector(q.minecordUser.id)}save();broadcastActivity(q.minecordUser.username);r.json({enabled:q.body.enabled})});
+app.post('/api/activity/settings',requireAuth,(q,r)=>{if(!originAllowed(q))return r.status(403).json({error:'Request origin is not allowed.'});if(typeof q.body?.enabled!=='boolean')return r.status(400).json({error:'Activity setting must be boolean.'});const wasEnabled=q.minecordUser.showGameActivity===true;q.minecordUser.showGameActivity=q.body.enabled;if(!q.body.enabled||!wasEnabled){delete data.gameActivities[q.minecordUser.username];registeredActivity.clear(q.minecordUser.username);database.revokeActivityConnector(q.minecordUser.id)}save();broadcastActivity(q.minecordUser.username);r.json({enabled:q.body.enabled})});
 function oauthStart(provider, req, res) {
   const native = req.query.native === '1';
   const clientState = typeof req.query.client_state === 'string' ? req.query.client_state : '';
@@ -896,6 +919,7 @@ app.get('/auth/microsoft/callback',async(q,r)=>{
 
 app.use('/auth/:provider/callback',(_q,r)=>r.status(400).send('OAuth state is invalid or expired. Please restart sign-in.'));
 const clients=new Map(),rooms=new Map(),calls=new Map(),socketRooms=new Map(),socketCalls=new Map();
+multiplayer.setPresenceListener(broadcastActivity);
 const MAX_CALL_PARTICIPANTS=(()=>{const value=Number(process.env.MAX_CALL_PARTICIPANTS);return Number.isInteger(value)&&value>=2&&value<=25?value:10})();
 const DEFAULT_CALL_RING_TIMEOUT_MS=45000;
 const CALL_RING_TIMEOUT_MS=(()=>{const value=Number(process.env.CALL_RING_TIMEOUT_MS);return Number.isFinite(value)&&value>=1000&&value<=120000?Math.floor(value):DEFAULT_CALL_RING_TIMEOUT_MS})();
@@ -992,7 +1016,7 @@ const GUIDELINES_REQUIRED_EVENTS=new Set([
  'message','dm','group_dm_create','group_dm_message','edit_message','pet_wave',
  'voice_join','voice_signal','call_start','call_accept','call_invite','call_media','call_signal'
 ]);
-wss.on('connection',(ws,req)=>{const authenticated=authUser(req);if(!authenticated){ws.close(1008,'Sign in required.');return}const ban=bans.activeBan(data,authenticated);if(ban){ws.close(1008,bans.banMessage(ban));return}const username=authenticated.username;clients.set(ws,username);sendReady(ws,username);broadcastPresence();ws.on('message',raw=>{let m;try{m=JSON.parse(raw)}catch{return}if(!m||typeof m!=='object'||Array.isArray(m)||!data.users[username])return;if(m.type==='hello'){return sendReady(ws,username)}if(!username)return;const me=data.users[username];
+wss.on('connection',(ws,req)=>{const authenticated=authUser(req);if(!authenticated){ws.close(1008,'Sign in required.');return}const ban=bans.activeBan(data,authenticated);if(ban){ws.close(1008,bans.banMessage(ban));return}const username=authenticated.username;const firstSocket=![...clients.values()].includes(username);clients.set(ws,username);sendReady(ws,username);broadcastPresence();if(firstSocket&&multiplayer.getGameSessionsForUser(username).some(game=>game.state==='playing'))broadcastActivity(username);ws.on('message',raw=>{let m;try{m=JSON.parse(raw)}catch{return}if(!m||typeof m!=='object'||Array.isArray(m)||!data.users[username])return;if(m.type==='hello'){return sendReady(ws,username)}if(!username)return;const me=data.users[username];
   if(GUIDELINES_REQUIRED_EVENTS.has(m.type)&&roles.needsGuidelines(me,APP_OWNER_USER_ID)){
     return sendChatResult(ws,m,'Agree to the community rules before chatting or calling.','guidelines_required');
   }
@@ -1169,6 +1193,7 @@ if(m.type==='friend_invite_decline'){multiplayer.handleFriendInviteDecline(m,{da
 ws.on('close',()=>{
  if(!username)return;
  clients.delete(ws);
+ if (![...clients.values()].includes(username) && multiplayer.getGameSessionsForUser(username).some(game=>game.state==='playing')) broadcastActivity(username);
  const roomsForSocket=socketRooms.get(ws)||new Set();
  for(const room of roomsForSocket){
   const set=rooms.get(room);

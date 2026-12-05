@@ -12,6 +12,13 @@ const GAME_STATES = {
 };
 
 const gameSessions = new Map();
+let onPresenceChange = () => {};
+function setPresenceListener(listener) {
+  onPresenceChange = typeof listener === 'function' ? listener : () => {};
+}
+function announcePresence(session) {
+  for (const player of session.players) onPresenceChange(player.username);
+}
 
 function generateGameId() {
   return 'game-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
@@ -50,10 +57,16 @@ function getGameSessionsForUser(username) {
 }
 
 function deleteGameSession(id) {
+  const session = gameSessions.get(id);
   gameSessions.delete(id);
+  if (session?.state === GAME_STATES.PLAYING) announcePresence(session);
 }
 
 function broadcastGameState(session, extra = {}) {
+  if (session.state === GAME_STATES.FINISHED && session.presenceStartedAt && !session.presenceEnded) {
+    session.presenceEnded = true;
+    announcePresence(session);
+  }
   if (typeof session.toUser !== 'function') return;
   for (const player of session.players) {
     session.toUser(player.username, {
@@ -76,7 +89,7 @@ function cleanupOldSessions() {
   const maxAge = 24 * 60 * 60 * 1000;
   for (const [id, session] of gameSessions.entries()) {
     if (now - session.updatedAt > maxAge) {
-      gameSessions.delete(id);
+      deleteGameSession(id);
     }
   }
 }
@@ -166,6 +179,8 @@ function handleGameAccept(msg, context, username, send, toUser) {
   if (allReady) {
     session.state = GAME_STATES.PLAYING;
     initializeGameData(session);
+    session.presenceStartedAt = Date.now();
+    announcePresence(session);
   }
 
   for (const p of session.players) {
@@ -1052,6 +1067,7 @@ function handleFriendInviteDecline(msg, context, username, send, toUser) {
 }
 
 module.exports = {
+  setPresenceListener,
   GAME_TYPES,
   GAME_STATES,
   gameSessions,

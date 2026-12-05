@@ -10,16 +10,18 @@ const native = readFileSync(join(__dirname, '../src-tauri/src/activity.rs'), 'ut
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 async function harness({ consent = [true], activity = { java: true, bedrock: false }, hasTauri = true,
-  userAgent = 'Mozilla Windows NT 10.0', path = '/app', member = { id: 'one', showGameActivity: true } } = {}) {
+  selected, detectRegistered = () => [], userAgent = 'Mozilla Windows NT 10.0', path = '/app', member = { id: 'one', showGameActivity: true } } = {}) {
   let now = 1000;
   let counter = 0;
   const events = new Map(), timers = new Map(), calls = [], posts = [];
   const context = {
     window: {
-      __TAURI__: hasTauri ? { core: { invoke: async cmd => {
+      __TAURI__: hasTauri ? { core: { invoke: async (cmd,args) => {
         calls.push(['invoke', cmd]);
+        if(cmd==='detect_registered_games')return detectRegistered(args.games);
         return typeof activity === 'function' ? activity() : activity;
       } } } : undefined,
+      minecordRegisteredGamesFor:selected,
       addEventListener(type, callback) { events.set(type, callback); }
     },
     navigator: { userAgent },
@@ -109,4 +111,32 @@ test('native command permits only first-party main app and returns no process me
   assert.match(native, /Get-Process -Name 'Minecraft\.Windows'/);
   assert.match(native, /child\.kill\(\)/);
   assert.doesNotMatch(native, /ExecutionPolicy|CommandLine|Get-CimInstance|Win32_Process/);
+});
+
+test('Registered Games checks only selected titles and clears on deselect without another scan',async()=>{
+ let games=[];
+ const probes=[];
+ const h=await harness({activity:{java:false,bedrock:false},selected:id=>id==='one'?games:[],
+  detectRegistered:ids=>{probes.push([...ids]);return ['roblox'];}});
+ assert.deepEqual(probes,[]);
+ games=['roblox'];
+ await h.next(10000);
+ assert.deepEqual(probes,[['roblox']]);
+ assert.deepEqual(h.posts,[{game:'roblox',keepalive:false}]);
+ games=[];
+ await h.next(10000);
+ assert.deepEqual(probes,[['roblox']]);
+ assert.deepEqual(h.posts.at(-1),{game:null,keepalive:false});
+});
+
+test('an unselected detector result and an opt-out during detection never reach the server',async()=>{
+ const flags={java:false,bedrock:false};
+ const unexpected=await harness({activity:flags,selected:()=>['roblox'],detectRegistered:()=>['fortnite']});
+ assert.deepEqual(unexpected.posts,[]);
+ let release;
+ const race=await harness({activity:flags,selected:()=>['roblox'],detectRegistered:()=>new Promise(r=>{release=r;})});
+ race.context.me.showGameActivity=false;
+ release(['roblox']);
+ await tick();
+ assert.deepEqual(race.posts,[]);
 });
