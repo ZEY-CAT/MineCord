@@ -1017,6 +1017,22 @@ const petWave=require('./pet-waves').createPetWaves({
  getUser:name=>Object.hasOwn(data.users,name)?data.users[name]:null,
  canonicalUsername,isAcceptedFriend,notify:toUser
 });
+const profilePing=require('./profile-pings').createProfilePings({
+ getUser:name=>Object.hasOwn(data.users,name)?data.users[name]:null,
+ canonicalUsername,isAcceptedFriend,notify:toUser,
+ isAvailable:recipient=>!roles.needsGuidelines(recipient,APP_OWNER_USER_ID)&&
+  !bans.activeBan(data,recipient)&&!['dnd','offline'].includes(manualPresenceFor(recipient.username))&&
+  [...clients].some(([socket,name])=>name===recipient.username&&socket.readyState===1),
+ canPingOwner:(sender,recipient)=>recipient.id!==APP_OWNER_USER_ID||Boolean(trusted.entry(sender))
+});
+app.post('/api/profile/ping',requireAuth,(req,res)=>{
+ res.set('Cache-Control','no-store');
+ if(!originAllowed(req))return res.status(403).json({error:'Request origin is not allowed.'});
+ const sender=req.minecordUser;
+ if(roles.needsGuidelines(sender,APP_OWNER_USER_ID))return res.status(403).json({error:'Agree to the community rules before pinging.'});
+ if(!profilePing(sender.username,req.body?.to))return res.status(409).json({error:'Ping unavailable. Try again later.'});
+ return res.json({ok:true});
+});
 const CHAT_SEND_TYPES=new Set(['message','dm','group_dm_message']);
 function persistChatSend(socket, message, scope, item) {
  const existing=data.messages[scope];

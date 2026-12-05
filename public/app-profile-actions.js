@@ -77,6 +77,34 @@
     }};
   }
 
+  let pingToast, pingToastTimer;
+  function showPingNotice(text) {
+    if (!pingToast) {
+      pingToast = node('div', 'mc-pet-wave-toast mc-profile-ping-toast');
+      pingToast.setAttribute('role', 'status');
+      document.body.append(pingToast);
+    }
+    pingToast.textContent = text;
+    clearTimeout(pingToastTimer);
+    pingToastTimer = setTimeout(() => { pingToast.textContent = ''; }, 4500);
+  }
+  function pingAction(username) {
+    return {label: 'Ping', run: async () => {
+      try {
+        const response = await fetch('/api/profile/ping', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({to: username})
+        });
+        const result = await response.json();
+        if (!response.ok || result.ok !== true) throw new Error('Ping unavailable.');
+        showPingNotice('Ping sent to @' + username + '.');
+      } catch {
+        showPingNotice('Ping unavailable. Try again later.');
+      }
+    }};
+  }
+
   function profile(anchor, row, username) {
     const name = row.querySelector('.shopDisplayName, .meta .name')?.textContent.trim() || username;
     const details = node('div', 'mc-actions-profile');
@@ -95,7 +123,10 @@
     if (status) meta.append(node('p', '', status));
     details.append(meta);
     const actions = username === me?.username ? [] : [{label: 'Message', run: () => openDM(username)}];
-    if (username !== me?.username && friendsList.includes(username)) actions.push(waveAction(username));
+    if (username !== me?.username && friendsList.includes(username)) {
+      if (online.includes(username)) actions.push(pingAction(username));
+      actions.push(waveAction(username));
+    }
     showDialog(anchor, name, details, actions);
   }
 
@@ -170,6 +201,10 @@
   const handlePrevious = handle;
   handle = function (message) {
     handlePrevious(message);
+    if (message.type === 'profile_ping') {
+      if (typeof message.from === 'string' && message.from) showPingNotice('@' + message.from + ' pinged you.');
+      return;
+    }
     if (message.type !== 'pet_wave' || typeof message.from !== 'string' || !message.from) return;
     if (!toast) {
       toast = node('div', 'mc-pet-wave-toast');
