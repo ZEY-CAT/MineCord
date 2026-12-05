@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minecord_standalone/minecord_api.dart';
+import 'package:minecord_standalone/messaging_privacy.dart';
 
 const _cookie = 'test_only_000000000000000000000000000000000';
 const _me = {
@@ -66,6 +67,7 @@ void main() {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final origin = Uri(scheme: 'http', host: '127.0.0.1', port: server.port);
     api = HttpMineCordApi.loopbackForTest(origin);
+    var allowNonFriends = true;
     server.listen((request) async {
       final response = request.response;
       final path = request.uri.path;
@@ -94,6 +96,19 @@ void main() {
           await response.close();
         } else if (path == '/api/auth/me') {
           await _json(response, {'user': _me});
+        } else if (path == '/api/direct-messages/privacy') {
+          expect(request.headers.value('origin'), origin.origin);
+          if (request.method == 'POST') {
+            final fields = jsonDecode(await utf8.decoder.bind(request).join());
+            expect(fields, {'allowSharedServerDMs': false});
+            allowNonFriends = false;
+          } else {
+            expect(request.method, 'GET');
+          }
+          await _json(response, {
+            'allowSharedServerDMs': allowNonFriends,
+            'disableIncomingFriendRequests': true,
+          });
         } else if (path == '/api/auth/logout') {
           expect(request.method, 'POST');
           loggedOut = true;
@@ -147,6 +162,24 @@ void main() {
     api.close();
     await Future.wait(sockets.map((socket) => socket.close()));
     await server.close(force: true);
+  });
+
+  test('privacy uses the authenticated same-origin HTTP contract', () async {
+    final privacy = api as MessagingPrivacyApi;
+    await expectLater(
+      privacy.fetchMessagingPrivacy(),
+      throwsA(isA<MineCordException>()),
+    );
+    await api.login('tester', 'fixture-password');
+    expect(
+      (await privacy.fetchMessagingPrivacy()).disableNonFriendDMs,
+      isFalse,
+    );
+    final saved = await privacy.updateMessagingPrivacy(
+      const MessagingPrivacyPatch.disableNonFriendDMs(true),
+    );
+    expect(saved.disableNonFriendDMs, isTrue);
+    expect(saved.disableIncomingFriendRequests, isTrue);
   });
 
   test(

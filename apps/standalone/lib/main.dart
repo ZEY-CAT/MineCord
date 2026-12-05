@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'minecord_api.dart';
+import 'messaging_privacy.dart';
+import 'messaging_privacy_screen.dart';
 
 void main() => runApp(MineCordApp(api: HttpMineCordApi()));
 
@@ -347,6 +349,18 @@ class _MineCordAppState extends State<MineCordApp> {
                     : 'MineCord',
               ),
               actions: [
+                if (account != null && api is MessagingPrivacyApi)
+                  IconButton(
+                    tooltip: 'Messaging privacy',
+                    icon: const Icon(Icons.settings_outlined),
+                    onPressed: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => MessagingPrivacyScreen(
+                          api: api as MessagingPrivacyApi,
+                        ),
+                      ),
+                    ),
+                  ),
                 IconButton(
                   tooltip: 'Switch theme',
                   icon: const Icon(Icons.contrast),

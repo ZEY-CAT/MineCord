@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'messaging_privacy.dart';
+
 typedef MineCordRecord = Map<String, dynamic>;
 
 abstract interface class MineCordApi {
@@ -34,7 +36,7 @@ final class MineCordException implements Exception {
 
 /// Native transport for the hosted MineCord service. No browser or WebView.
 /// The HttpOnly session is kept only in memory for this first client slice.
-final class HttpMineCordApi implements MineCordApi {
+final class HttpMineCordApi implements MineCordApi, MessagingPrivacyApi {
   HttpMineCordApi()
     : _origin = Uri.https('minecord-8vg2.onrender.com'),
       _loopback = false,
@@ -237,6 +239,33 @@ final class HttpMineCordApi implements MineCordApi {
       _sessionCookie = null;
       _disconnect();
     }
+  });
+
+  @override
+  Future<MessagingPrivacy> fetchMessagingPrivacy() => _enqueue(() async {
+    if (_sessionCookie == null) throw _signedOut;
+    final (status, body) = await _request(
+      'GET',
+      '/api/direct-messages/privacy',
+    );
+    if (status != HttpStatus.ok)
+      _fail(body, 'Could not load messaging privacy.');
+    return MessagingPrivacy.fromJson(body);
+  });
+
+  @override
+  Future<MessagingPrivacy> updateMessagingPrivacy(
+    MessagingPrivacyPatch patch,
+  ) => _enqueue(() async {
+    if (_sessionCookie == null) throw _signedOut;
+    final (status, body) = await _request(
+      'POST',
+      '/api/direct-messages/privacy',
+      body: patch.toJson(),
+    );
+    if (status != HttpStatus.ok)
+      _fail(body, 'Could not save messaging privacy.');
+    return MessagingPrivacy.fromJson(body);
   });
 
   Future<void> _connect() async {
