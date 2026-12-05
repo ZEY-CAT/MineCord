@@ -1,3 +1,5 @@
+/* Sidebar layout rules must not override owner-only visibility. */
+.navItem.mcOwnerMembersNav[hidden] { display: none !important; }
 .mcOwnerDirectory { grid-column:1/-1; min-width:0 }
 .mcOwnerDirectory > summary { padding:6px 0; cursor:pointer; font-weight:750 }
 .mcOwnerDirectory form { display:grid; gap:4px; max-width:32rem; margin:12px 0 }

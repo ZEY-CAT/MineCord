@@ -47,6 +47,39 @@
     </nav>`;
   mount.append(card);
 
+  const shortcuts = [
+    { anchor: 'tipsNav', id: 'ownerMembersNav', mobile: false },
+    { anchor: 'drawerTipsNav', id: 'drawerOwnerMembersNav', mobile: true }
+  ].flatMap(({ anchor, id, mobile }) => {
+    const host = document.getElementById(anchor);
+    if (!host) return [];
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.id = id;
+    button.className = 'navItem mcOwnerMembersNav';
+    button.hidden = true;
+    button.setAttribute('aria-haspopup', 'dialog');
+    button.setAttribute('aria-controls', settings.id);
+    button.innerHTML = '<svg class="uiIcon" aria-hidden="true"><use href="#icon-users"></use></svg><span>Members</span>';
+    button.addEventListener('click', () => {
+      if (!account()) return;
+      if (mobile && typeof window.closeDrawer === 'function') window.closeDrawer('side');
+      document.getElementById('profileBtn')?.click();
+      const section = document.getElementById('settingsCategory');
+      if (section) {
+        section.value = 'account';
+        section.dispatchEvent(new Event('change'));
+      }
+      card.open = true;
+      requestAnimationFrame(() => {
+        card.scrollIntoView({ block: 'nearest' });
+        query.focus({ preventScroll: true });
+      });
+    });
+    host.after(button);
+    return [button];
+  });
+
   const form = card.querySelector('form');
   const query = card.querySelector('input');
   const status = card.querySelector('[data-directory-status]');
@@ -134,6 +167,7 @@
   function sync() {
     const active = account();
     card.hidden = !active;
+    for (const shortcut of shortcuts) shortcut.hidden = !active;
     if (!active || (actor && actor !== active) || settings.classList.contains('hidden')) {
       card.open = false;
       reset();
