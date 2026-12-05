@@ -124,7 +124,38 @@ function broadcastAppVisibility(subject){
  visibilityBroadcasts.set(subject,timer);
 }
 function isAcceptedFriend(a,b){const friendship=data.friends[pair(a,b)];return friendship?.status==='accepted'}
-function canAccessDM(username,peer){return username!==peer&&Boolean(data.users[peer])&&(isAcceptedFriend(username,peer)||trusted.canDM(username,peer)||Boolean(data.messages[`dm:${pair(username,peer)}`]?.length))}
+function existingDirectMessages(username,peer) {
+ return data.messages[`dm:${pair(username,peer)}`] || [];
+}
+function hasDirectMessageBlock(username,peer) {
+ const actor=data.users[username], target=data.users[peer];
+ if(!actor?.id||!target?.id)return false;
+ return (Array.isArray(actor.blockedDmUserIds)&&actor.blockedDmUserIds.includes(target.id)) ||
+        (Array.isArray(target.blockedDmUserIds)&&target.blockedDmUserIds.includes(actor.id));
+}
+function eligibleDirectMessageAccount(user) {
+ return Boolean(user?.id&&!user.isBot&&!roles.needsGuidelines(user,APP_OWNER_USER_ID)&&!bans.activeBan(data,user));
+}
+function sharesActiveDMServer(username,peer) {
+ return data.servers.some(server=>serverHasMember(server,username)&&serverHasMember(server,peer));
+}
+function canSendDirectMessage(username,peer) {
+ if(username===peer||!Object.hasOwn(data.users,username)||!Object.hasOwn(data.users,peer))return false;
+ const actor=data.users[username], target=data.users[peer];
+ if(!eligibleDirectMessageAccount(actor)||!eligibleDirectMessageAccount(target)||hasDirectMessageBlock(username,peer))return false;
+ if(isAcceptedFriend(username,peer)||trusted.canDM(username,peer))return true;
+ if((target.allowSharedServerDMs!==true&&actor.allowSharedServerDMs!==true)||!sharesActiveDMServer(username,peer))return false;
+ // An opted-in member can reply to a peer who already sent them a message;
+ // their preference never lets them initiate a chat with an opted-out peer.
+ return target.allowSharedServerDMs===true ||
+   (actor.allowSharedServerDMs===true&&existingDirectMessages(username,peer).some(message=>message.from===peer));
+}
+function canAccessDM(username,peer) {
+ if(username===peer||!Object.hasOwn(data.users,peer))return false;
+ // Pair-level history remains visible to its original participants even
+ // after they stop receiving new messages or leave their shared server.
+ return existingDirectMessages(username,peer).length>0 || canSendDirectMessage(username,peer);
+}
 function channelForUser(username,scope,type){const separator=scope.indexOf(':');if(separator<1)return null;const server=data.servers.find(item=>item.id===scope.slice(0,separator));if(!serverHasMember(server,username))return null;const channel=server.channels?.find(item=>item.id===scope.slice(separator+1));return channel&&(!type||channel.type===type)?{server,channel}:null}
 const SERVER_PERMISSION_KEYS=['manageServer','manageChannels','manageRoles','kickMembers','manageMessages'];
 function emptyServerPermissions(){return Object.fromEntries(SERVER_PERMISSION_KEYS.map(key=>[key,false]))}
@@ -495,6 +526,66 @@ app.post('/api/auth/native/exchange',(q,r)=>{
   return r.json({user:pub(user)});
 });
 app.get('/api/auth/me',requireAuth,(q,r)=>r.json({user:pub(q.minecordUser)}));
+app.get('/api/direct-messages/privacy',requireAuth,(req,res)=>{
+ const actor=req.minecordUser;
+ const blocked=new Set(Array.isArray(actor.blockedDmUserIds)?actor.blockedDmUserIds:[]);
+ const blockedUsers=blocked.size?Object.values(data.users).filter(user=>blocked.has(user.id)).map(user=>user.username).sort():[];
+ return res.set('Cache-Control','no-store').json({allowSharedServerDMs:actor.allowSharedServerDMs===true,disableIncomingFriendRequests:actor.disableIncomingFriendRequests===true,blockedUsers});
+});
+app.post('/api/direct-messages/privacy',requireAuth,(req,res)=>{
+ if(!originAllowed(req))return res.status(403).json({error:'Request origin is not allowed.'});
+ const actor=req.minecordUser;
+ if(!eligibleDirectMessageAccount(actor))return res.status(403).json({error:'Finish onboarding before changing your messaging settings.'});
+ const settings=['allowSharedServerDMs','disableIncomingFriendRequests'];
+ const fields=settings.filter(field=>Object.hasOwn(req.body||{},field));
+ if(!fields.length||fields.some(field=>typeof req.body[field]!=='boolean')){
+   return res.status(400).json({error:'Choose valid messaging privacy settings.'});
+ }
+ const previous=Object.fromEntries(fields.map(field=>[field,actor[field]]));
+ for(const field of fields)actor[field]=req.body[field];
+ try{save()}catch{
+   for(const field of fields){
+     if(previous[field]===undefined)delete actor[field];else actor[field]=previous[field];
+   }
+   return res.status(503).json({error:'This setting could not be saved. Try again.'});
+ }
+ return res.set('Cache-Control','no-store').json({
+   allowSharedServerDMs:actor.allowSharedServerDMs===true,
+   disableIncomingFriendRequests:actor.disableIncomingFriendRequests===true
+ });
+});
+app.post('/api/direct-messages/check',requireAuth,(req,res)=>{
+ if(!originAllowed(req))return res.status(403).json({error:'Request origin is not allowed.'});
+ const username=req.minecordUser.username;
+ const peer=typeof req.body?.username==='string'&&req.body.username.length<=32?canonicalUsername(req.body.username):'';
+ const allowed=Boolean(peer&&canAccessDM(username,peer));
+ return res.set('Cache-Control','no-store').json(allowed?{allowed,username:peer}:{allowed});
+});
+app.post('/api/direct-messages/block',requireAuth,(req,res)=>{
+ if(!originAllowed(req))return res.status(403).json({error:'Request origin is not allowed.'});
+ const actor=req.minecordUser, username=actor.username;
+ if(!eligibleDirectMessageAccount(actor))return res.status(403).json({error:'Finish onboarding before changing your messaging settings.'});
+ if(typeof req.body?.blocked!=='boolean')return res.status(400).json({error:'Choose whether to block DMs.'});
+ const peer=typeof req.body?.username==='string'&&req.body.username.length<=32?canonicalUsername(req.body.username):'';
+ const target=peer&&Object.hasOwn(data.users,peer)?data.users[peer]:null;
+ const previous=actor.blockedDmUserIds;
+ const blocked=new Set(Array.isArray(previous)?previous:[]);
+ if(!target?.id||target.id===actor.id||target.isBot||
+   !(blocked.has(target.id)||isAcceptedFriend(username,peer)||existingDirectMessages(username,peer).length||sharesActiveDMServer(username,peer))){
+   return res.status(404).json({error:'Choose someone you know from a conversation, friend list, or shared server.'});
+ }
+ if(req.body.blocked){
+   if(!blocked.has(target.id)&&blocked.size>=500)return res.status(409).json({error:'Unblock someone before adding another DM block.'});
+   blocked.add(target.id);
+ }else blocked.delete(target.id);
+ actor.blockedDmUserIds=[...blocked];
+ try{save()}catch{
+   if(previous===undefined)delete actor.blockedDmUserIds;else actor.blockedDmUserIds=previous;
+   return res.status(503).json({error:'This setting could not be saved. Try again.'});
+ }
+ return res.set('Cache-Control','no-store').json({blockedUsers:Object.values(data.users).filter(user=>blocked.has(user.id)).map(user=>user.username).sort()});
+});
+
 app.post('/api/auth/logout',(q,r)=>{if(!originAllowed(q))return r.status(403).json({error:'Request origin is not allowed.'});const token=cookieToken(q);if(token){const user=authUser(q),session=crypto.createHash('sha256').update(token).digest('hex');database.deleteSession(session);if(user&&registeredActivity.set(user.username,session,null))broadcastActivity(user.username)}r.clearCookie('mc_session',{httpOnly:true,sameSite:'lax',secure:APP_URL.startsWith('https://'),path:'/'});r.json({ok:true})});
 app.post('/api/auth/password/change',requireAuth,(q,r)=>{
  r.set('Cache-Control','no-store');
@@ -1018,6 +1109,7 @@ const petWave=require('./pet-waves').createPetWaves({
  canonicalUsername,isAcceptedFriend,notify:toUser
 });
 const profilePing=require('./profile-pings').createProfilePings({
+ isBlocked:hasDirectMessageBlock,
  getUser:name=>Object.hasOwn(data.users,name)?data.users[name]:null,
  canonicalUsername,isAcceptedFriend,notify:toUser,
  isAvailable:recipient=>!roles.needsGuidelines(recipient,APP_OWNER_USER_ID)&&
@@ -1155,7 +1247,7 @@ if(m.type==='message'){
  if(!persistChatSend(ws,m,scope,item))return;
  const {server}=access;
  if(!text.includes('@'))return toServerMembers(server.id,{type:'message',scope,item});
- const canNotify=peer=>Boolean(data.users[peer]&&!roles.needsGuidelines(data.users[peer],APP_OWNER_USER_ID)&&
+ const canNotify=peer=>Boolean(data.users[peer]&&!hasDirectMessageBlock(username,peer)&&!roles.needsGuidelines(data.users[peer],APP_OWNER_USER_ID)&&
   !bans.activeBan(data,data.users[peer])&&manualPresenceFor(peer)!=='dnd'&&channelForUser(peer,scope,'text'));
  const owner=server.members.find(isAppOwnerUsername);
  // The private trusted-contact policy still controls all App Owner pings.
@@ -1164,9 +1256,9 @@ if(m.type==='message'){
   canNotify:peer=>!isAppOwnerUsername(peer)&&canNotify(peer)});
  return toServerMembers(server.id,{type:'message',scope,item},mentioned);
 }
-if(m.type==='dm_history'){const other=canonicalUsername(m.username);if(!other||!canAccessDM(username,other))return send(ws,{type:'error',message:'Direct messages are available to accepted friends and existing conversation participants.'});const s='dm:'+pair(username,other);return send(ws,{type:'dm_history',username:other,messages:decorateMessages(data.messages[s]||[])})}
+if(m.type==='dm_history'){const other=canonicalUsername(m.username);if(!other||!canAccessDM(username,other))return send(ws,{type:'error',message:'This direct conversation is not available.'});const s='dm:'+pair(username,other);return send(ws,{type:'dm_history',username:other,messages:decorateMessages(data.messages[s]||[])})}
 if(m.type==='dm_read'){const other=canonicalUsername(m.username);if(!other||!canAccessDM(username,other))return;const conversation='dm:'+pair(username,other),messages=data.messages[conversation]||[],cursor=messages[messages.length-1]?.id;if(!persistReadCursor(data.dmRead,username,conversation,cursor))return;toUser(username,{type:'dm_unread',username:other,count:0});return}
-if(m.type==='dm'){const to=canonicalUsername(m.to),text=clean(m.text,2000);if(!to||!data.users[to]||to===username||!text)return sendChatResult(ws,m,'That account could not be found or the message was empty.');if(!isAcceptedFriend(username,to)&&!trusted.canDM(username,to))return sendChatResult(ws,m,'You can message accepted friends only unless this account allows your DMs.');const s='dm:'+pair(username,to),item={id:id('dm'),from:username,to,text,at:Date.now(),role:me.role||roles.ROLES.MEMBER};if(!persistChatSend(ws,m,s,item))return;send(ws,{type:'dm',message:item});toUser(to,{type:'dm',message:item,unread:dmUnreadCount(to,username)});return}
+if(m.type==='dm'){const to=canonicalUsername(m.to),text=clean(m.text,2000);if(!text)return sendChatResult(ws,m,'Enter a message.');if(!to||!canSendDirectMessage(username,to))return sendChatResult(ws,m,'You can message accepted friends only unless this account allows your DMs.');const s='dm:'+pair(username,to),item={id:id('dm'),from:username,to,text,at:Date.now(),role:me.role||roles.ROLES.MEMBER};if(!persistChatSend(ws,m,s,item))return;send(ws,{type:'dm',message:item});toUser(to,{type:'dm',message:item,unread:dmUnreadCount(to,username)});return}
 if(m.type==='group_dm_create'){const requested=[...new Set((Array.isArray(m.members)?m.members:[]).map(value=>clean(value,32)).filter(Boolean))];const others=requested.filter(name=>name!==username&&data.users[name]&&isAcceptedFriend(username,name));if(others.length<2)return send(ws,{type:'error',message:'Choose at least two accepted friends for a group conversation.'});const members=[username,...others].slice(0,10),defaultName=others.map(name=>data.users[name]?.displayName||name).slice(0,3).join(', ')+(others.length>3?` +${others.length-3}`:'');const group={id:id('gdm'),name:clean(m.name,40)||defaultName,owner:username,members,createdAt:Date.now()};data.groupDms[group.id]=group;save();for(const member of members)toUser(member,{type:'group_dm_created',group});return}
 if(m.type==='group_dm_history'){const group=groupForUser(username,m.groupId);if(!group)return send(ws,{type:'error',message:'Group conversation not found.'});return send(ws,{type:'group_dm_history',group,messages:decorateMessages(data.messages['gdm:'+group.id]||[])})}
 if(m.type==='group_dm_message'){const group=groupForUser(username,m.groupId),text=clean(m.text,2000);if(!group)return sendChatResult(ws,m,'Group conversation not found.');if(!text)return sendChatResult(ws,m,'Enter a message.');const conversation='gdm:'+group.id,item={id:id('gdmmsg'),from:username,text,at:Date.now(),role:me.role||roles.ROLES.MEMBER};if(!persistChatSend(ws,m,conversation,item))return;for(const member of group.members)toUser(member,{type:'group_dm_message',groupId:group.id,group,message:item,unread:member===username?0:groupUnreadCount(member,group.id)});return}
@@ -1174,7 +1266,7 @@ if(m.type==='group_dm_read'){const group=groupForUser(username,m.groupId);if(!gr
 if(m.type==='group_dm_add'){const group=groupForUser(username,m.groupId);if(!group)return send(ws,{type:'error',message:'Group conversation not found.'});if(group.owner!==username)return send(ws,{type:'error',message:'Only the group owner can add members.'});const requested=[...new Set((Array.isArray(m.members)?m.members:[]).map(value=>clean(value,32)).filter(Boolean))];const added=requested.filter(name=>!group.members.includes(name)&&data.users[name]&&isAcceptedFriend(username,name));if(!added.length)return send(ws,{type:'error',message:'Choose at least one accepted friend who is not already in the group.'});if(group.members.length+added.length>10)return send(ws,{type:'error',message:'A group conversation can have at most 10 members.'});group.members.push(...added);save();for(const member of group.members)toUser(member,{type:'group_dm_updated',group,added});return}
 if(m.type==='group_dm_rename'){const group=groupForUser(username,m.groupId);if(!group)return send(ws,{type:'error',message:'Group conversation not found.'});if(group.owner!==username)return send(ws,{type:'error',message:'Only the group owner can rename this conversation.'});const name=clean(m.name,40);if(!name)return send(ws,{type:'error',message:'Group name cannot be empty.'});group.name=name;save();for(const member of group.members)toUser(member,{type:'group_dm_updated',group});return}
 if(m.type==='group_dm_leave'){const group=groupForUser(username,m.groupId);if(!group)return send(ws,{type:'error',message:'Group conversation not found.'});group.members=group.members.filter(member=>member!==username);if(!group.members.length){delete data.groupDms[group.id];delete data.messages['gdm:'+group.id];for(const reads of Object.values(data.groupRead||{}))delete reads['gdm:'+group.id];save();return send(ws,{type:'group_dm_left',groupId:group.id})}if(group.owner===username)group.owner=group.members[0];save();send(ws,{type:'group_dm_left',groupId:group.id});for(const member of group.members)toUser(member,{type:'group_dm_updated',group,removed:username});return}
-if(m.type==='friend_request'){const toRaw=clean(m.to,32);if(toRaw.toLowerCase()===username.toLowerCase())return send(ws,{type:'error',message:'You cannot add yourself as a friend.'});const toLower=toRaw.toLowerCase();const toActual=Object.keys(data.users).find(u=>u.toLowerCase()===toLower);if(!toActual)return send(ws,{type:'error',message:'User not found. Check the username and try again.'});const to=toActual;const k=pair(username,to),existing=data.friends[k];if(existing){const requester=canonicalUsername(existing.by);if(existing.status==='accepted')return send(ws,{type:'friend_status',user:to,status:'accepted'});if(requester===username)return send(ws,{type:'friend_status',user:to,status:'pending'});return send(ws,{type:'friend_status',user:to,status:'incoming'})}data.friends[k]={a:username,b:to,status:'pending',by:username};save();toUser(to,{type:'friend_request',from:username});return send(ws,{type:'friend_status',user:to,status:'pending'})}
+if(m.type==='friend_request'){const toRaw=clean(m.to,32);if(toRaw.toLowerCase()===username.toLowerCase())return send(ws,{type:'error',message:'You cannot add yourself as a friend.'});const toLower=toRaw.toLowerCase();const toActual=Object.keys(data.users).find(u=>u.toLowerCase()===toLower);if(!toActual)return send(ws,{type:'error',message:'User not found. Check the username and try again.'});const to=toActual;const k=pair(username,to),existing=data.friends[k];if(existing){const requester=canonicalUsername(existing.by);if(existing.status==='accepted')return send(ws,{type:'friend_status',user:to,status:'accepted'});if(requester===username)return send(ws,{type:'friend_status',user:to,status:'pending'});return send(ws,{type:'friend_status',user:to,status:'incoming'})}if(data.users[to].disableIncomingFriendRequests===true)return send(ws,{type:'error',message:'This account is not accepting new friend requests.'});data.friends[k]={a:username,b:to,status:'pending',by:username};save();toUser(to,{type:'friend_request',from:username});return send(ws,{type:'friend_status',user:to,status:'pending'})}
 if(m.type==='friend_accept'){const other=canonicalUsername(m.with),k=pair(username,other),friendship=data.friends[k];if(friendship?.status==='accepted'&&(friendship.a===username||friendship.b===username))return send(ws,{type:'friend_status',user:other,status:'accepted'});if(friendship?.status==='pending'&&friendship.by!==username){friendship.status='accepted';save();toUser(other,{type:'friend_status',user:username,status:'accepted'});send(ws,{type:'friend_status',user:other,status:'accepted'});broadcastActivity(username);broadcastActivity(other);broadcastPresence()}return}
 if(m.type==='friend_reject'){const other=canonicalUsername(m.with),k=pair(username,other),friendship=data.friends[k];if(friendship?.status==='pending'&&friendship.by!==username){const requester=canonicalUsername(friendship.by);delete data.friends[k];save();toUser(requester,{type:'friend_status',user:username,status:'rejected'});send(ws,{type:'friend_status',user:requester,status:'rejected'})}return}
 if(m.type==='friend_remove'){const other=canonicalUsername(m.with),k=pair(username,other),friendship=data.friends[k];if(friendship?.status==='accepted'&&(friendship.a===username||friendship.b===username)){delete data.friends[k];save();toUser(other,{type:'friend_status',user:username,status:'removed'});send(ws,{type:'friend_status',user:other,status:'removed'});broadcastPresence()}return}
