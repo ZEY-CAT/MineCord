@@ -46,9 +46,9 @@ jobs:
         include:
           - {runner: windows-2025, build: windows, artifact: 'build/windows/x64/runner/Release'}
           - {runner: ubuntu-24.04, build: linux, artifact: 'build/linux/x64/release/bundle'}
-          - {runner: macos-26, build: macos, artifact: 'build/macos/Build/Products/Release/*.app'}
+          - {runner: macos-26, build: macos, artifact: 'build/macos/MineCord-macOS-universal-unsigned.zip'}
           - {runner: ubuntu-24.04, build: apk, artifact: 'build/app/outputs/flutter-apk/app-debug.apk'}
-          - {runner: macos-26, build: ios, artifact: 'build/ios/iphoneos/Runner.app'}
+          - {runner: macos-26, build: ios, artifact: 'build/ios/preview-dist/*'}
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -65,7 +65,28 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - run: |
+      - name: Install pinned macOS Flutter SDK
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          # SHA-256 from Flutter's official releases_macos.json; rotate with FLUTTER_VERSION.
+          case "$(uname -m):$FLUTTER_VERSION" in
+            arm64:3.44.0)
+              file="flutter_macos_arm64_${FLUTTER_VERSION}-stable.zip"
+              digest=0d4d1d3f379d18aff392291be6871d63bf090a9e81078d4c4bc84e6208603dca ;;
+            x86_64:3.44.0)
+              file="flutter_macos_${FLUTTER_VERSION}-stable.zip"
+              digest=2e9efb651b333b201487c2ac213f910c717338483ca24cbf497a067b05f048e5 ;;
+            *) echo "Unsupported macOS architecture or unpinned Flutter release" >&2; exit 1 ;;
+          esac
+          archive="$RUNNER_TEMP/$file"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --retry 3 --retry-all-errors --connect-timeout 30 --max-time 600 --output "$archive" "https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/$file"
+          printf '%s  %s\n' "$digest" "$archive" | shasum -a 256 --check --status
+          ditto -x -k "$archive" "$RUNNER_TEMP"
+          test -x "$RUNNER_TEMP/flutter/bin/flutter"
+      - name: Install pinned Flutter SDK
+        if: runner.os != 'macOS'
+        run: |
           git clone --quiet --branch "$FLUTTER_VERSION" --depth 1 https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = "$FLUTTER_COMMIT"
       - if: runner.os != 'Windows'
@@ -76,12 +97,53 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - if: matrix.build == 'windows' || matrix.build == 'linux' || matrix.build == 'macos'
         run: flutter build "${{ matrix.build }}" --release
-      - if: matrix.build == 'macos'
-        run: lipo build/macos/Build/Products/Release/MineCord.app/Contents/MacOS/MineCord -verify_arch x86_64 arm64
+      - name: Verify and archive universal macOS preview
+        if: matrix.build == 'macos'
+        run: |
+          set -euo pipefail
+          app=build/macos/Build/Products/Release/MineCord.app
+          test -x "$app/Contents/MacOS/MineCord"
+          lipo "$app/Contents/MacOS/MineCord" -verify_arch x86_64 arm64
+          for framework in App FlutterMacOS; do
+            lipo "$app/Contents/Frameworks/$framework.framework/$framework" -verify_arch x86_64 arm64
+          done
+          while IFS= read -r -d '' binary; do
+            if file -b "$binary" | grep -q '^Mach-O'; then
+              lipo "$binary" -verify_arch x86_64 arm64
+            fi
+          done < <(find "$app/Contents/Frameworks" -type f -print0)
+          # Upload the zip, not a flattened app directory: keep modes and framework symlinks.
+          ditto -c -k --keepParent --sequesterRsrc "$app" build/macos/MineCord-macOS-universal-unsigned.zip
+          unzip -tq build/macos/MineCord-macOS-universal-unsigned.zip
       - if: matrix.build == 'apk'
         run: flutter build apk --debug
       - if: matrix.build == 'ios'
         run: flutter build ios --release --no-codesign
+      - name: Package unsigned iPhone and iPad signing input
+        if: matrix.build == 'ios'
+        run: |
+          set -euo pipefail
+          app="$PWD/build/ios/iphoneos/Runner.app"
+          plist="$app/Info.plist"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist")
+          bundle_platforms=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleSupportedPlatforms' "$plist")
+          device_families=$(/usr/libexec/PlistBuddy -c 'Print :UIDeviceFamily' "$plist")
+          grep -qx '[[:space:]]*iPhoneOS' <<< "$bundle_platforms"
+          grep -qx '[[:space:]]*1' <<< "$device_families"
+          grep -qx '[[:space:]]*2' <<< "$device_families"
+          test -x "$app/$executable"
+          test ! -e "$app/embedded.mobileprovision"
+          lipo "$app/$executable" -verify_arch arm64
+          stage=$(mktemp -d "$RUNNER_TEMP/minecord-ipa.XXXXXX")
+          mkdir -p "$stage/Payload" build/ios/preview-dist
+          ditto "$app" "$stage/Payload/Runner.app"
+          ipa="$PWD/build/ios/preview-dist/MineCord-standalone-device-UNSIGNED.ipa"
+          ditto -c -k --norsrc --keepParent "$stage/Payload" "$ipa"
+          unzip -tq "$ipa"
+          entries=$(unzip -Z -1 "$ipa")
+          grep -Fxq "Payload/Runner.app/Info.plist" <<< "$entries"
+          grep -Fxq "Payload/Runner.app/$executable" <<< "$entries"
+          (cd build/ios/preview-dist && shasum -a 256 "MineCord-standalone-device-UNSIGNED.ipa" > "MineCord-standalone-device-UNSIGNED.ipa.sha256")
       - uses: actions/upload-artifact@v4
         with:
           name: minecord-standalone-preview-${{ matrix.build }}
