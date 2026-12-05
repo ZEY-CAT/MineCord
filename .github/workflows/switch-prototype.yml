@@ -1,0 +1,27 @@
+name: MineCord console web prototype
+on:
+  push:
+    branches: [dev/minecord-switch-prototype]
+    paths: ['public/switch/**', 'tests/switch-*.test.js', 'docs/SWITCH_PROTOTYPE.md', '.github/workflows/switch-prototype.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: node --test 'tests/switch-*.test.js'
+      - run: node --check public/switch/app.js
+      - run: node scripts/build-web.js
+      - uses: actions/upload-artifact@v7
+        with:
+          name: minecord-console-web-prototype-not-for-console-install
+          path: |
+            dist/web/switch/
+            dist/web/icons/minecord-icon.svg
+          if-no-files-found: error
