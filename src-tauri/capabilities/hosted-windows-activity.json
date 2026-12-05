@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "hosted-windows-activity",
+  "description": "Expose only selected game activity commands to the hosted main Windows app.",
+  "windows": ["main"],
+  "platforms": ["windows"],
+  "local": false,
+  "remote": {
+    "urls": ["https://minecord-8vg2.onrender.com/app"]
+  },
+  "permissions": [
+    "allow-detect-minecraft-activity",
+    "allow-detect-registered-games"
+  ]
+}

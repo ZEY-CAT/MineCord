@@ -26,7 +26,7 @@ test('toys have distinct moves and optional sound stays behind an explicit trust
   const actions = [];
   const sounds = [];
   const document = { getElementById: () => ({set textContent(value) { texts.push(value); }}) };
-  const play = vm.runInNewContext(catalog + segment('  function play(event,', '  function bubble(text)') + '\nplay', {
+  const play = vm.runInNewContext(catalog + segment('  function play(event,', '  function bubble(') + '\nplay', {
     dragged: false, preferences: { toy: 'feather', resting: false },
     overlayMode: false, document, action: (...args) => actions.push(args),
     interactionSound: notes => sounds.push(notes.length)

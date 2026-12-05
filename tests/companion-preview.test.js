@@ -39,7 +39,7 @@ test('preview feedback goes to the local live region instead of an opted-out flo
   const bubble = {classList:{add:()=>calls.push('visible'),remove:()=>{}}};
   const menu = {hidden:false};
   const showBubble = vm.runInNewContext(source + '\nbubble', {
-    menu, overlayMode:false, bubbleTimer:0,
+    menu, overlayMode:false, bubbleTimer:0, peerNoticeTimer:0,
     document:{getElementById:id=>id==='minecordPetActionStatus' ? status : bubble},
     clearTimeout:()=>{}, setTimeout:fn=>{calls.push('timer');return 1;}
   });

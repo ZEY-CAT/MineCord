@@ -74,3 +74,9 @@
 #minecordPetPreviewState{margin-top:3px;color:#efffdc}
 .mc-pet-preview-help{text-align:center}
 #minecordPetActionStatus{min-height:1em;margin:0 0 8px}
+
+#minecordOverlayNamesRow[hidden]{display:none!important}
+#minecordPetVisibilityHelp{margin:-2px 0 8px}
+#minecordCompanion .mc-pet-bubble{box-sizing:border-box;width:max-content;max-width:min(200px,calc(100vw - 20px));overflow-wrap:anywhere}
+
+#minecordPetDesktopStatus:empty{display:none}

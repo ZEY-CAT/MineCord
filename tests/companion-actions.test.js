@@ -36,7 +36,9 @@ function fixture({ overlayMode = false } = {}) {
   });
   vm.runInContext(`
     let temporaryAnimation = '', ambientTimer = 0, returnTimer = 0, bubbleTimer = 0;
-    let lastReaction = -Infinity, dragged = false;
+    let lastReaction = -Infinity, dragged = false, peerNoticeTimer = 0;
+    let pendingPeerNotices = [], overflowPeerNotices = 0;
+    const seenPeerNotices = new Set();
     const reactions = {ringing:['Incoming call!']};
     const ambientMoves = ['stretch','peek'];
     function render(){ note(temporaryAnimation || (preferences.resting ? 'sleeping' : 'idle')); scheduleAmbient(); }

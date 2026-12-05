@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "hosted-desktop-actions",
+  "description": "Expose the MineCord pet and signed updater only to the hosted main desktop app.",
+  "windows": ["main"],
+  "platforms": ["windows", "macOS", "linux"],
+  "local": false,
+  "remote": {
+    "urls": ["https://minecord-8vg2.onrender.com/app"]
+  },
+  "permissions": [
+    "allow-set-companion-overlay",
+    "allow-updates-enabled",
+    "allow-check-update",
+    "allow-install-update"
+  ]
+}

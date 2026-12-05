@@ -1,5 +1,7 @@
 mod activity;
 mod startup;
+#[cfg(windows)]
+mod companion_tray;
 
 #[cfg(not(target_os = "ios"))]
 use serde::Serialize;
@@ -50,7 +52,7 @@ fn size_companion_on_monitor(
         let width = desired.width.min(work.size.width).max(1);
         let height = desired.height.min(work.size.height).max(1);
         let x = work.position.x.saturating_add(work.size.width.saturating_sub(width).saturating_sub(padding) as i32);
-        let y = work.position.y.saturating_add(work.size.height.saturating_sub(height).min(padding) as i32);
+        let y = work.position.y.saturating_add(work.size.height.saturating_sub(height).saturating_sub(padding) as i32);
         // Absolute positioning is controlled by the compositor on some Linux desktops.
         let _ = overlay.set_position(PhysicalPosition::new(x, y));
         let _ = overlay.set_size(PhysicalSize::new(width, height));
@@ -77,6 +79,8 @@ async fn set_companion_overlay(
         return Err("The desktop pet request did not come from the MineCord app.".into());
     }
     if !visible {
+        #[cfg(windows)]
+        companion_tray::disable(&app);
         if let Some(window) = app.get_webview_window("companion") {
             window.close().map_err(|_| "The desktop pet could not be closed.".to_string())?;
         }
@@ -105,6 +109,10 @@ async fn set_companion_overlay(
                 size_companion_on_monitor(&main, &window, width, height);
             }
             window.show().map_err(|_| "The desktop pet could not be shown.".to_string())?;
+            #[cfg(windows)]
+            if let Err(error) = companion_tray::enable(&app) {
+                eprintln!("MineCord desktop pet tray is unavailable: {error}");
+            }
             return Ok(());
         }
 
@@ -132,6 +140,10 @@ async fn set_companion_overlay(
         if window.show().is_err() {
             let _ = window.close();
             return Err("The desktop pet could not be shown.".into());
+        }
+        #[cfg(windows)]
+        if let Err(error) = companion_tray::enable(&app) {
+            eprintln!("MineCord desktop pet tray is unavailable: {error}");
         }
         Ok(())
     }
@@ -202,10 +214,36 @@ pub fn run() {
         }
         Ok(())
     }).on_window_event(|window, event| {
-        if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+        if window.label() != "main" {
+            return;
+        }
+        #[cfg(windows)]
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            let app = window.app_handle();
+            if companion_tray::background_ready()
+                && app.get_webview_window("companion").is_some()
+                && window.hide().is_ok()
+            {
+                api.prevent_close();
+                return;
+            }
+        }
+        if matches!(event, tauri::WindowEvent::Destroyed) {
+            #[cfg(windows)]
+            companion_tray::disable(window.app_handle());
             if let Some(overlay) = window.app_handle().get_webview_window("companion") {
                 let _ = overlay.close();
             }
+        }
+    });
+
+    #[cfg(windows)]
+    let builder = builder.on_page_load(|webview, payload| {
+        if webview.label() == "main" && (payload.url().origin().ascii_serialization() != "https://minecord-8vg2.onrender.com"
+            || payload.url().path() != "/app" || !payload.url().username().is_empty() || payload.url().password().is_some())
+        {
+            let app = webview.app_handle().clone();
+            tauri::async_runtime::spawn(async move { companion_tray::close_overlay(&app); });
         }
     });
 
@@ -213,6 +251,7 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
+                let _ = window.unminimize();
                 let _ = window.set_focus();
             }
         }));

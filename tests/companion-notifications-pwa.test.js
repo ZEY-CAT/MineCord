@@ -27,10 +27,10 @@ test('MineCord Companion offers original pets, persistent preferences, and all r
   assert.doesNotMatch(script, /setInterval\s*\(/);
 });
 
-test('the companion overlay receives only activity categories, never private message text', () => {
+test('the companion overlay has allowlisted activity categories and never receives private message text', () => {
   const script = read('public/companion.js');
   assert.match(script, /channel\?\.postMessage\(\{ type: 'reaction', kind \}\)/);
-  assert.match(script, /\['message', 'dm', 'group_dm_message'\]\.includes\(message\?\.type\)/);
+  assert.match(script, /\['message', 'dm', 'group_dm_message'\]\.includes\(packet\?\.type\)/);
   assert.doesNotMatch(script, /postMessage\(\{[^}]*message\.message/);
   assert.doesNotMatch(script, /postMessage\(\{[^}]*\.text/);
   assert.match(script, /preferences\.reactionsEnabled/);

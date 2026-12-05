@@ -11,7 +11,7 @@
   "app": {
     "withGlobalTauri": true,
     "security": {
-      "capabilities": ["main-capability"]
+      "capabilities": ["main-capability", "hosted-desktop-actions", "hosted-windows-activity"]
     },
     "windows": [
       {
