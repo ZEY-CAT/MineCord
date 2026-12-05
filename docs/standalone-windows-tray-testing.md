@@ -3,9 +3,9 @@
 This is the Flutter Windows runner's native notification-area icon. It is
 independent of the old WebView desktop client and does not install anything.
 Open its context menu from the tray or hidden-icons overflow to use **Show
-MineCord**, **Close window to tray**, and **Quit MineCord**. Closing exits by
-default. Turning on close-to-tray explicitly keeps the process running; it does
-not start the app when Windows starts.
+MineCord**, **Close window to tray**, and **Quit MineCord**. Closing keeps the app in the
+tray by default. Uncheck **Close window to tray** to make **X** exit; **Quit
+MineCord** always exits. This does not start the app when Windows starts.
 
 Only the close-to-tray preference is stored in the current Windows account,
 separately from MineCord credentials and app data. If the icon cannot be
@@ -20,15 +20,13 @@ Explorer running. No production sign-in or changes to an existing install are
 needed. CI compilation does not replace this interactive test.
 
 1. From a fresh profile, open the app. Find the MineCord icon, including in
-   the overflow. The close-to-tray menu item should be unchecked. Click **X**;
-   both the process and the tray icon should disappear.
-2. Relaunch, check **Close window to tray**, then press **Alt+F4**. The main
-   window should hide, the process should stay up, and the tray icon should
-   remain accessible. Click the icon (in the legacy Shell fallback, double
-   click if needed) or choose **Show MineCord**. Verify the same window returns.
-3. Hide the window again and choose **Quit MineCord**. Verify the process and
-   icon both go away and that the next launch still has the preference checked.
-   Uncheck it, relaunch again, and confirm **X** exits.
+   the overflow. The close-to-tray menu item should already be checked. Click
+   **X**; the window should hide while the icon stays visible.
+2. Click the tray icon or choose **Show MineCord**. Verify the same window
+   returns. Press **Alt+F4** to confirm it also hides the main window.
+3. Choose **Quit MineCord** while hidden. Verify the process and icon disappear.
+   Relaunch and uncheck the preference, then confirm **X** exits. Relaunch once
+   more and verify the unchecked choice is still stored.
 4. With close-to-tray checked, use a disposable VM to restart Windows Explorer
    while MineCord is hidden. Verify an icon reappears or MineCord opens instead
    of becoming stuck hidden. After the taskbar is back, test **Show MineCord**

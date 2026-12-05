@@ -19,7 +19,7 @@ class SystemTray final {
   void Shutdown();
   bool HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
 
-  // Returns true only when the opt-in preference is enabled and Windows has
+  // Returns true only when close-to-tray is enabled and Windows has
   // confirmed that a usable icon is present. Callers should close otherwise.
   bool HideOnClose();
 

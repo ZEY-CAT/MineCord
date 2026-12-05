@@ -33,3 +33,17 @@ installer or live update. Keep the executable and supporting files together.
 - Confirm calls and screen sharing on different networks using real devices.
 - Nintendo play-testing still requires authorized SDK access. No console build
   or unauthorized installation is part of this preview.
+
+The Windows tray closes the window to the notification area by default, but
+only after verifying Windows has a usable icon. **Quit MineCord** still exits.
+The optional **Show desktop pet** action opens a native tabby overlay. It is
+independent of the signed-in companion, with click-through, local dragging,
+and no startup or account sync. See the tray and pet checks before offering
+it as a tested Windows feature.
+
+The standalone browser sign-in module validates a short-lived return and
+exchanges it through the existing backend contract in isolation. Installed
+browser sign-in is not enabled yet: platform callback handling must coexist
+with or replace the older MineCord client's URL handler, and use the existing
+session-cookie transport. Do not register an experimental handler on an
+everyday Windows profile.

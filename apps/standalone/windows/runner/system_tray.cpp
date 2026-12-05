@@ -17,13 +17,27 @@ constexpr UINT kPetClickThroughCommand = 5;
 constexpr wchar_t kPreferenceKey[] = L"Software\\MineCord\\Standalone\\Preferences";
 constexpr wchar_t kPreferenceName[] = L"CloseToTray";
 
+constexpr bool CloseToTrayPreference(LSTATUS result, DWORD value) {
+  // A missing preference is a fresh default, not an explicit opt-out.
+  // Invalid or inaccessible settings fail closed rather than hiding the app.
+  return (result == ERROR_SUCCESS && value == 1) ||
+         result == ERROR_FILE_NOT_FOUND || result == ERROR_PATH_NOT_FOUND;
+}
+
+static_assert(CloseToTrayPreference(ERROR_FILE_NOT_FOUND, 0));
+static_assert(CloseToTrayPreference(ERROR_PATH_NOT_FOUND, 0));
+static_assert(CloseToTrayPreference(ERROR_SUCCESS, 1));
+static_assert(!CloseToTrayPreference(ERROR_SUCCESS, 0));
+static_assert(!CloseToTrayPreference(ERROR_SUCCESS, 2));
+static_assert(!CloseToTrayPreference(ERROR_ACCESS_DENIED, 1));
+
 bool ReadCloseToTray() {
   DWORD value = 0;
   DWORD size = sizeof(value);
-  return RegGetValueW(HKEY_CURRENT_USER, kPreferenceKey, kPreferenceName,
-                      RRF_RT_REG_DWORD, nullptr, &value, &size) ==
-             ERROR_SUCCESS &&
-         value == 1;
+  const LSTATUS result = RegGetValueW(
+      HKEY_CURRENT_USER, kPreferenceKey, kPreferenceName, RRF_RT_REG_DWORD,
+      nullptr, &value, &size);
+  return CloseToTrayPreference(result, value);
 }
 
 bool SaveCloseToTray(bool enabled) {
