@@ -4025,25 +4025,16 @@ function closeDrawer(side) {
     </div>`;
   }
 
-  async function loadAccountLinks() {
-    const data = await api('/api/auth/links');
-    const container = $('linkedAccountList');
-    if (!container) return;
-    const accounts = data.accounts || [];
-    container.innerHTML = accounts.length
-      ? accounts.map(account => `<div class="shopRow" style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)"><div style="flex:1"><b>${esc(account.provider)}</b><small class="muted" style="display:block">Linked sign-in provider</small></div><button type="button" class="danger" data-unlink="${esc(account.provider)}">Unlink</button></div>`).join('')
-      : '<span class="muted">No linked sign-in providers.</span>';
-    $('minecraftLinkStatus').textContent = accounts.some(account => account.provider === 'microsoft')
-      ? 'Microsoft account linked.'
-      : 'Microsoft account not linked.';
-  }
-
   async function loadGameSettings() {
+    const accountId = me?.id;
+    if (!accountId) return;
     try {
-      const [accountsResult, serversResult] = await Promise.all([
+      const [accountsResult, serversResult, linksResult] = await Promise.all([
         api('/api/games/accounts'),
-        api('/api/games/servers')
+        api('/api/games/servers'),
+        api('/api/games/eaglercraft/links')
       ]);
+      if (me?.id !== accountId) return;
       cachedServers = serversResult.servers || [];
       const accounts = accountsResult.accounts || [];
       const java = accounts.find(account => account.edition === 'java');
@@ -4058,14 +4049,12 @@ function closeDrawer(side) {
       const bedrockServers = cachedServers.filter(server => server.edition === 'bedrock');
       $('javaServerList').innerHTML = javaServers.length ? javaServers.map(serverRow).join('') : '<span class="muted">No saved servers</span>';
       $('bedrockServerList').innerHTML = bedrockServers.length ? bedrockServers.map(serverRow).join('') : '<span class="muted">No saved servers</span>';
-      const linksResult = await api('/api/games/eaglercraft/links');
       $('eaglerLinkList').innerHTML = (linksResult.links || []).length
         ? linksResult.links.map(link => `<div class="shopRow" style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)"><div style="flex:1;min-width:0"><b style="display:block;word-break:break-all">${esc(link.url)}</b><small class="muted">${link.validated ? 'Verified' : 'Not verified'}</small></div><button type="button" class="danger" data-eagler-delete="${esc(link.url)}">Remove</button></div>`).join('')
         : '<span class="muted">No Eaglercraft links saved.</span>';
-      await loadAccountLinks();
       $('gameLinkingStatus').textContent = '';
     } catch (error) {
-      $('gameLinkingStatus').textContent = error.message;
+      if (me?.id === accountId) $('gameLinkingStatus').textContent = error.message;
     }
   }
 
@@ -4146,24 +4135,12 @@ function closeDrawer(side) {
     }
   });
 
-  async function unlinkProvider(provider) {
-    const confirmed = await showConfirm(`Unlink the ${provider} sign-in provider?`, 'Unlink provider');
-    if (!confirmed) return;
-    try {
-      await api(`/api/auth/links/${provider}`, { method: 'DELETE' });
-      await loadGameSettings();
-    } catch (error) {
-      $('accountLinkError').textContent = error.message;
-    }
-  }
-
   const settingsModal = $('settingsModal');
   if (settingsModal) {
     settingsModal.addEventListener('click', async event => {
       const join = event.target.closest('[data-game-join]');
       const remove = event.target.closest('[data-game-delete]');
       const eaglerRemove = event.target.closest('[data-eagler-delete]');
-      const unlink = event.target.closest('[data-unlink]');
       try {
         if (join) {
           const result = await api(`/api/games/servers/${encodeURIComponent(join.dataset.gameJoin)}/join`);
@@ -4179,8 +4156,6 @@ function closeDrawer(side) {
         } else if (eaglerRemove) {
           await api('/api/games/eaglercraft/links', { method: 'DELETE', body: JSON.stringify({ url: eaglerRemove.dataset.eaglerDelete }) });
           await loadGameSettings();
-        } else if (unlink) {
-          await unlinkProvider(unlink.dataset.unlink);
         }
       } catch (error) {
         $('gameLinkingStatus').textContent = error.message;
@@ -4189,7 +4164,29 @@ function closeDrawer(side) {
   }
 
   window.loadGameSettings = loadGameSettings;
-  setTimeout(loadGameSettings, 1200);
+  if (settingsModal) {
+    let openedFor = null;
+    function loadSettingsWhenOpen() {
+      const accountId = me?.id;
+      if (settingsModal.classList.contains('hidden') || !accountId) {
+        openedFor = null;
+      } else if (openedFor !== accountId) {
+        openedFor = accountId;
+        void loadGameSettings();
+      }
+    }
+    new MutationObserver(loadSettingsWhenOpen).observe(settingsModal, {
+      attributes: true, attributeFilter: ['class']
+    });
+    // OAuth return can display Settings before the session check finishes.
+    const previousHandle = window.handle;
+    window.handle = function (message) {
+      const result = previousHandle.call(this, message);
+      if (message?.type === 'ready') loadSettingsWhenOpen();
+      return result;
+    };
+    loadSettingsWhenOpen();
+  }
 })();
 </script>
 <script>

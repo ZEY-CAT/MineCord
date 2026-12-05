@@ -159,3 +159,13 @@ test('onboarding explains call devices without requesting permissions or bypassi
   assert.match(dialog, /id="onboardingGuidelines"[^>]*\brequired\b/);
   assert.doesNotMatch(dialog + script, /getUserMedia|navigator\.permissions|not now/i);
 });
+
+test('settings-only requests wait for the authenticated Settings dialog to open', () => {
+  const html = readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  const gameSettings = html.split('// ===== Settings: game accounts, saved servers, and linked sign-in providers =====')[1].split('</script>')[0];
+  assert.doesNotMatch(gameSettings, /setTimeout\(loadGameSettings|api\('\/api\/auth\/links'/);
+  assert.match(gameSettings, /if \(!accountId\) return/);
+  assert.match(gameSettings, /Promise\.all\(\[\s*api\('\/api\/games\/accounts'\),\s*api\('\/api\/games\/servers'\),\s*api\('\/api\/games\/eaglercraft\/links'\)/);
+  assert.match(gameSettings, /settingsModal\.classList\.contains\('hidden'\) \|\| !accountId/);
+  assert.match(gameSettings, /new MutationObserver\(loadSettingsWhenOpen\)/);
+});
