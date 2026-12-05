@@ -69,6 +69,8 @@ final class HttpMineCordApi implements MineCordApi, MessagingPrivacyApi {
   final bool _loopback;
   final Duration _timeout;
   final HttpClient _http = HttpClient();
+  final _events = StreamController<MineCordRecord>.broadcast();
+  Stream<MineCordRecord> get events => _events.stream;
   Future<void> _operations = Future.value();
   Cookie? _sessionCookie;
   WebSocket? _socket;
@@ -268,6 +270,20 @@ final class HttpMineCordApi implements MineCordApi, MessagingPrivacyApi {
     return MessagingPrivacy.fromJson(body);
   });
 
+  Future<List<MineCordRecord>> fetchMissedCalls() => _enqueue(() async {
+    if (_sessionCookie == null) throw _signedOut;
+    final (status, body) = await _request('GET', '/api/calls/missed');
+    if (status != HttpStatus.ok) _fail(body, 'Could not load missed calls.');
+    return _records(body['calls']);
+  });
+
+  Future<void> markDirectRead(String peer) => _enqueue(() async {
+    await _connect();
+    final socket = _socket;
+    if (socket == null) throw _unavailable;
+    socket.add(jsonEncode({'type': 'dm_read', 'username': peer}));
+  });
+
   Future<void> _connect() async {
     if (_socket?.readyState == WebSocket.open) return;
     _disconnect();
@@ -324,6 +340,16 @@ final class HttpMineCordApi implements MineCordApi, MessagingPrivacyApi {
         try {
           final response = jsonDecode(event);
           if (response is! MineCordRecord) return;
+          if (!_events.isClosed &&
+              const {
+                'ready',
+                'dm',
+                'dm_unread',
+                'profile_ping',
+                'message',
+              }.contains(response['type'])) {
+            _events.add(response);
+          }
           final pending = _pending;
           if (pending == null || pending.isCompleted) return;
           if ((_acceptUntaggedErrors &&
@@ -504,6 +530,7 @@ final class HttpMineCordApi implements MineCordApi, MessagingPrivacyApi {
     _sessionCookie = null;
     _disconnect();
     _http.close(force: true);
+    unawaited(_events.close());
   }
 }
 

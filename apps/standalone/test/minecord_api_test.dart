@@ -109,6 +109,13 @@ void main() {
             'allowSharedServerDMs': allowNonFriends,
             'disableIncomingFriendRequests': true,
           });
+        } else if (path == '/api/calls/missed') {
+          expect(request.method, 'GET');
+          await _json(response, {
+            'calls': [
+              {'id': 'call_fixture'},
+            ],
+          });
         } else if (path == '/api/auth/logout') {
           expect(request.method, 'POST');
           loggedOut = true;
@@ -129,6 +136,14 @@ void main() {
                     'type': 'dm_history',
                     'username': command['username'],
                     'messages': _history,
+                  }),
+                );
+              case 'dm_read':
+                socket.add(
+                  jsonEncode({
+                    'type': 'dm_unread',
+                    'username': command['username'],
+                    'count': 0,
                   }),
                 );
               case 'history':
@@ -163,6 +178,38 @@ void main() {
     await Future.wait(sockets.map((socket) => socket.close()));
     await server.close(force: true);
   });
+
+  test(
+    'native Inbox receives unsolicited events and server read acknowledgments',
+    () async {
+      final native = api as HttpMineCordApi;
+      await api.login('tester', 'fixture-password');
+      final ready = native.events.firstWhere(
+        (event) => event['type'] == 'ready',
+      );
+      await api.fetchFriends();
+      expect((await ready)['type'], 'ready');
+      final incoming = native.events.firstWhere(
+        (event) => event['type'] == 'dm',
+      );
+      sockets.single.add(
+        jsonEncode({
+          'type': 'dm',
+          'message': {'id': 'incoming', 'from': 'friend', 'to': 'tester'},
+          'unread': 1,
+        }),
+      );
+      expect((await incoming)['unread'], 1);
+      final read = native.events.firstWhere(
+        (event) => event['type'] == 'dm_unread',
+      );
+      await native.markDirectRead('friend');
+      expect((await read)['count'], 0);
+      expect(await native.fetchMissedCalls(), [
+        {'id': 'call_fixture'},
+      ]);
+    },
+  );
 
   test('privacy uses the authenticated same-origin HTTP contract', () async {
     final privacy = api as MessagingPrivacyApi;

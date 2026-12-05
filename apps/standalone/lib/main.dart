@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'minecord_api.dart';
 import 'messaging_privacy.dart';
 import 'messaging_privacy_screen.dart';
+import 'notifications.dart';
 
 void main() => runApp(MineCordApp(api: HttpMineCordApi()));
 
@@ -31,12 +32,79 @@ class _MineCordAppState extends State<MineCordApp> {
   int generation = 0, historyRequest = 0;
   Timer? refreshTimer;
   ThemeMode mode = ThemeMode.system;
+  NativeInboxController? inbox;
+  StreamSubscription<MineCordRecord>? events;
+  final navigator = GlobalKey<NavigatorState>();
+  HttpMineCordApi? get transport =>
+      api is HttpMineCordApi ? api as HttpMineCordApi : null;
+
+  @override
+  void initState() {
+    super.initState();
+    final client = transport;
+    if (client == null) return;
+    inbox = NativeInboxController(loadMissedCalls: client.fetchMissedCalls);
+    events = client.events.listen(onMineCordEvent);
+  }
+
+  void onMineCordEvent(MineCordRecord frame) {
+    if (!mounted || account == null) return;
+    inbox?.acceptFrame(frame);
+    final thread = selected;
+    final own = label(account?['username']).toLowerCase();
+    if (frame['type'] == 'dm') {
+      final message = frame['message'];
+      if (message is! MineCordRecord) return;
+      final from = label(message['from']);
+      if (from.isEmpty ||
+          from.toLowerCase() == own ||
+          label(message['to']).toLowerCase() != own)
+        return;
+      if (!direct.any((item) => item.id.toLowerCase() == from.toLowerCase())) {
+        setState(() => direct = [...direct, _Thread(from, from)]);
+      }
+      if (thread != null &&
+          thread.serverId == null &&
+          thread.id.toLowerCase() == from.toLowerCase()) {
+        appendLive(message);
+      }
+    } else if (frame['type'] == 'message' &&
+        thread?.serverId != null &&
+        frame['scope'] == '${thread!.serverId}:${thread.id}') {
+      final message = frame['item'];
+      if (message is MineCordRecord) appendLive(message);
+    }
+  }
+
+  void appendLive(MineCordRecord message) {
+    final id = label(message['id']);
+    if (id.isEmpty || history.any((item) => item['id'] == id)) return;
+    setState(() => history = [...history, message]);
+  }
+
+  void markDirectRead(_Thread thread) {
+    if (thread.serverId != null) return;
+    unawaited(
+      transport?.markDirectRead(thread.id).catchError((Object _) {}) ??
+          Future<void>.value(),
+    );
+  }
+
+  void openInboxDirect(String peer) {
+    final name = peer.toLowerCase();
+    open(
+      direct.where((thread) => thread.id.toLowerCase() == name).firstOrNull ??
+          _Thread(peer, peer),
+    );
+  }
 
   MineCordApi get api => widget.api;
 
   @override
   void dispose() {
     refreshTimer?.cancel();
+    unawaited(events?.cancel() ?? Future<void>.value());
+    inbox?.dispose();
     api.close();
     username.dispose();
     password.dispose();
@@ -60,6 +128,7 @@ class _MineCordAppState extends State<MineCordApp> {
       final result = await api.login(username.text.trim(), password.text);
       if (!mounted || generation != g) return;
       password.clear();
+      inbox?.startSession(label(result['username']));
       setState(() => account = result);
       refreshTimer?.cancel();
       refreshTimer = Timer.periodic(const Duration(seconds: 8), (_) {
@@ -130,6 +199,7 @@ class _MineCordAppState extends State<MineCordApp> {
     if (signingIn) return;
     final g = ++generation;
     refreshTimer?.cancel();
+    inbox?.startSession(null);
     setState(() {
       signingIn = true;
       account = null;
@@ -238,11 +308,16 @@ class _MineCordAppState extends State<MineCordApp> {
       showingChat = true;
       status = null;
     });
-    if (initial == null) unawaited(loadHistory(thread));
+    if (initial == null) {
+      unawaited(loadHistory(thread));
+    } else {
+      markDirectRead(thread);
+    }
   }
 
   Future<void> loadHistory(_Thread thread, {bool quiet = false}) async {
     final g = generation, r = ++historyRequest;
+    final previousIds = history.map((item) => item['id']).toSet();
     if (!quiet) setState(() => loading = true);
     try {
       final result = thread.serverId == null
@@ -253,7 +328,14 @@ class _MineCordAppState extends State<MineCordApp> {
           r != historyRequest ||
           selected != thread)
         return;
-      setState(() => history = result);
+      final fetchedIds = result.map((item) => item['id']).toSet();
+      final arrived = history.where(
+        (item) =>
+            !previousIds.contains(item['id']) &&
+            !fetchedIds.contains(item['id']),
+      );
+      setState(() => history = [...result, ...arrived]);
+      if (!quiet) markDirectRead(thread);
     } catch (_) {
       if (!quiet && mounted && g == generation && r == historyRequest) {
         setState(
@@ -317,6 +399,7 @@ class _MineCordAppState extends State<MineCordApp> {
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'MineCord',
+    navigatorKey: navigator,
     themeMode: mode,
     theme: ThemeData(
       colorSchemeSeed: const Color(0xff497d5d),
@@ -349,6 +432,11 @@ class _MineCordAppState extends State<MineCordApp> {
                     : 'MineCord',
               ),
               actions: [
+                if (account != null && inbox != null)
+                  NativeInboxButton(
+                    controller: inbox!,
+                    openDirect: openInboxDirect,
+                  ),
                 if (account != null && api is MessagingPrivacyApi)
                   IconButton(
                     tooltip: 'Messaging privacy',
