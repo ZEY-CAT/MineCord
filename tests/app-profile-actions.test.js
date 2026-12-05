@@ -36,11 +36,13 @@ function fixture() {
     navigator: {clipboard: {writeText: async text => copied.push(text)}},
     me: {username: 'MineCordTester'}, friendsList: [], handle() {},
     openDM: name => navigated.push(name),
-    addMessage(message) {
-      const row = messages.lastElementChild = new Element();
+    addMessage(message) { messages.lastElementChild = context.createMessageRow(message); },
+    createMessageRow(message) {
+      const row = new Element();
       const meta = new Element(); meta.className = 'meta'; row.append(meta);
       const name = new Element(); name.className = 'name'; name.textContent = message.from; meta.append(name);
       if (message.edit) { const edit = new Element(); edit.className = 'msgEdit'; edit.addEventListener('click', message.edit); row.append(edit); }
+      return row;
     }
   };
   vm.runInNewContext(script, context);

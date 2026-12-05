@@ -145,6 +145,7 @@
       showDialog(anchor, 'People actions', null, actions);
     }));
     if (remove) remove.hidden = true;
+    return row;
     row.querySelector('.mc-actions-trigger').addEventListener('keydown', event => {
       // Old friend row Enter/Space handler opens a DM; let the nested button click instead.
       if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
@@ -181,12 +182,11 @@
     window.dispatchEvent(new CustomEvent('minecord:pet-wave', {detail: {from: message.from}}));
   };
 
-  const addPrevious = addMessage;
-  addMessage = function (message) {
-    addPrevious(message);
-    const row = document.getElementById('messages').lastElementChild;
+  const createPrevious = createMessageRow;
+  createMessageRow = function (message) {
+    const row = createPrevious(message);
     const meta = row?.querySelector('.meta');
-    if (!meta) return;
+    if (!meta) return row;
     const username = !message.botName && message.from;
     const edit = row.querySelector('.msgEdit');
     const remove = row.querySelector('.msgDelete');
@@ -202,7 +202,7 @@
       }
     }
     const canCopy = !!navigator.clipboard?.writeText && !!text();
-    if (!username && !edit && !remove && !canCopy) return;
+    if (!username && !edit && !remove && !canCopy) return row;
     meta.append(menuControl(row, 'Message actions', anchor => {
       const actions = [];
       if (username) actions.push({label: 'View profile', run: () => profile(anchor, row, username), keepOpen: true});
@@ -215,5 +215,6 @@
     }));
     if (edit) edit.hidden = true;
     if (remove) remove.hidden = true;
+    return row;
   };
 })();

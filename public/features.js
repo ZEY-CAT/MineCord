@@ -638,7 +638,7 @@
     if (!online.length) $('people').innerHTML = '<div class="muted" style="padding:10px">Nobody online.</div>';
     renderActivities();
   };
-  addMessage = function (message) {
+  createMessageRow = function (message) {
     const element = document.createElement('div');
     const profile = memberProfiles[message.from] || (message.from === me?.username ? me : { username: message.from, displayName: message.from });
     const effectiveRole = message.role || profile.role;
@@ -649,8 +649,7 @@
     const canDelete = Boolean(message.id && currentChannel?.type === 'text' && currentServer && typeof currentServerPerms === 'function' && currentServerPerms().manageMessages);
     element.innerHTML = `<div class="avatar${lookClass('decoration', profile.cosmetics?.decoration)}">${avatar(profile)}</div><div class="msgBody"><div class="meta"><span class="name${lookClass('nameplate', profile.cosmetics?.nameplate)}">${esc(message.botName ? message.botName + ' (BOT)' : profile.displayName || profile.username)}</span>${badge(effectiveRole)}<span class="messageCosmetics">${cosmeticBadge(profile.cosmetics?.badge)}${titleBadge(profile.title)}${nitroTag(profile)}</span><span class="time">${when}</span></div><div class="bubble">${esc(message.text || '')}${canDelete ? `<button type="button" class="msgDelete" onclick="deleteMessage('${esc(message.id)}')" title="Delete message" aria-label="Delete message" style="margin-left:8px;background:none;border:0;color:var(--muted);cursor:pointer;font-size:12px">Delete</button>` : ''}</div></div>`;
     applyIdentityColor(element.querySelector('.name'), message.botName ? null : profile, message.botName ? null : effectiveRole);
-    $('messages').appendChild(element);
-    $('messages').scrollTop = $('messages').scrollHeight;
+    return element;
   };
   window.deleteMessage = function (messageId) {
     if (!currentServer || !currentChannel || currentChannel.type !== 'text') return;

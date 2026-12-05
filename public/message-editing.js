@@ -13,13 +13,12 @@
     node.querySelector('.msgEdited').hidden = !edited;
   }
 
-  const baseAddMessage = addMessage;
-  addMessage = function (message) {
-    baseAddMessage(message);
-    if (!message.id) return;
-    const node = $('messages').lastElementChild;
+  const baseCreateMessageRow = createMessageRow;
+  createMessageRow = function (message) {
+    const node = baseCreateMessageRow(message);
+    if (!message.id) return node;
     const bubble = node?.querySelector('.bubble');
-    if (!bubble) return;
+    if (!bubble) return node;
     node.dataset.messageId = message.id;
     const text = document.createElement('span');
     text.className = 'minecordMessageText';
@@ -33,7 +32,7 @@
     text.after(mark);
     setText(node, message.text || '', message.editedAt);
     const conversation = conversationScope();
-    if (message.from !== me?.username || !conversation) return;
+    if (message.from !== me?.username || !conversation) return node;
     const edit = document.createElement('button');
     edit.type = 'button';
     edit.className = 'msgEdit icon';
@@ -50,6 +49,7 @@
       send({ type: 'edit_message', scope: conversation, messageId: message.id, text: value });
     });
     bubble.append(edit);
+    return node;
   };
 
   const baseHandle = handle;
