@@ -1,0 +1,37 @@
+#composer:has(> .mcMentionPicker:not([hidden])) { position: relative; }
+#composer > .mcMentionPicker {
+  position: absolute;
+  inset-inline-start: .75rem;
+  inset-block-end: 100%;
+  z-index: 5;
+  width: min(22rem, calc(100% - 1.5rem));
+  max-height: min(11rem, 34vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  background: var(--panel);
+  color: var(--ink, #fff);
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+  box-shadow: 0 6px 22px #0005;
+  padding: .25rem;
+}
+#composer > .mcMentionPicker[hidden] { display: none; }
+.mcMentionOption {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  min-height: 38px;
+  padding: .25rem .5rem;
+  cursor: pointer;
+  border-radius: .35rem;
+}
+.mcMentionOption:hover, .mcMentionOption[aria-selected="true"] {
+  background: var(--hover);
+}
+.mcMentionOption span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mcMentionOption span:last-child { margin-inline-start: auto; }
