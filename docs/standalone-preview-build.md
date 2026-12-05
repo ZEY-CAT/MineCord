@@ -18,3 +18,18 @@ unsigned iOS package are previews only. The iOS job uploads
 device ARM64 build and both device families in a standard Payload archive;
 it is a signing input, **not** an installable app. Personal iLoader signing,
 installation, and functionality still require a real iPhone or iPad.
+
+Linux uploads a tarball rather than individual files to preserve its launcher's
+executable bit. The Windows job produces a build directory, not a signed
+installer or live update. Keep the executable and supporting files together.
+
+## Release checks still open
+
+- Signed Windows upgrade and restart from a previous version on an isolated
+  update feed. Keep the older installations until the replacement passes.
+- Physical Intel Mac launch and iPhone/iPad installation after personal signing.
+- Native media and OS notifications, desktop pet overlay, and automatic game
+  detection are separate from in-app pets, inbox items, and manual Rich Presence.
+- Confirm calls and screen sharing on different networks using real devices.
+- Nintendo play-testing still requires authorized SDK access. No console build
+  or unauthorized installation is part of this preview.

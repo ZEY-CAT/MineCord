@@ -45,7 +45,7 @@ jobs:
       matrix:
         include:
           - {runner: windows-2025, build: windows, artifact: 'build/windows/x64/runner/Release'}
-          - {runner: ubuntu-24.04, build: linux, artifact: 'build/linux/x64/release/bundle'}
+          - {runner: ubuntu-24.04, build: linux, artifact: 'build/linux/MineCord-linux-x64-preview.tar.gz'}
           - {runner: macos-26, build: macos, artifact: 'build/macos/MineCord-macOS-universal-unsigned.zip'}
           - {runner: ubuntu-24.04, build: apk, artifact: 'build/app/outputs/flutter-apk/app-debug.apk'}
           - {runner: macos-26, build: ios, artifact: 'build/ios/preview-dist/*'}
@@ -97,6 +97,14 @@ jobs:
       - run: flutter pub get --enforce-lockfile
       - if: matrix.build == 'windows' || matrix.build == 'linux' || matrix.build == 'macos'
         run: flutter build "${{ matrix.build }}" --release
+      - name: Archive the executable Linux preview
+        if: matrix.build == 'linux'
+        run: |
+          set -euo pipefail
+          bundle=build/linux/x64/release/bundle
+          test -x "$bundle/minecord_standalone"
+          tar -C "$bundle" -czf "$PWD/build/linux/MineCord-linux-x64-preview.tar.gz" .
+          tar -tzf build/linux/MineCord-linux-x64-preview.tar.gz >/dev/null
       - name: Verify and archive universal macOS preview
         if: matrix.build == 'macos'
         run: |
