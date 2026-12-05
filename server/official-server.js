@@ -123,9 +123,16 @@ function officialServerRoutes(app, { data, save, requireAuth, originAllowed, own
   };
   const stableId = user => Object.hasOwn(data.users, user?.username || '') && data.users[user.username].id === user.id;
 
+  function availability(user) {
+    const server = hasPerk(user) ? verified() : null;
+    return {
+      server: summary(server, user),
+      canCreate: isOwner(user) && stableId(user) && !server && !interpretCommunity(data, spec, user).conflict
+    };
+  }
   app.get(route, requireAuth, (req, res) => {
     res.set('Cache-Control', 'no-store');
-    res.json({ server: summary(hasPerk(req.minecordUser) ? verified() : null, req.minecordUser), canCreate: isOwner(req.minecordUser) && stableId(req.minecordUser) && !verified() && !interpretCommunity(data, spec, req.minecordUser).conflict });
+    res.json(availability(req.minecordUser));
   });
 
   app.post(route + '/create', requireAuth, (req, res) => {
@@ -190,7 +197,7 @@ function officialServerRoutes(app, { data, save, requireAuth, originAllowed, own
         data[storeKey].memberUserIds = (data[storeKey].memberUserIds || []).filter(id => id !== actor.id);
       }
     },
-    memberView,
+    memberView, availability,
     isConfigured:()=>Boolean(verified()),
     isMember,
     isOfficial

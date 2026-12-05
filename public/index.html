@@ -918,8 +918,10 @@ function renderMessages(history) {
 }
 function addMessage(message) {
   const list = $('messages');
+  const fromMe = Boolean(me?.username && (message.from || message.username) === me.username);
+  const followLatest = fromMe || list.scrollHeight - list.scrollTop - list.clientHeight <= 48;
   list.appendChild(createMessageRow(message));
-  list.scrollTop = list.scrollHeight;
+  if (followLatest) list.scrollTop = list.scrollHeight;
 }
 function createMessageRow(m){const d=document.createElement('div'),u=userObj(m.from||m.username);d.className='msg';const when=new Date(m.at||Date.now()).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});d.innerHTML=`<div class="avatar">${avatar(u)}</div><div class="msgBody"><div class="meta"><span class="name">${esc(m.botName?m.botName+' (BOT)':u.displayName||u.username)}</span><span class="time">${when}</span></div><div class="bubble">${esc(m.text||'')}</div></div>`;return d}
 function renderPeople(){$('people').innerHTML='';for(const x of online){const el=document.createElement('div');el.className='person';el.dataset.user=x;if(x!==me?.username)el.onclick=()=>openDM(x);const activity=activities[x];el.innerHTML='<span class="dot on"></span><span class="personInfo">'+esc(x)+(x===me?.username?' (you)':'')+(activity?'<span class="activityLine">'+activityTitle(activity)+'</span>':'')+'</span>';$('people').appendChild(el)}if(!online.length)$('people').innerHTML='<div class="muted" style="padding:10px">Nobody online.</div>';renderActivities()}

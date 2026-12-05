@@ -233,3 +233,43 @@ test('failed atomic provisioning rolls back both marker creation and existing ic
   assert.throws(() => provision(x, owner.username, owner.id, () => { throw Error('save failed'); }), /save failed/);
   assert.deepEqual(x.data, original);
 });
+
+test('authenticated ready summaries match HTTP and do not reveal Nitro to ineligible accounts', () => {
+  const x = setup({}, userId => userId === member.id);
+  x.send('/create', owner);
+  x.sendNitro('/create', owner);
+  for (const user of [member, admin, newcomer, owner]) {
+    const official = x.guards.availability(user);
+    const nitro = x.nitro.availability(user);
+    assert.deepEqual(official, x.send('', user).body);
+    assert.deepEqual(nitro, x.sendNitro('', user).body);
+    assert.ok(!Object.hasOwn(official.server, 'members'));
+    if (user === admin || user === newcomer) assert.equal(nitro.server, null);
+  }
+  const server = fs.readFileSync(path.join(__dirname, '..', 'server', 'server.js'), 'utf8');
+  assert.match(server, /type:'ready',maxCallParticipants:MAX_CALL_PARTICIPANTS,communities:\{official:officialServer\.availability\(data\.users\[username\]\),nitro:nitroServer\.availability\(data\.users\[username\]\)\}/);
+});
+
+test('server shortcuts render from readiness without waiting on two HTTP calls', async () => {
+  const vm = require('node:vm');
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'official-server.js'), 'utf8');
+  const buttons = { '[data-official-server]': {}, '[data-nitro-server]': {} };
+  for (const button of Object.values(buttons)) button.addEventListener = () => {};
+  let requests = 0;
+  const window = { handle() {}, addEventListener() {} };
+  vm.runInNewContext(source, {
+    window, me: { id: member.id }, document: { querySelectorAll: key => [buttons[key]] },
+    async fetch() { requests++; return { ok: true, json: async () => ({ server: null }) }; },
+    AbortSignal
+  });
+  window.handle({ type: 'ready', communities: {
+    official: { server: { canJoin: true, joined: false } },
+    nitro: { server: null, canCreate: false }
+  }});
+  assert.equal(requests, 0);
+  assert.equal(buttons['[data-official-server]'].hidden, false);
+  assert.equal(buttons['[data-nitro-server]'].hidden, true);
+  window.handle({ type: 'ready' }); // old server during rollout
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests, 2);
+});
