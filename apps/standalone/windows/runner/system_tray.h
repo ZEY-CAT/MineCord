@@ -1,0 +1,40 @@
+#ifndef RUNNER_SYSTEM_TRAY_H_
+#define RUNNER_SYSTEM_TRAY_H_
+
+#include <windows.h>
+
+#include <shellapi.h>
+
+// Win32 notification-area integration. Owns no Flutter or session state.
+class SystemTray final {
+ public:
+  SystemTray() = default;
+  ~SystemTray();
+  SystemTray(const SystemTray&) = delete;
+  SystemTray& operator=(const SystemTray&) = delete;
+
+  void Initialize(HWND window);
+  void Shutdown();
+  bool HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
+
+  // Returns true only when the opt-in preference is enabled and Windows has
+  // confirmed that a usable icon is present. Callers should close otherwise.
+  bool HideOnClose();
+
+ private:
+  bool AddIcon();
+  bool ConfirmIcon();
+  NOTIFYICONDATAW IconData() const;
+  void ShowWindowFromTray() const;
+  void OpenMenu(POINT point);
+  void ToggleCloseToTray();
+
+  HWND window_ = nullptr;
+  UINT taskbar_created_message_ = 0;
+  bool icon_added_ = false;
+  bool icon_version_4_ = false;
+  bool close_to_tray_ = false;
+  bool quitting_ = false;
+};
+
+#endif  // RUNNER_SYSTEM_TRAY_H_

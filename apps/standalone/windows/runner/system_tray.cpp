@@ -1,0 +1,240 @@
+#include "system_tray.h"
+
+#include <windowsx.h>
+
+#include "resource.h"
+
+namespace {
+
+constexpr UINT kIconId = 1;
+constexpr UINT kTrayCallback = WM_APP + 0x81;
+constexpr UINT kShowCommand = 1;
+constexpr UINT kCloseToTrayCommand = 2;
+constexpr UINT kQuitCommand = 3;
+constexpr wchar_t kPreferenceKey[] = L"Software\\MineCord\\Standalone\\Preferences";
+constexpr wchar_t kPreferenceName[] = L"CloseToTray";
+
+bool ReadCloseToTray() {
+  DWORD value = 0;
+  DWORD size = sizeof(value);
+  return RegGetValueW(HKEY_CURRENT_USER, kPreferenceKey, kPreferenceName,
+                      RRF_RT_REG_DWORD, nullptr, &value, &size) ==
+             ERROR_SUCCESS &&
+         value == 1;
+}
+
+bool SaveCloseToTray(bool enabled) {
+  const DWORD value = enabled ? 1 : 0;
+  return RegSetKeyValueW(HKEY_CURRENT_USER, kPreferenceKey, kPreferenceName,
+                        REG_DWORD, &value, sizeof(value)) == ERROR_SUCCESS;
+}
+
+}  // namespace
+
+SystemTray::~SystemTray() { Shutdown(); }
+
+void SystemTray::Initialize(HWND window) {
+  Shutdown();
+  window_ = window;
+  if (!window_) {
+    return;
+  }
+  quitting_ = false;
+  close_to_tray_ = ReadCloseToTray();
+  // Explorer broadcasts this message when creating a replacement taskbar.
+  taskbar_created_message_ = RegisterWindowMessageW(L"TaskbarCreated");
+  // If recovery cannot be registered, do not enable background hiding.
+  if (taskbar_created_message_) {
+    AddIcon();
+  }
+}
+
+void SystemTray::Shutdown() {
+  if (window_ && icon_added_) {
+    auto data = IconData();
+    Shell_NotifyIconW(NIM_DELETE, &data);
+  }
+  window_ = nullptr;
+  icon_added_ = false;
+  icon_version_4_ = false;
+  taskbar_created_message_ = 0;
+}
+
+NOTIFYICONDATAW SystemTray::IconData() const {
+  NOTIFYICONDATAW data{};
+  data.cbSize = sizeof(data);
+  data.hWnd = window_;
+  data.uID = kIconId;
+  return data;
+}
+
+bool SystemTray::AddIcon() {
+  if (!window_ || !taskbar_created_message_) {
+    return false;
+  }
+  auto data = IconData();
+  data.hIcon = static_cast<HICON>(LoadImageW(
+      GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+      GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
+  if (!data.hIcon) {
+    return false;
+  }
+  data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+  data.uCallbackMessage = kTrayCallback;
+  lstrcpynW(data.szTip, L"MineCord", ARRAYSIZE(data.szTip));
+
+  icon_added_ = Shell_NotifyIconW(NIM_ADD, &data) != FALSE;
+  icon_version_4_ = false;
+  if (icon_added_) {
+    data.uVersion = NOTIFYICON_VERSION_4;
+    icon_version_4_ = Shell_NotifyIconW(NIM_SETVERSION, &data) != FALSE;
+  }
+  return icon_added_;
+}
+
+bool SystemTray::ConfirmIcon() {
+  if (icon_added_) {
+    auto data = IconData();
+    data.uFlags = NIF_MESSAGE;
+    data.uCallbackMessage = kTrayCallback;
+    if (Shell_NotifyIconW(NIM_MODIFY, &data)) {
+      return true;
+    }
+    icon_added_ = false;
+    icon_version_4_ = false;
+  }
+  return AddIcon();
+}
+
+bool SystemTray::HideOnClose() {
+  if (quitting_ || !close_to_tray_ || !ConfirmIcon()) {
+    return false;
+  }
+  ShowWindow(window_, SW_HIDE);
+  return true;
+}
+
+void SystemTray::ShowWindowFromTray() const {
+  if (!window_) {
+    return;
+  }
+  // SW_SHOW preserves a previously maximized window. Restore only when iconic.
+  ShowWindow(window_, IsIconic(window_) ? SW_RESTORE : SW_SHOW);
+  SetForegroundWindow(window_);
+}
+
+void SystemTray::ToggleCloseToTray() {
+  const bool next = !close_to_tray_;
+  if (!SaveCloseToTray(next)) {
+    MessageBoxW(window_,
+                L"Windows could not save this preference. It was not changed.",
+                L"MineCord", MB_OK | MB_ICONWARNING);
+    return;
+  }
+  close_to_tray_ = next;
+}
+
+void SystemTray::OpenMenu(POINT point) {
+  HMENU menu = CreatePopupMenu();
+  if (!menu) {
+    // If a native menu cannot be shown, at least provide a route back.
+    ShowWindowFromTray();
+    return;
+  }
+  const UINT flags = close_to_tray_ ? MF_STRING | MF_CHECKED : MF_STRING;
+  const bool complete =
+      AppendMenuW(menu, MF_STRING, kShowCommand, L"Show MineCord") &&
+      AppendMenuW(menu, flags, kCloseToTrayCommand, L"Close window to tray") &&
+      AppendMenuW(menu, MF_SEPARATOR, 0, nullptr) &&
+      AppendMenuW(menu, MF_STRING, kQuitCommand, L"Quit MineCord");
+  if (!complete) {
+    DestroyMenu(menu);
+    ShowWindowFromTray();
+    return;
+  }
+  SetMenuDefaultItem(menu, kShowCommand, FALSE);
+  SetForegroundWindow(window_);
+  // TrackPopupMenu returns the command ID with TPM_RETURNCMD instead of
+  // dispatching WM_COMMAND. Using TPM_NONOTIFY keeps commands local to the menu.
+  const auto command = TrackPopupMenu(
+      menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, point.x, point.y, 0,
+      window_, nullptr);
+  DestroyMenu(menu);
+  PostMessageW(window_, WM_NULL, 0, 0);
+
+  switch (command) {
+    case kShowCommand:
+      ShowWindowFromTray();
+      break;
+    case kCloseToTrayCommand:
+      ToggleCloseToTray();
+      break;
+    case kQuitCommand:
+      quitting_ = true;  // Bypass close-to-tray for this explicit request.
+      if (!PostMessageW(window_, WM_CLOSE, 0, 0)) {
+        quitting_ = false;
+      }
+      break;
+    default: {
+      // Restore keyboard focus to the notification area on dismissal.
+      auto data = IconData();
+      Shell_NotifyIconW(NIM_SETFOCUS, &data);
+      break;
+    }
+  }
+}
+
+bool SystemTray::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
+  if (taskbar_created_message_ && message == taskbar_created_message_) {
+    if (!ConfirmIcon() && window_ && !IsWindowVisible(window_)) {
+      ShowWindowFromTray();
+    }
+    return true;
+  }
+  if (!icon_added_ || message != kTrayCallback) {
+    return false;
+  }
+
+  const UINT event = icon_version_4_ ? LOWORD(lparam) : static_cast<UINT>(lparam);
+  const UINT icon_id = icon_version_4_ ? HIWORD(lparam) : static_cast<UINT>(wparam);
+  if (icon_id != kIconId) {
+    return false;
+  }
+  switch (event) {
+    case NIN_SELECT:
+    case NIN_KEYSELECT:
+    case WM_LBUTTONDBLCLK:
+      ShowWindowFromTray();
+      break;
+    case WM_CONTEXTMENU:
+    case WM_RBUTTONUP: {
+      if (icon_version_4_ && event == WM_RBUTTONUP) {
+        break;  // In version 4, WM_CONTEXTMENU follows and also handles keyboard.
+      }
+      POINT point{GET_X_LPARAM(wparam), GET_Y_LPARAM(wparam)};
+      if (!icon_version_4_ || (point.x == -1 && point.y == -1)) {
+        NOTIFYICONIDENTIFIER id{};
+        id.cbSize = sizeof(id);
+        id.hWnd = window_;
+        id.uID = kIconId;
+        RECT bounds{};
+        if (SUCCEEDED(Shell_NotifyIconGetRect(&id, &bounds))) {
+          point = {bounds.left, bounds.bottom};
+        } else if (!GetCursorPos(&point)) {
+          ShowWindowFromTray();
+          break;
+        }
+      }
+      OpenMenu(point);
+      break;
+    }
+    case WM_LBUTTONUP:
+      if (!icon_version_4_) {
+        ShowWindowFromTray();
+      }
+      break;
+    default:
+      break;
+  }
+  return true;
+}

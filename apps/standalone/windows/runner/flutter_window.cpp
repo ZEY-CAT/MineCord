@@ -35,11 +35,13 @@ bool FlutterWindow::OnCreate() {
   // registered. The following call ensures a frame is pending to ensure the
   // window is shown. It is a no-op if the first frame hasn't completed yet.
   flutter_controller_->ForceRedraw();
+  system_tray_.Initialize(GetHandle());
 
   return true;
 }
 
 void FlutterWindow::OnDestroy() {
+  system_tray_.Shutdown();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -51,6 +53,11 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (system_tray_.HandleMessage(message, wparam, lparam) ||
+      (message == WM_CLOSE && system_tray_.HideOnClose())) {
+    return 0;
+  }
+
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
@@ -63,7 +70,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
 
   switch (message) {
     case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
+      if (flutter_controller_) {
+        flutter_controller_->engine()->ReloadSystemFonts();
+      }
       break;
   }
 

@@ -6,6 +6,7 @@
 
 #include <memory>
 
+#include "system_tray.h"
 #include "win32_window.h"
 
 // A window that does nothing but host a Flutter view.
@@ -23,6 +24,8 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  SystemTray system_tray_;
+
   // The project to run.
   flutter::DartProject project_;
 
