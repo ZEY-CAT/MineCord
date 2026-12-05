@@ -23,6 +23,15 @@ const _snapshot = {
   },
   'friends': ['friend'],
   'dmPeers': ['friend', 'oldPeer'],
+  'groupDms': [
+    {
+      'id': 'g1',
+      'name': 'Camp group',
+      'owner': 'tester',
+      'members': ['tester', 'friend', 'oldPeer'],
+    },
+  ],
+  'groupUnread': {'g1': 1},
   'servers': [
     {
       'id': 'srv_fixture',
@@ -168,7 +177,23 @@ void main() {
                     'messages': _history,
                   }),
                 );
-              case 'dm' || 'message':
+              case 'group_dm_history':
+                socket.add(
+                  jsonEncode({
+                    'type': 'group_dm_history',
+                    'group': (_snapshot['groupDms'] as List).single,
+                    'messages': _history,
+                  }),
+                );
+              case 'group_dm_read':
+                socket.add(
+                  jsonEncode({
+                    'type': 'group_dm_unread',
+                    'groupId': command['groupId'],
+                    'count': 0,
+                  }),
+                );
+              case 'dm' || 'message' || 'group_dm_message':
                 final id = command['clientMessageId'] as String;
                 expect(RegExp(r'^[1-9][0-9]{0,14}$').hasMatch(id), isTrue);
                 socket.add(jsonEncode(_ack('9999', ok: true)));
@@ -192,6 +217,24 @@ void main() {
     await Future.wait(sockets.map((socket) => socket.close()));
     await server.close(force: true);
   });
+
+  test(
+    'group chat uses the existing socket with durable send and read replies',
+    () async {
+      final native = api as HttpMineCordApi;
+      await native.login('tester', 'fixture-password');
+      final groups = native.groups;
+      final directory = await groups.directory();
+      expect(directory.groups.single.name, 'Camp group');
+      expect(directory.unread, {'g1': 1});
+      expect(await groups.history('g1'), _history);
+      await groups.markRead('g1');
+      await groups.send('g1', 'hello, group');
+      expect(commands.last['type'], 'group_dm_message');
+      expect(commands.last['clientMessageId'], isNotEmpty);
+      expect(sockets, hasLength(1));
+    },
+  );
 
   test(
     'native pets use signed-in PATCH without replacing preferences',

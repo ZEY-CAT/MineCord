@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'group_chat_screen.dart';
 import 'minecord_api.dart';
 import 'minecord_presence.dart';
 import 'messaging_privacy.dart';
@@ -632,6 +633,22 @@ class _MineCordAppState extends State<MineCordApp> {
                 leading: const Icon(Icons.chat_bubble_outline),
                 title: Text(thread.name),
                 onTap: () => open(thread),
+              ),
+            if (transport != null)
+              ListTile(
+                leading: const Icon(Icons.groups_outlined),
+                title: const Text('Group chats'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () {
+                  final groups = transport!.groups;
+                  unawaited(
+                    navigator.currentState?.push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => GroupChatScreen(chat: groups),
+                      ),
+                    ),
+                  );
+                },
               ),
             const Divider(),
             const ListTile(title: Text('Servers & text channels')),

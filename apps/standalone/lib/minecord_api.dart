@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'group_chat.dart';
 import 'messaging_privacy.dart';
 import 'minecord_presence.dart';
 
@@ -271,6 +272,25 @@ final class HttpMineCordApi implements MineCordApi, MessagingPrivacyApi {
     return MessagingPrivacy.fromJson(body);
   });
 
+  GroupChat get groups => GroupChat(
+    events: events,
+    nextMessageId: () => (++_nextMessage).toString(),
+    exchange:
+        (
+          command,
+          matches, {
+          required timeoutMessage,
+          required acceptUntaggedErrors,
+        }) => _enqueue(
+          () => _exchange(
+            command,
+            matches,
+            timeoutMessage: timeoutMessage,
+            acceptUntaggedErrors: acceptUntaggedErrors,
+          ),
+        ),
+  );
+
   MineCordPresenceApi get presence => MineCordPresenceApi(
     (method, path, {body}) => _enqueue(() {
       if (_sessionCookie == null) throw _signedOut;
@@ -372,6 +392,11 @@ final class HttpMineCordApi implements MineCordApi, MessagingPrivacyApi {
                 'dm',
                 'dm_unread',
                 'profile_ping',
+                'group_dm_created',
+                'group_dm_updated',
+                'group_dm_left',
+                'group_dm_message',
+                'group_dm_unread',
                 'message',
               }.contains(response['type'])) {
             _events.add(response);
