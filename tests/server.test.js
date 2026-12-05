@@ -2473,3 +2473,56 @@ test('incoming friend request privacy is independent, private, and only affects 
     await stopServer(running.child);
   }
 });
+
+test('owner can assign Tester, Beta Tester, and YouTuber labels without granting staff permissions', { timeout: 30000 }, async () => {
+  const { ROLES, can } = require('../server/roles');
+  const port = await availablePort();
+  let running = await startServer(port);
+  const { origin } = running;
+  try {
+    const ownerCookie = await createAccount(origin, 'BadgeRoleOwner');
+    const owner = (await httpJson(origin, '/api/auth/me', { cookie: ownerCookie })).json.user;
+    const examples = [
+      ['BadgeRoleTester', ROLES.TESTER, 'Tester'],
+      ['BadgeRoleBeta', ROLES.BETA_TESTER, 'Beta Tester'],
+      ['BadgeRoleYT', ROLES.YOUTUBER, 'YouTuber']
+    ];
+    for (const example of examples) example.push(await createAccount(origin, example[0]));
+    await stopServer(running.child);
+    running = await startServer(port, owner.id);
+    const setRole = (cookie, username, role) => httpJson(origin, '/api/admin/users/' + username + '/role', {
+      cookie, method: 'POST', body: { role }
+    });
+    assert.equal((await setRole(examples[0][3], examples[1][0], ROLES.TESTER)).response.status, 403);
+    assert.equal((await setRole(ownerCookie, 'BadgeRoleOwner', ROLES.YOUTUBER)).response.status, 400);
+    assert.equal((await setRole(ownerCookie, examples[0][0], 'test-er')).response.status, 400);
+    for (const [username, role, label, cookie] of examples) {
+      assert.equal((await setRole(ownerCookie, username, role)).response.status, 200);
+      const profile = (await httpJson(origin, '/api/auth/me', { cookie })).json.user;
+      assert.equal(profile.role, role);
+      assert.equal(profile.roleLabel, label);
+      assert.equal(profile.requiresGuidelines, false);
+      for (const permission of ['manage_roles', 'manage_reports', 'moderate_content', 'manage_platform_settings']) {
+        assert.equal(can(profile, permission, owner.id), can({ id: profile.id, role: ROLES.MEMBER }, permission, owner.id));
+        assert.equal(can(profile, permission, owner.id), false);
+      }
+      assert.equal((await httpJson(origin, '/api/admin/bans', { cookie, method:'POST', body: {
+        username: 'BadgeRoleOwner', permanent: true, reason: 'No escalation'
+      }})).response.status,403);
+    }
+    assert.equal((await httpJson(origin, '/api/admin/roles/audit', { cookie: ownerCookie })).json.entries
+      .filter(entry => examples.some(([username,,label]) => entry.account === username && entry.newRole === label)).length, 3);
+    await stopServer(running.child);
+    running = await startServer(port, owner.id);
+    const directory = (await httpJson(origin, '/api/admin/users?view=directory', { cookie: ownerCookie })).json.users;
+    for (const [username, role, label] of examples) {
+      const entry = directory.find(member => member.username === username);
+      assert.equal(entry?.role,role);
+      assert.equal(entry?.roleLabel,label);
+    }
+    const features = await (await fetch(origin + '/features.js')).text();
+    for (const [, role, label] of examples) assert.ok(features.includes("['" + role + "', '" + label + "']"));
+  } finally {
+    await stopServer(running.child);
+  }
+});

@@ -6,6 +6,9 @@
   const labels = {
     new_member: 'New Member',
     member: 'Member',
+    tester: 'Tester',
+    beta_tester: 'Beta Tester',
+    youtuber: 'YouTuber',
     developer: 'Developer',
     moderator: 'Moderator',
     administrator: 'Administrator',
@@ -821,10 +824,10 @@
         fetchJson('/api/admin/roles/audit'),
         fetchJson('/api/admin/bans')
       ]);
-      const options = [['new_member', 'New Member'], ['member', 'Member'], ['developer', 'Developer'], ['moderator', 'Moderator'], ['administrator', 'Administrator']];
+      const options = [['new_member', 'New Member'], ['member', 'Member'], ['tester', 'Tester'], ['beta_tester', 'Beta Tester'], ['youtuber', 'YouTuber'], ['developer', 'Developer'], ['moderator', 'Moderator'], ['administrator', 'Administrator']];
       section.innerHTML = `
         <h3>App Owner: account roles</h3>
-        <p class="muted">Only the configured App Owner can change roles. Privileged roles require confirmation. App Owner can only be assigned through server configuration.</p>
+        <p class="muted">Only the configured App Owner can change roles. Tester, Beta Tester, and YouTuber have regular Member permissions. Privileged roles require confirmation. App Owner can only be assigned through server configuration.</p>
         <div class="shopRows">${usersResult.users.map(user => `<div class="shopRow"><b>${esc(user.username)} · ${esc(user.roleLabel || labels[user.role])}</b>${user.role === 'app_owner' ? '<span class="muted">Configured owner</span>' : `<select data-role-user="${esc(user.username)}">${options.map(([value, label]) => `<option value="${value}"${user.role === value ? ' selected' : ''}>${label}</option>`).join('')}</select><button data-save-role="${esc(user.username)}">Save role</button>`}</div>`).join('')}</div>
         <h4>Recent role audit</h4>
         <div class="roleAudit">${auditResult.entries.length ? auditResult.entries.map(entry => `<div class="shopRow"><span>${esc(entry.account)}: ${esc(entry.previousRole)} → ${esc(entry.newRole)}<small>By ${esc(entry.actor)} · ${new Date(entry.createdAt).toLocaleString()}</small></span></div>`).join('') : '<p class="muted">No role changes have been recorded.</p>'}</div>

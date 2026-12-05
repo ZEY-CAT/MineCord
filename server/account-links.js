@@ -59,7 +59,7 @@ function findLinkedUser(users, provider, externalId) {
 
 function accountLinkRoutes(app, context) {
   const { data, save, authUser, requireAuth, setSession, appUrl, ownerUserId, originAllowed, oauthOrigin, oauthRedirectUri } = context;
-  const { ASSIGNABLE_ROLES, can, ROLE_LABELS } = require('./roles');
+  const { ASSIGNABLE_ROLES, MEMBER_ACCESS_ROLES, can, ROLE_LABELS } = require('./roles');
   const ownerFor = user => Boolean(ownerUserId && user?.id === ownerUserId);
   const findAccount = username => require('./bans').findUser(data, username);
   const publicAccount = user => ({
@@ -202,7 +202,7 @@ function accountLinkRoutes(app, context) {
     if (previousRole === role) return res.json({ user: publicAccount(user), changed: false });
     const previousOnboarding = user.onboardingCompletedAt;
     user.role = role;
-    if (role === 'member') user.onboardingCompletedAt ||= Date.now();
+    if (MEMBER_ACCESS_ROLES.has(role)) user.onboardingCompletedAt ||= Date.now();
     data.roleAudit ||= [];
     data.roleAudit.push({
       id: context.createId('role'),

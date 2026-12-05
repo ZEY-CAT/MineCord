@@ -2,6 +2,7 @@ const { DatabaseSync } = require('node:sqlite');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { ROLES, ROLE_LABELS } = require('./roles');
 const { resolveDatabasePath, usesPostgres } = require('./database-config');
 
 const postgres = usesPostgres();
@@ -257,7 +258,7 @@ function writeState(state, options = {}) {
     for (const [username, user] of Object.entries(state.users || {})) {
       if (!user || typeof user.id !== 'string') continue;
       userIds.set(username, user.id);
-      const role = ['new_member', 'member', 'developer', 'moderator', 'administrator', 'app_owner'].includes(user.role) ? user.role : 'member';
+      const role = Object.hasOwn(ROLE_LABELS, user.role) ? user.role : ROLES.MEMBER;
       insertUser.run(user.id, username, String(user.displayName || username), String(user.avatar || ''), user.minecraft ? JSON.stringify(user.minecraft) : null, user.showGameActivity === true ? 1 : 0, role, Number(user.onboardingCompletedAt) || null, Number(user.createdAt) || Date.now());
       const identities = Array.isArray(user.oauthAccounts) ? user.oauthAccounts : [];
       for (const identity of identities) {
