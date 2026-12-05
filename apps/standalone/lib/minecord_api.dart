@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'messaging_privacy.dart';
+import 'minecord_presence.dart';
 
 typedef MineCordRecord = Map<String, dynamic>;
 
@@ -269,6 +270,13 @@ final class HttpMineCordApi implements MineCordApi, MessagingPrivacyApi {
       _fail(body, 'Could not save messaging privacy.');
     return MessagingPrivacy.fromJson(body);
   });
+
+  MineCordPresenceApi get presence => MineCordPresenceApi(
+    (method, path, {body}) => _enqueue(() {
+      if (_sessionCookie == null) throw _signedOut;
+      return _request(method, path, body: body);
+    }),
+  );
 
   Future<List<MineCordRecord>> fetchMissedCalls() => _enqueue(() async {
     if (_sessionCookie == null) throw _signedOut;

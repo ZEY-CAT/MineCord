@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'minecord_api.dart';
+import 'minecord_presence.dart';
 import 'messaging_privacy.dart';
 import 'messaging_privacy_screen.dart';
 import 'notifications.dart';
@@ -88,6 +89,42 @@ class _MineCordAppState extends State<MineCordApp> {
       transport?.markDirectRead(thread.id).catchError((Object _) {}) ??
           Future<void>.value(),
     );
+  }
+
+  void openAccountSettings(String section) {
+    if (!mounted || account == null) return;
+    final accountKey = ValueKey(
+      label(account?['id'], label(account?['username'])),
+    );
+    if (section == 'privacy' && api is MessagingPrivacyApi) {
+      unawaited(
+        navigator.currentState?.push<void>(
+          MaterialPageRoute(
+            builder: (_) => MessagingPrivacyScreen(
+              key: accountKey,
+              api: api as MessagingPrivacyApi,
+            ),
+          ),
+        ),
+      );
+    } else if (section == 'presence' && transport != null) {
+      final presence = transport!.presence;
+      unawaited(
+        navigator.currentState?.push<void>(
+          MaterialPageRoute(
+            builder: (_) => Scaffold(
+              appBar: AppBar(title: const Text('Rich Presence')),
+              body: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 640),
+                  child: MineCordPresencePanel(key: accountKey, api: presence),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
   }
 
   void openInboxDirect(String peer) {
@@ -438,16 +475,21 @@ class _MineCordAppState extends State<MineCordApp> {
                     openDirect: openInboxDirect,
                   ),
                 if (account != null && api is MessagingPrivacyApi)
-                  IconButton(
-                    tooltip: 'Messaging privacy',
+                  PopupMenuButton<String>(
+                    tooltip: 'Account settings',
                     icon: const Icon(Icons.settings_outlined),
-                    onPressed: () => Navigator.of(context).push<void>(
-                      MaterialPageRoute(
-                        builder: (_) => MessagingPrivacyScreen(
-                          api: api as MessagingPrivacyApi,
-                        ),
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(
+                        value: 'privacy',
+                        child: Text('Messaging privacy'),
                       ),
-                    ),
+                      if (transport != null)
+                        const PopupMenuItem(
+                          value: 'presence',
+                          child: Text('Rich Presence'),
+                        ),
+                    ],
+                    onSelected: openAccountSettings,
                   ),
                 IconButton(
                   tooltip: 'Switch theme',
