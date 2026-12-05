@@ -119,6 +119,40 @@
   inboxDialog.append(inboxList, element('h3', 'mcQuickSubhead', 'Missed calls'), callsList);
   let account = null;
   let callRequest = null;
+  // Session-local and only from server-authenticated mention markers.
+  const mentionScopes = new Map();
+
+  function channelRowFor(scope, model) {
+    if (typeof scope !== 'string') return null;
+    const separator = scope.indexOf(':');
+    if (separator < 1) return null;
+    const server = model.servers.find(item => item.id === scope.slice(0, separator));
+    const channel = server?.channels?.find(item => item.id === scope.slice(separator + 1) && item.type === 'text');
+    return channel ? { kind: 'channel', id: channel.id, serverId: server.id,
+      label: 'Mention in #' + channel.name, detail: server.name } : null;
+  }
+
+  function activeScope() {
+    if (typeof currentServer === 'undefined' || typeof currentChannel === 'undefined' ||
+        (typeof currentDM !== 'undefined' && currentDM) ||
+        (typeof currentGroupDm !== 'undefined' && currentGroupDm) ||
+        currentChannel?.type !== 'text') return null;
+    if (document.getElementById('messages')?.hidden) return null;
+    return currentServer ? currentServer.id + ':' + currentChannel.id : null;
+  }
+
+  function recordMention(message) {
+    if (!account || message?.type !== 'message' || message.mentioned !== true) return;
+    const scope = message.scope;
+    if (!channelRowFor(scope, snapshot())) return;
+    if (scope === activeScope() && document.visibilityState === 'visible' && document.hasFocus()) return;
+    const last = mentionScopes.get(scope);
+    if (last === message.item?.id) return;
+    mentionScopes.delete(scope);
+    mentionScopes.set(scope, message.item?.id);
+    if (mentionScopes.size > 50) mentionScopes.delete(mentionScopes.keys().next().value);
+    refresh();
+  }
 
   function snapshot() {
     return {
@@ -152,6 +186,7 @@
         window.selectChannel?.(row.id);
       }
     }
+    if (row.kind === 'channel') mentionScopes.delete(row.serverId + ':' + row.id);
     source.close();
     refresh();
   }
@@ -176,7 +211,8 @@
   function renderInbox(model = snapshot()) {
     const focused = document.activeElement?.dataset.rowKey;
     const notifications = inbox(model);
-    const rows = notifications.map(row => rowButton(row, inboxDialog, row.detail));
+    const rows = [...[...mentionScopes.keys()].reverse().map(scope => channelRowFor(scope, model)).filter(Boolean),
+      ...notifications].map(row => rowButton(row, inboxDialog, row.detail));
     for (const invite of model.invites || []) {
       const item = element('div', 'mcQuickInvite');
       const copy = element('span', 'mcQuickCopy');
@@ -198,7 +234,7 @@
       }
       rows.push(item);
     }
-    if (!rows.length) rows.push(element('p', 'mcQuickNote', 'No unread chats or pending server invitations.'));
+    if (!rows.length) rows.push(element('p', 'mcQuickNote', 'No unread chats, mentions, or pending server invitations.'));
     inboxList.replaceChildren(...rows);
     if (focused) (Array.from(inboxList.querySelectorAll('[data-row-key]')).find(node => node.dataset.rowKey === focused) ||
       inboxDialog.querySelector('.mcQuickClose')).focus();
@@ -236,6 +272,7 @@
     const next = model.me?.id || model.me?.username || null;
     if (next !== account) {
       account = next;
+      mentionScopes.clear();
       callRequest?.abort();
       input.value = '';
       results.replaceChildren();
@@ -245,7 +282,10 @@
       if (inboxDialog.open) inboxDialog.close();
     }
     root.hidden = !account;
-    const total = account ? inbox(model).length + (model.invites || []).length : 0;
+    for (const scope of mentionScopes.keys()) {
+      if (!channelRowFor(scope, model)) mentionScopes.delete(scope);
+    }
+    const total = account ? inbox(model).length + (model.invites || []).length + mentionScopes.size : 0;
     badge.hidden = !total;
     badge.textContent = total > 99 ? '99+' : String(total);
     inboxButton.setAttribute('aria-label', total ? 'Inbox, ' + total + ' items need attention' : 'Inbox');
@@ -312,7 +352,15 @@
       return result;
     };
   }
-  post('handle', message => signals.has(message?.type));
+  post('handle', message => {
+    recordMention(message);
+    return signals.has(message?.type);
+  });
+  post('selectChannel', () => {
+    const scope = activeScope();
+    if (scope) mentionScopes.delete(scope);
+    return true;
+  });
   for (const method of ['openDM', 'openGroupDM', 'renderPendingInvites']) post(method);
   refresh();
 })();

@@ -40,6 +40,7 @@ const { updaterRoutes } = require('./updater-routes');
 const shopModule=require('./shop');
 const {companionPreferenceRoutes}=require('./companion-preferences');
 const {officialServerRoutes,provisionOfficialServers,NITRO_SERVER_ID}=require('./official-server');
+const {mentionedUsers}=require('./channel-mentions');
 const bans=require('./bans');
 const multiplayer=require('./games-multiplayer');
 const {matchPresence}=require('./match-presence');
@@ -149,7 +150,12 @@ function validRtcSignal(signal){
  }
  return false;
 }
-function toServerMembers(serverId,message){const members=new Set(serverVisibleMembers(data.servers.find(item=>item.id===serverId)));for(const [client,username] of clients)if(members.has(username))send(client,message.server?{...message,server:serverForMemberView(message.server)}:message)}
+function toServerMembers(serverId,message,mentioned){
+ const members=new Set(serverVisibleMembers(data.servers.find(item=>item.id===serverId)));
+ const clientMessage=message.server?{...message,server:serverForMemberView(message.server)}:message;
+ const mentionMessage=mentioned?.size?{...clientMessage,mentioned:true}:null;
+ for(const [client,username] of clients)if(members.has(username))send(client,mentionMessage&&mentioned.has(username)?mentionMessage:clientMessage);
+}
 function pub(u,viewer=u.username){return {id:u.id,username:u.username,displayName:u.displayName,avatar:u.avatar||'',title:shopModule.equippedTitle(data,u.id),cosmetics:shopModule.equippedCosmetics(data,u.id),nameColor:u.id===APP_OWNER_USER_ID?'#880000':trusted.nameColor(u),minecraft:u.minecraft||null,activity:activityPresenceFor(u.username,viewer),showGameActivity:u.showGameActivity===true,presence:presenceFor(u.username),...(u.username===viewer||isAcceptedFriend(viewer,u.username)?{appPresence:appPresenceFor(u.username)}:{}),manualPresence:manualPresenceFor(u.username),oauth:u.oauth?{provider:u.oauth.provider}:null,role:u.id===APP_OWNER_USER_ID?roles.ROLES.APP_OWNER:u.role||roles.ROLES.MEMBER,roleLabel:roles.ROLE_LABELS[u.id===APP_OWNER_USER_ID?roles.ROLES.APP_OWNER:u.role]||roles.ROLE_LABELS.member,onboardingCompletedAt:u.onboardingCompletedAt||null,requiresGuidelines:roles.needsGuidelines(u,APP_OWNER_USER_ID),...(u.username===viewer&&roles.needsGuidelines(u,APP_OWNER_USER_ID)?{canChooseOnboardingUsername:canChooseUsername(u)}:{}),createdAt:u.createdAt}}
 function send(ws,o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))} function toUser(name,o){for(const [ws,u] of clients)if(u===name)send(ws,o)} function disconnectUser(name,reason='Account unavailable.'){for(const [ws,u] of clients)if(u===name)try{ws.close(1008,reason)}catch{}}
 function onlineFor(username){return [...new Set(clients.values())].filter(subject=>subject===username||(isAcceptedFriend(username,subject)&&presenceFor(subject)!=='offline'))}
@@ -1124,7 +1130,24 @@ if(m.type==='edit_message'){
 }
 if(m.type==='delete_message'){const scope=clean(m.scope,120),messageId=clean(m.messageId,80),access=channelForUser(username,scope,'text');if(!access)return send(ws,{type:'error',message:'Channel not found.'});if(!canServer(username,access.server,'manageMessages'))return send(ws,{type:'error',message:'You need the Manage Messages permission to delete messages.'});const messages=data.messages[scope]||[],index=messages.findIndex(message=>message.id===messageId);if(index<0)return send(ws,{type:'error',message:'Message not found.'});messages.splice(index,1);save();toServerMembers(access.server.id,{type:'message_deleted',scope,messageId});return}
 if(m.type==='history'){const scope=clean(m.scope,120);if(!channelForUser(username,scope))return send(ws,{type:'error',message:'You do not have access to that channel.'});return send(ws,{type:'history',scope,messages:decorateMessages(data.messages[scope]||[])})}
-if(m.type==='message'){const scope=clean(m.scope,120),text=clean(m.text,2000);if(!scope||!text)return sendChatResult(ws,m,'Choose a text channel and enter a message.');if(!channelForUser(username,scope,'text'))return sendChatResult(ws,m,'You do not have permission to post in that channel.');const item={id:id('msg'),from:username,text,at:Date.now(),role:me.role||roles.ROLES.MEMBER};if(!persistChatSend(ws,m,scope,item))return;const serverId=scope.slice(0,scope.indexOf(':'));trusted.ping(me,data.servers.find(server=>server.id===serverId),text);return toServerMembers(serverId,{type:'message',scope,item})}
+if(m.type==='message'){
+ const scope=clean(m.scope,120),text=clean(m.text,2000);
+ if(!scope||!text)return sendChatResult(ws,m,'Choose a text channel and enter a message.');
+ const access=channelForUser(username,scope,'text');
+ if(!access)return sendChatResult(ws,m,'You do not have permission to post in that channel.');
+ const item={id:id('msg'),from:username,text,at:Date.now(),role:me.role||roles.ROLES.MEMBER};
+ if(!persistChatSend(ws,m,scope,item))return;
+ const {server}=access;
+ if(!text.includes('@'))return toServerMembers(server.id,{type:'message',scope,item});
+ const canNotify=peer=>Boolean(data.users[peer]&&!roles.needsGuidelines(data.users[peer],APP_OWNER_USER_ID)&&
+  !bans.activeBan(data,data.users[peer])&&manualPresenceFor(peer)!=='dnd'&&channelForUser(peer,scope,'text'));
+ const owner=server.members.find(isAppOwnerUsername);
+ // The private trusted-contact policy still controls all App Owner pings.
+ if(owner&&canNotify(owner))trusted.ping(me,server,text);
+ const mentioned=mentionedUsers(text,{sender:username,resolve:canonicalUsername,
+  canNotify:peer=>!isAppOwnerUsername(peer)&&canNotify(peer)});
+ return toServerMembers(server.id,{type:'message',scope,item},mentioned);
+}
 if(m.type==='dm_history'){const other=canonicalUsername(m.username);if(!other||!canAccessDM(username,other))return send(ws,{type:'error',message:'Direct messages are available to accepted friends and existing conversation participants.'});const s='dm:'+pair(username,other);return send(ws,{type:'dm_history',username:other,messages:decorateMessages(data.messages[s]||[])})}
 if(m.type==='dm_read'){const other=canonicalUsername(m.username);if(!other||!canAccessDM(username,other))return;const conversation='dm:'+pair(username,other),messages=data.messages[conversation]||[],cursor=messages[messages.length-1]?.id;if(!persistReadCursor(data.dmRead,username,conversation,cursor))return;toUser(username,{type:'dm_unread',username:other,count:0});return}
 if(m.type==='dm'){const to=canonicalUsername(m.to),text=clean(m.text,2000);if(!to||!data.users[to]||to===username||!text)return sendChatResult(ws,m,'That account could not be found or the message was empty.');if(!isAcceptedFriend(username,to)&&!trusted.canDM(username,to))return sendChatResult(ws,m,'You can message accepted friends only unless this account allows your DMs.');const s='dm:'+pair(username,to),item={id:id('dm'),from:username,to,text,at:Date.now(),role:me.role||roles.ROLES.MEMBER};if(!persistChatSend(ws,m,s,item))return;send(ws,{type:'dm',message:item});toUser(to,{type:'dm',message:item,unread:dmUnreadCount(to,username)});return}

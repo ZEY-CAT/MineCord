@@ -184,3 +184,35 @@ test('native desktop pet restores saved opt-in only after account readiness, and
   assert.match(read('public/companion.css'), /#minecordOverlayRow\[hidden\][^{]*\{display:none!important\}/);
   assert.match(script, /art\.querySelector\('svg'\)\.style\.animationPlayState/);
 });
+
+test('channel mentions respect device mention preferences and never preview message text', async () => {
+  const notifications = [];
+  const identity = { username: 'Alice', manualPresence: 'online' };
+  let preferences = { enabled: true, mentions: true, messages: false };
+  function Notification() { assert.fail('must use service worker notifications'); }
+  Notification.permission = 'granted';
+  const window = { handle() {}, Notification, addEventListener() {} };
+  vm.runInNewContext(read('public/notifications.js'), {
+    window,
+    document: { getElementById: () => null, visibilityState: 'hidden' },
+    localStorage: { getItem: () => JSON.stringify(preferences) },
+    me: identity, Notification,
+    navigator: {
+      serviceWorker: { getRegistration: async () => ({
+        active: true, showNotification: async (_title, options) => notifications.push(options.body)
+      }) }
+    },
+    location: { protocol: 'https:', hostname: 'minecord.test' }
+  });
+  const ready = id => window.handle({ type: 'ready', me: { id }, online: [] });
+  const ping = () => window.handle({ type: 'message', mentioned: true, item: { from: 'Bob', text: '@Alice private body' } });
+  ready('first');
+  ping();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(notifications, ['You were mentioned in a MineCord channel.']);
+  preferences = { enabled: true, mentions: false, messages: true };
+  ready('second');
+  ping();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(notifications.length, 1, 'disabling mentions also avoids a duplicate generic alert');
+});

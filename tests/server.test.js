@@ -2316,3 +2316,44 @@ test('Registered Games reaches accepted friends only and clears at logout or opt
     await stopServer(running.child);
   }
 });
+
+test('channel mentions mark only the eligible target and never leak in history', async () => {
+  const running = await startServer(await availablePort());
+  const sockets = [];
+  try {
+    for (const name of ['MentionSender', 'MentionReader', 'MentionBystander', 'MentionOutsider']) {
+      const cookie = await createAccount(running.origin, name);
+      sockets.push((await openSocket(running.origin, cookie)).socket);
+    }
+    const [sender, reader, bystander, outsider] = sockets;
+    const { server } = await sendAndWait(sender, { type: 'create_server', name: 'Mention fixture' }, m => m.type === 'server_created');
+    for (const socket of [reader, bystander]) {
+      const invite = await sendAndWait(sender, { type: 'invite_create', serverId: server.id }, m => m.type === 'invite');
+      await sendAndWait(socket, { type: 'invite_join', code: invite.code }, m => m.type === 'server_joined');
+    }
+    const scope = server.id + ':general';
+    const leak = [];
+    outsider.on('message', raw => { const payload = JSON.parse(raw); if (payload.type === 'message') leak.push(payload); });
+    const post = text => {
+      const copies = [sender, reader, bystander].map(socket => waitFor(socket, m => m.type === 'message' && m.item?.text === text));
+      sender.send(JSON.stringify({ type: 'message', scope, text }));
+      return Promise.all(copies);
+    };
+    const [own, pinged, plain] = await post('Hey @MENTIONREADER @MentionReader @MentionOutsider @everyone');
+    assert.equal(pinged.mentioned, true);
+    assert.equal(own.mentioned, undefined);
+    assert.equal(plain.mentioned, undefined);
+    assert.equal(leak.length, 0);
+    await sendAndWait(reader, { type: 'presence_update', status: 'dnd' }, m => m.type === 'presence_updated');
+    const [, quiet] = await post('Quiet @MentionReader');
+    assert.equal(quiet.mentioned, undefined);
+    const history = await sendAndWait(reader, { type: 'history', scope }, m => m.type === 'history' && m.scope === scope);
+    assert.equal(history.messages.length, 2);
+    assert.ok(history.messages.every(message => !Object.hasOwn(message, 'mentioned')));
+    const unauthorized = await sendAndWait(outsider, { type: 'message', scope, text: '@MentionReader' }, m => m.type === 'error');
+    assert.match(unauthorized.message, /permission/);
+  } finally {
+    for (const socket of sockets) socket.terminate();
+    await stopServer(running.child);
+  }
+});
