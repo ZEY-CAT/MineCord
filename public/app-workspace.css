@@ -80,3 +80,32 @@ html[data-mc-gamer-accent="true"]:not([data-mc-appearance="light"]) body {
     transition:background-color .14s ease,border-color .14s ease,box-shadow .14s ease;
   }
 }
+
+/* MineCord's own gem mark, with a compact touch target on narrow headers. */
+#nitroTopBtn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 44px;
+  min-height: 36px;
+  padding: 4px 10px 4px 6px;
+  border: 1px solid #51a9ac;
+  border-radius: 999px;
+  background: linear-gradient(120deg, #173640, #24495a);
+  color: #e7fffb;
+  font-size: 13px;
+  font-weight: 750;
+  line-height: 1;
+}
+#nitroTopBtn img { display: block; flex: none; border-radius: 5px; }
+#nitroTopBtn:hover { background: linear-gradient(120deg, #245468, #295569); }
+#nitroTopBtn:focus-visible { outline: 2px solid #8ff3e8; outline-offset: -3px; }
+@media (pointer: coarse) {
+  #nitroTopBtn { min-height: 44px; }
+}
+@media (max-width: 480px) {
+  #nitroTopBtn { min-height: 44px; padding: 4px; }
+  #nitroTopBtn .mcNitroLabel { display: none; }
+}

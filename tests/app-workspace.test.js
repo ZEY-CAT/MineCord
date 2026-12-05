@@ -18,3 +18,12 @@ test('desktop and mobile controls reuse call state and preserve game navigation'
   assert.equal((html.match(/class="navItem mcGamesLink"/g)||[]).length,2);
   assert.match(html,/minecord-icon\.svg\?v=white-cube-v1/);
 });
+
+test('header Nitro action opens only the Nitro listing and cannot confirm a purchase',()=>{
+  const features=readFileSync(require.resolve('../public/features.js'),'utf8');
+  assert.match(html,/<div class="topTools"><button type="button" id="nitroTopBtn" aria-label="MineCord Nitro"[^>]*aria-controls="shopModal"/);
+  assert.match(features,/\$\('nitroTopBtn'\)\.onclick = \(\) => openShop\('nitro', \$\('nitroTopBtn'\)\)/);
+  assert.match(features,/data\.catalog\.filter\(item => nitroOnly \? isNitro\(item\)/);
+  assert.match(features,/if \(purchase\) preparePurchase\(purchase\.dataset\.buy\)/);
+  assert.match(features,/\$\('confirmPurchase'\)\.onclick = confirmPurchase/);
+});

@@ -211,7 +211,7 @@
       <header class="featureHead"><div><h2 id="shopTitle" style="margin:0">MineCord Shop</h2><div class="muted">Demo items only. MineCreds have no real-world value.</div></div><button id="closeShop" aria-label="Close shop">Close</button></header>
       <div class="featureBody"><div id="shopStatus" class="muted" role="status">Loading shop…</div><button type="button" id="retryShop" class="hidden">Try again</button>
         <div id="shopContent" class="hidden"><div class="shopBalance"><svg class="shopCoin" aria-hidden="true"><use href="#icon-shop"></use></svg><div><b id="shopBalance"></b><div class="muted">TEST CURRENCY · NO REAL-WORLD VALUE</div></div></div>
-          <div class="shopTabs" role="tablist"><button data-shop-tab="catalog" class="selected">Catalog</button><button data-shop-tab="inventory">My inventory</button><button data-shop-tab="transactions">Transactions</button></div>
+          <div class="shopTabs" role="tablist"><button type="button" data-shop-tab="catalog" class="selected">Catalog</button><button type="button" data-shop-tab="nitro">Nitro</button><button data-shop-tab="inventory">My inventory</button><button data-shop-tab="transactions">Transactions</button></div>
           <div id="shopCategories" class="shopCategories" aria-label="Shop categories"></div><div id="shopView"></div>
         </div>
       </div>
@@ -268,6 +268,7 @@
   function renderShop() {
     const data = shopState.data;
     if (!data) return;
+    $('shopTitle').textContent = shopState.tab === 'nitro' ? 'MineCord Nitro' : 'MineCord Shop';
     $('shopBalance').textContent = data.unlimitedCredits ? `Unlimited ${data.currency.name} · owner entitlement` : `${data.balance.toLocaleString()} ${data.currency.name}`;
     document.querySelectorAll('[data-shop-tab]').forEach(button => {
       const selected = button.dataset.shopTab === shopState.tab;
@@ -278,15 +279,17 @@
     const categories = ['All', ...new Set(data.catalog.map(item => item.category))];
     $('shopCategories').classList.toggle('hidden', shopState.tab !== 'catalog');
     $('shopCategories').innerHTML = categories.map(category => `<button data-category="${esc(category)}" class="${shopState.category === category ? 'selected' : ''}">${esc(category)}</button>`).join('');
-    if (shopState.tab === 'catalog') {
-      const items = data.catalog.filter(item => shopState.category === 'All' || item.category === shopState.category);
+    if (shopState.tab === 'catalog' || shopState.tab === 'nitro') {
+      const nitroOnly = shopState.tab === 'nitro';
+      const items = data.catalog.filter(item => nitroOnly ? isNitro(item) : shopState.category === 'All' || item.category === shopState.category);
       $('shopView').innerHTML = items.length ? `<div class="shopGrid">${items.map(item => {
         const entry = data.inventory.find(ownedEntry => ownedEntry.itemId === item.id);
         const action = entry
           ? isNitro(item) ? '<span class="muted">Active permanently</span>' : `<button class="secondary" data-equip="${esc(item.id)}" data-equipped="${entry.equipped}"${disabled}>${entry.equipped ? 'Unequip' : 'Equip'}</button>`
           : `<button class="primary" data-buy="${esc(item.id)}"${disabled}>${item.freeClaim ? 'Claim free Nitro' : 'Preview &amp; buy'}</button>`;
-        return `<article class="shopItem"><div class="shopPreview" style="background:${safePreview(item.preview)}">${itemSvg}</div><div class="shopItemBody"><div class="demoTag">${isNitro(item) ? (entry ? 'ACTIVE MEMBERSHIP' : 'PERMANENT MEMBERSHIP') : (entry ? 'OWNED COSMETIC' : 'DEMO COSMETIC')}</div><b>${esc(item.name)}</b><small class="muted">${esc(item.category)}</small><p class="muted">${esc(item.description)}</p><div class="row" style="justify-content:space-between;margin-top:auto"><span class="shopPrice">${item.freeClaim ? 'Free' : `${item.price.toLocaleString()} ${esc(data.currency.name)}`}</span>${action}</div></div></article>`;
-      }).join('')}</div>` : '<div class="empty">No demo items in this category.</div>';
+        const icon = isNitro(item) ? '<img src="/icons/minecord-nitro.svg" alt="" width="64" height="64">' : itemSvg;
+        return `<article class="shopItem"><div class="shopPreview" style="background:${safePreview(item.preview)}">${icon}</div><div class="shopItemBody"><div class="demoTag">${isNitro(item) ? (entry ? 'ACTIVE MEMBERSHIP' : 'PERMANENT MEMBERSHIP') : (entry ? 'OWNED COSMETIC' : 'DEMO COSMETIC')}</div><b>${esc(item.name)}</b><small class="muted">${esc(item.category)}</small><p class="muted">${esc(item.description)}</p><div class="row" style="justify-content:space-between;margin-top:auto"><span class="shopPrice">${item.freeClaim ? 'Free' : `${item.price.toLocaleString()} ${esc(data.currency.name)}`}</span>${action}</div></div></article>`;
+      }).join('')}</div>` : `<div class="empty">${nitroOnly ? 'Nitro is unavailable for this account right now.' : 'No demo items in this category.'}</div>`;
     } else if (shopState.tab === 'inventory') {
       $('shopView').innerHTML = data.inventory.length ? `<div class="shopRows">${data.inventory.map(entry => `<div class="shopRow"><div><b>${esc(entry.item?.name || entry.itemId)}</b><small>${esc(entry.item?.category || 'Cosmetic')} · ${isNitro(entry.item) ? 'Active permanently' : entry.equipped ? 'Equipped' : 'Not equipped'}</small></div>${isNitro(entry.item) ? '' : `<button data-equip="${esc(entry.itemId)}" data-equipped="${entry.equipped}"${disabled}>${entry.equipped ? 'Unequip' : 'Equip'}</button>`}</div>`).join('')}</div>` : '<div class="empty">Your inventory is empty. Demo purchases appear here.</div>';
     } else {
@@ -425,9 +428,31 @@
       endShopAction();
     }
   }
-  $('shopNav').onclick = () => { show('shopModal'); loadShop(); };
+  let shopOpener = null;
+  function openShop(tab, opener) {
+    if (!me) return;
+    shopOpener = opener;
+    shopState.tab = tab;
+    $('shopTitle').textContent = tab === 'nitro' ? 'MineCord Nitro' : 'MineCord Shop';
+    show('shopModal');
+    renderShop();
+    $('closeShop').focus();
+    void loadShop();
+  }
+  $('nitroTopBtn').onclick = () => openShop('nitro', $('nitroTopBtn'));
+  $('shopNav').onclick = () => openShop('catalog', $('shopNav'));
   $('shopNav').onkeydown = event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); $('shopNav').click(); } };
-  $('closeShop').onclick = () => show('shopModal', false);
+  $('closeShop').onclick = () => {
+    show('shopModal', false);
+    shopOpener?.focus();
+    shopOpener = null;
+  };
+  shopModal.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !$('purchaseModal').classList.contains('hidden')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    $('closeShop').click();
+  });
   $('retryShop').onclick = () => loadShop();
   $('cancelPurchase').onclick = () => { shopState.selected = null; show('purchaseModal', false); };
   $('confirmPurchase').onclick = confirmPurchase;
