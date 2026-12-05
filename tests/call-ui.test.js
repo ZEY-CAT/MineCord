@@ -392,3 +392,68 @@ test('call ICE refresh deduplicates and renews before expiry without losing tran
   await refresh();
   assert.equal(requests, 2);
 });
+
+test('advancing inbound audio/video marks a stale Connecting state without masking transport loss', async () => {
+  const start = html.indexOf('function monitorPeer(');
+  const source = html.slice(start, html.indexOf('\n}', start) + 2);
+  let tick;
+  let time = 1800000000000;
+  let packets = 31;
+  const context = {
+    Date: class extends Date { static now() { return time; } },
+    connectionStates: new Map(), peerMonitorTimers: new Map(), relayStates: new Map(),
+    speakingPeers: new Set(), voiceFailure: '',
+    setVoiceStatus(message, kind) { context.voiceFailure = kind === 'error' ? message : ''; },
+    renderCallBar() {}, setInterval(callback) { tick = callback; return 1; }, clearInterval() {},
+    selectedCallRoute: () => null, console,
+  };
+  const monitor = vm.runInNewContext(`(${source})`, context);
+  const pc = {
+    connectionState: 'connecting', iceConnectionState: 'completed',
+    getStats: async () => new Map([
+      ['audio', { type: 'inbound-rtp', kind: 'audio', packetsReceived: packets }],
+      ['outbound', { type: 'outbound-rtp', kind: 'video', packetsSent: time }],
+    ])
+  };
+  monitor(pc, 'peer');
+  const status = () => context.connectionStates.get('peer');
+  assert.equal(status(), 'connecting', 'successful ICE alone is not proof of DTLS media');
+  await tick();
+  time += 2000;
+  await tick();
+  assert.equal(status(), 'connecting', 'old RTP and outbound-only traffic are not proof');
+  packets++;
+  await tick();
+  assert.equal(status(), 'connected', 'new inbound RTP is proof even with a stale state');
+  time += 6500;
+  await tick();
+  assert.equal(status(), 'connecting', 'media proof expires when packets stop and native state is stale');
+  let resolveStats;
+  const getStats = pc.getStats;
+  pc.getStats = () => new Promise(resolve => { resolveStats = resolve; });
+  const outstanding = tick();
+  pc.iceConnectionState = 'disconnected';
+  pc.oniceconnectionstatechange();
+  assert.equal(status(), 'disconnected', 'explicit ICE interruption wins over stale native state');
+  pc.iceConnectionState = 'failed';
+  pc.oniceconnectionstatechange();
+  assert.equal(status(), 'failed');
+  assert.match(context.voiceFailure, /Could not connect to peer/);
+  pc.iceConnectionState = 'checking';
+  pc.oniceconnectionstatechange();
+  packets += 10;
+  resolveStats(await getStats());
+  await outstanding;
+  assert.equal(status(), 'connecting', 'a sample requested before the drop cannot resurrect it');
+  pc.getStats = getStats;
+  await tick();
+  assert.equal(status(), 'connecting', 'media counts rebaseline after a confirmed drop');
+  packets++;
+  await tick();
+  assert.equal(status(), 'connected');
+  assert.equal(context.voiceFailure, '', 'stale failure banner clears only after recovery');
+  context.voiceFailure = 'An unrelated microphone error';
+  pc.connectionState = 'connected';
+  pc.onconnectionstatechange();
+  assert.equal(context.voiceFailure, 'An unrelated microphone error');
+});

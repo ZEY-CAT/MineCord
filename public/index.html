@@ -993,50 +993,103 @@ function monitorPeer(pc,user,restart){
   connectionStates.set(user,'connecting');
   let lastRestartAt=0;
   let disconnectedAt=null;
+  let lastMediaAt=null;
+  let packetCounts=new Map();
+  let sampling=false;
+  let transportGeneration=0;
+  const failedMessage=`Could not connect to ${user}. Check network access or configure TURN.`;
+  const restartMessage=`Could not restart the connection to ${user}. Leave and rejoin voice.`;
+  // Some WebViews leave connectionState at "connecting" even while real RTP arrives.
+  // ICE success or a negotiated track alone does not prove usable media.
+  const transportState=()=>{
+    const connection=pc.connectionState,ice=pc.iceConnectionState;
+    if(connection==='closed'||ice==='closed')return 'closed';
+    if(connection==='failed'||ice==='failed')return 'failed';
+    if(connection==='disconnected'||ice==='disconnected')return 'disconnected';
+    if(connection==='connected')return 'connected';
+    if(!connection&&(ice==='connected'||ice==='completed'))return ice;
+    if(lastMediaAt!==null&&Date.now()-lastMediaAt<6000)return 'connected';
+    return connection==='new'&&(!ice||ice==='new')?'new':'connecting';
+  };
   const retry=()=>{
     if(!restart||Date.now()-lastRestartAt<=10000)return;
     lastRestartAt=Date.now();
     Promise.resolve(restart()).catch(()=>{
-      setVoiceStatus(`Could not restart the connection to ${user}. Leave and rejoin voice.`,'error');
+      if(peerMonitorTimers.has(pc)&&['failed','disconnected'].includes(transportState())){
+        setVoiceStatus(restartMessage,'error');
+      }
     });
   };
-  const updateState=()=>{
-    const state=pc.connectionState||pc.iceConnectionState||'connecting';
+  const updateState=(render=true)=>{
+    const previous=connectionStates.get(user);
+    const state=transportState();
     connectionStates.set(user,state);
     if(state!=='disconnected')disconnectedAt=null;
     if(state!=='connected'&&state!=='completed')relayStates.delete(user);
-    if(state==='failed'){
-      setVoiceStatus(`Could not connect to ${user}. Check network access or configure TURN.`,'error');
+    if(['failed','disconnected','closed'].includes(state)) {
+      lastMediaAt=null;
+      packetCounts.clear();
+      speakingPeers.delete(user);
+      if(state!==previous)transportGeneration++;
+    }
+    if(state!==previous&&state==='failed'){
+      setVoiceStatus(failedMessage,'error');
       retry();
     }else if(state==='disconnected'){
       disconnectedAt??=Date.now();
-      setVoiceStatus(`Connection to ${user} was interrupted; attempting to reconnect.`,'warning');
+      if(state!==previous)setVoiceStatus(`Connection to ${user} was interrupted; attempting to reconnect.`,'warning');
+    }else if((state==='connected'||state==='completed')&&(voiceFailure===failedMessage||voiceFailure===restartMessage)){
+      setVoiceStatus('Connected.','ok');
     }
-    renderCallBar();
+    if(render)renderCallBar();
+    return state;
   };
-  pc.onconnectionstatechange=updateState;
-  pc.oniceconnectionstatechange=updateState;
+  pc.onconnectionstatechange=()=>updateState();
+  pc.oniceconnectionstatechange=()=>updateState();
   const timer=setInterval(async()=>{
-    if(pc.connectionState==='closed'){
+    const before=transportState();
+    if(before==='closed'){
       clearInterval(timer);
       peerMonitorTimers.delete(pc);
       return;
     }
     if(disconnectedAt!==null&&Date.now()-disconnectedAt>=4000)retry();
+    if(sampling)return;
+    sampling=true;
+    const generation=transportGeneration;
     try{
       const stats=await pc.getStats();
-      if(!peerMonitorTimers.has(pc))return;
+      if(!peerMonitorTimers.has(pc)||generation!==transportGeneration)return;
       let speaking=false;
-      stats.forEach(report=>{
-        if(report.type==='inbound-rtp'&&report.kind==='audio'&&typeof report.audioLevel==='number'&&report.audioLevel>0.025)speaking=true;
+      let mediaAdvanced=false;
+      const counts=new Map();
+      stats.forEach((report,key)=>{
+        const kind=report.kind||report.mediaType;
+        if(report.type!=='inbound-rtp'||(kind!=='audio'&&kind!=='video'))return;
+        if(kind==='audio'&&typeof report.audioLevel==='number'&&report.audioLevel>0.025)speaking=true;
+        if(!Number.isFinite(report.packetsReceived)||report.packetsReceived<0)return;
+        counts.set(report.id||key,report.packetsReceived);
+        const previous=packetCounts.get(report.id||key);
+        if(previous!==undefined&&report.packetsReceived>previous)mediaAdvanced=true;
       });
-      const state=connectionStates.get(user);
+      if(!['failed','disconnected','closed'].includes(transportState())){
+        packetCounts=counts;
+        if(mediaAdvanced)lastMediaAt=Date.now();
+      }
+      const state=updateState(false);
       const route=state==='connected'||state==='completed'?selectedCallRoute(stats):null;
       if(route)relayStates.set(user,route.type==='relay'?'TURN relay selected':'Direct candidate pair');
       else relayStates.delete(user);
-      if(speaking)speakingPeers.add(user);else speakingPeers.delete(user);
+      if(speaking&&(state==='connected'||state==='completed'))speakingPeers.add(user);
+      else speakingPeers.delete(user);
       renderCallBar();
-    }catch(error){console.warn('Could not inspect voice connection statistics:',error.message)}
+    }catch(error){
+      // Browser stats can be temporarily unavailable; expire any stale RTP proof.
+      if(peerMonitorTimers.has(pc)&&generation===transportGeneration)updateState();
+      console.warn('Could not inspect voice connection statistics:',error.message);
+    }finally{
+      sampling=false;
+    }
   },2000);
   peerMonitorTimers.set(pc,timer);
   updateState();
