@@ -77,7 +77,7 @@ jobs:
       - if: matrix.build == 'windows' || matrix.build == 'linux' || matrix.build == 'macos'
         run: flutter build "${{ matrix.build }}" --release
       - if: matrix.build == 'macos'
-        run: lipo -verify_arch x86_64 arm64 build/macos/Build/Products/Release/MineCord.app/Contents/MacOS/MineCord
+        run: lipo build/macos/Build/Products/Release/MineCord.app/Contents/MacOS/MineCord -verify_arch x86_64 arm64
       - if: matrix.build == 'apk'
         run: flutter build apk --debug
       - if: matrix.build == 'ios'
