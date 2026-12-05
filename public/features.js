@@ -667,7 +667,7 @@
   accountsSection.innerHTML = `
     <h3>Accounts</h3><div id="mergeNotice" class="muted" role="status" tabindex="-1"></div>
     <h4>Merge two accounts you own</h4>
-    <p><b>Keep account:</b> <span id="mergeDestinationUsername">Your signed-in MineCord account</span></p>
+    <p><b>Keep account:</b> <span id="mergeDestinationUsername">Your signed-in MineCord account</span></p><p class="muted" id="mergeOwnerPolicy" hidden>The owner account stays in place and keeps its existing sign-in methods. The source Google, GitHub, Microsoft, or password sign-in will not become an owner sign-in.</p>
     <p class="muted">First verify the account you want to keep. Then enter the other account's exact MineCord username and verify it as the source. Choose each account's own linked sign-in provider or password. For example, if you’re keeping a GitHub-linked account and merging in a Google-linked one, use GitHub for the destination and Google for the source. Stay signed in to the destination MineCord account throughout. Email matches alone are never accepted. A merge is permanent.</p>
     <div class="mergeGrid"><div><label for="mergeTargetPassword">Destination account password</label><input id="mergeTargetPassword" type="password" autocomplete="current-password"><button id="verifyMergeTarget" class="primary">Re-authenticate destination</button></div>
     <div><label for="mergeProvider">Provider linked to the account you’re keeping</label><select id="mergeProvider"><option value="google">Google</option><option value="microsoft">Microsoft</option><option value="github">GitHub</option></select><button id="verifyMergeTargetOAuth">Verify destination with provider</button></div></div>
@@ -687,6 +687,7 @@
   }
   function updateMergeDestination() {
     if (me?.username) $('mergeDestinationUsername').textContent = me.username;
+    $('mergeOwnerPolicy').hidden = me?.role !== 'app_owner';
   }
   function focusMergeNotice() {
     requestAnimationFrame(() => {
@@ -715,16 +716,25 @@
       $('mergeSourceUsername').focus();
       return;
     }
+    const button = $(endpoint.includes('/source-') ? 'verifyMergeSourceOAuth' : 'verifyMergeTargetOAuth');
+    if (button.disabled) return;
+    button.disabled = true;
+    $('mergeNotice').textContent = 'Starting provider verification…';
     try {
       const result = await mergeRequest(endpoint, { provider, ...extra });
+      if (!result?.authorizeUrl) throw new Error('MineCord could not open the sign-in provider.');
       location.href = result.authorizeUrl;
-    } catch (error) { $('mergeNotice').textContent = error.message; }
+    } catch (error) {
+      $('mergeNotice').textContent = error.message;
+      focusMergeNotice();
+      button.disabled = false;
+    }
   }
   function showMergePreview(token, summary) {
     const preview = $('mergePreview');
     const counts = summary.counts;
     preview.classList.remove('hidden');
-    preview.innerHTML = `<h4>Review account merge</h4><p><b>Keep account:</b> ${esc(summary.destination.username)} (${esc(summary.destination.displayName)})</p><p><b>Merge from:</b> ${esc(summary.source.username)} (${esc(summary.source.displayName)})</p><p>Messages: ${counts.messages}; direct messages: ${counts.dmMessages}; friends/requests: ${counts.friends}; server memberships: ${counts.serverMemberships}; linked identities: ${counts.linkedIdentities}; shop cosmetics: ${counts.shopItems}; MineCreds: ${counts.demoCredits}; purchase records: ${counts.purchaseRecords}.</p><b>Conflict decisions</b><ul>${summary.decisions.map(decision => `<li>${esc(decision)}</li>`).join('')}</ul>${summary.conflicts.length ? `<p><b>Profile conflicts (destination values stay):</b></p><ul>${summary.conflicts.map(conflict => `<li>${esc(conflict.field)}: keep destination; source value ${esc(conflict.sourceValue)}</li>`).join('')}</ul>` : '<p>No profile conflicts found.</p>'}<p class="muted">This operation invalidates existing sessions, preserves both accounts’ supported data, and cannot be undone from the app.</p><button id="confirmMerge" class="danger">Permanently merge these accounts</button>`;
+    preview.innerHTML = `<h4>Review account merge</h4><p><b>Keep account:</b> ${esc(summary.destination.username)} (${esc(summary.destination.displayName)})</p><p><b>Merge from:</b> ${esc(summary.source.username)} (${esc(summary.source.displayName)})</p><p>Messages: ${counts.messages}; direct messages: ${counts.dmMessages}; friends/requests: ${counts.friends}; server memberships: ${counts.serverMemberships}; sign-in methods carried over: ${counts.linkedIdentities}; shop cosmetics: ${counts.shopItems}; MineCreds: ${counts.demoCredits}; purchase records: ${counts.purchaseRecords}.</p><b>Conflict decisions</b><ul>${summary.decisions.map(decision => `<li>${esc(decision)}</li>`).join('')}</ul>${summary.conflicts.length ? `<p><b>Profile conflicts (destination values stay):</b></p><ul>${summary.conflicts.map(conflict => `<li>${esc(conflict.field)}: keep destination; source value ${esc(conflict.sourceValue)}</li>`).join('')}</ul>` : '<p>No profile conflicts found.</p>'}<p class="muted">This operation invalidates existing sessions, preserves both accounts’ supported data, and cannot be undone from the app.</p><button id="confirmMerge" class="danger">Permanently merge these accounts</button>`;
     $('confirmMerge').onclick = async () => {
       if (!confirm(`Permanently merge ${summary.source.username} into ${summary.destination.username}? This cannot be undone.`)) return;
       $('confirmMerge').disabled = true;

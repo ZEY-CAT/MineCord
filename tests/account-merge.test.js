@@ -132,3 +132,30 @@ test('merge rejects self-merges, merged sources, and identities attached to anot
   assert.throws(() => mergeData(duplicateIdentity, 'target-id', 'source-id', 1000, () => 'id'), /belongs to another/i);
   assert.equal(duplicateIdentity.users.source.username, 'source', 'rejected migration leaves input unchanged');
 });
+
+test('merge into App Owner preserves owner profile, role and credentials without source sign-in aliases', () => {
+  const data = fixture();
+  data.users.target.role = 'app_owner';
+  data.users.source.unlimitedCredits = true;
+  data.users.source.passwordCredentials = [{ passwordHash: 'alternate', passwordSalt: 'other' }];
+  data.mergedUsernames = { older: 'source' };
+  data.groupDms = { shared: { owner: 'source', members: ['source', 'friend'] } };
+  data.groupRead = { source: { 'gdm:shared': 'group-1' } };
+  data.messages['gdm:shared'] = [{ id: 'group-1', from: 'source', text: 'group history' }];
+  let n = 0;
+  const id = prefix => prefix + '-' + ++n;
+  const summary = previewFor(data, data.users.target, data.users.source, 'target-id');
+  assert.equal(summary.ownerDestination, true);
+  assert.equal(summary.counts.linkedIdentities, 0);
+  assert.match(summary.decisions.join(' '), /cannot sign in as the App Owner/);
+  const { state } = mergeData(data, 'target-id', 'source-id', 1000, id, 'target-id');
+  assert.deepEqual(state.users.target, data.users.target);
+  assert.equal(findLinkedUser(state.users, 'github', 'source-gh'), undefined);
+  assert.equal(findLinkedUser(state.users, 'google', 'target-google').id, 'target-id');
+  assert.deepEqual(state.mergedUsernames, { source: '', older: '' });
+  assert.equal(state.shop.balances['target-id'], 120);
+  assert.equal(state.messages['gdm:shared'][0].from, 'target');
+  assert.deepEqual(state.groupDms.shared, { owner: 'target', members: ['target', 'friend'] });
+  assert.deepEqual(state.groupRead, { target: { 'gdm:shared': 'group-1' } });
+  assert.throws(() => mergeData(data, 'source-id', 'target-id', 1000, id, 'target-id'), /not|eligible/);
+});

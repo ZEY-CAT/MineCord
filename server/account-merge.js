@@ -25,7 +25,17 @@ function isRecentTargetProof(data, userId, currentSession) {
   return Boolean(proof && proof.userId === userId && proof.expiresAt > Date.now());
 }
 
-function previewFor(data, target, source) {
+function isAppOwner(account, configuredOwnerId) {
+  return Boolean(account && (account.role === 'app_owner' || (configuredOwnerId && account.id === configuredOwnerId)));
+}
+
+function eligibleSource(source, target, configuredOwnerId) {
+  return Boolean(source && target && source.id !== target.id && !source.mergedInto && !target.mergedInto
+    && !source.isBot && !target.isBot && !isAppOwner(source, configuredOwnerId));
+}
+
+function previewFor(data, target, source, configuredOwnerId) {
+  const ownerDestination = isAppOwner(target, configuredOwnerId);
   const userKeys = new Set([target.username, source.username]);
   let messages = 0, dmMessages = 0;
   for (const [scope, entries] of Object.entries(data.messages || {})) {
@@ -55,20 +65,26 @@ function previewFor(data, target, source) {
   return {
     destination: { username: target.username, displayName: target.displayName, role: target.role || 'member' },
     source: { username: source.username, displayName: source.displayName, role: source.role || 'member' },
+    ownerDestination,
     counts: {
       messages,
       dmMessages,
       friends,
       serverMemberships: servers,
-      linkedIdentities: oauthAccounts(source).length,
+      linkedIdentities: ownerDestination ? 0 : oauthAccounts(source).length,
       shopItems: inventory.length,
       demoCredits: shop.balances?.[source.id] || 0,
       purchaseRecords: (shop.transactions || []).filter(transaction => transaction.userId === source.id).length
     },
     conflicts,
     decisions: [
-      'The destination username and role will be kept; the source username becomes a sign-in alias if it had a local password.',
-      'The destination profile values win conflicts. Missing destination values are filled from the source.',
+      ...(ownerDestination ? [
+        'The App Owner account keeps its existing username, profile, role, and sign-in methods.',
+        'The source account is retired. Its passwords, username, and linked providers cannot sign in as the App Owner. Keep using the owner account’s existing sign-in method.'
+      ] : [
+        'The destination username and role will be kept; the source username becomes a sign-in alias if it had a local password.',
+        'The destination profile values win conflicts. Missing destination values are filled from the source.'
+      ]),
       'The source role is not transferred. Privileged roles remain under App Owner control.',
       'Messages from a conversation between these two accounts will be preserved in a private merged-conversation archive.',
       "The source account's activity pairing and connector token are revoked because they cannot be safely transferred; pair the extension again after merging if needed."
@@ -76,72 +92,81 @@ function previewFor(data, target, source) {
   };
 }
 
-function mergeData(data, targetId, sourceId, now, createId) {
+function mergeData(data, targetId, sourceId, now, createId, configuredOwnerId) {
   const next = structuredClone(data);
   ensureMergeState(next);
   const target = Object.values(next.users).find(user => user.id === targetId);
   const source = Object.values(next.users).find(user => user.id === sourceId);
   if (!target || !source || target.id === source.id) throw new Error('The merge accounts are no longer available.');
   if (source.mergedInto || target.mergedInto) throw new Error('An account that has already been merged cannot be merged again.');
+  if (!eligibleSource(source, target, configuredOwnerId)) throw new Error('The merge accounts are not eligible.');
+  const ownerDestination = isAppOwner(target, configuredOwnerId);
 
   const sourceUsername = source.username, targetUsername = target.username;
-  const identities = oauthAccounts(source);
-  for (const identity of identities) {
-    const linkedElsewhere = Object.values(next.users).some(user =>
-      user.id !== targetId && user.id !== sourceId
-      && oauthAccounts(user).some(account => account.provider === identity.provider && account.id === identity.id)
-    );
-    if (linkedElsewhere) {
-      throw new Error('A linked provider identity belongs to another MINECORD account.');
+  if (!ownerDestination) {
+    const identities = oauthAccounts(source);
+    for (const identity of identities) {
+      const linkedElsewhere = Object.values(next.users).some(user =>
+        user.id !== targetId && user.id !== sourceId
+        && oauthAccounts(user).some(account => account.provider === identity.provider && account.id === identity.id)
+      );
+      if (linkedElsewhere) {
+        throw new Error('A linked provider identity belongs to another MINECORD account.');
+      }
     }
-  }
 
-  const targetAccounts = oauthAccounts(target);
-  for (const identity of identities) {
-    if (!targetAccounts.some(existing => existing.provider === identity.provider && existing.id === identity.id)) {
-      targetAccounts.push(identity);
+    const targetAccounts = oauthAccounts(target);
+    for (const identity of identities) {
+      if (!targetAccounts.some(existing => existing.provider === identity.provider && existing.id === identity.id)) {
+        targetAccounts.push(identity);
+      }
     }
-  }
-  target.oauthAccounts = targetAccounts;
-  target.oauth = target.oauth || (targetAccounts[0] ? { provider: targetAccounts[0].provider, id: targetAccounts[0].id } : null);
-  if (!target.passwordHash && source.passwordHash && source.passwordSalt) {
-    target.passwordHash = source.passwordHash;
-    target.passwordSalt = source.passwordSalt;
-  } else if (source.passwordHash && source.passwordSalt
-      && (source.passwordHash !== target.passwordHash || source.passwordSalt !== target.passwordSalt)) {
-    target.passwordCredentials ||= [];
-    target.passwordCredentials.push({ passwordHash: source.passwordHash, passwordSalt: source.passwordSalt });
-  }
-  for (const credential of source.passwordCredentials || []) {
-    target.passwordCredentials ||= [];
-    if (!target.passwordCredentials.some(existing => existing.passwordHash === credential.passwordHash && existing.passwordSalt === credential.passwordSalt)) {
-      target.passwordCredentials.push(credential);
+    target.oauthAccounts = targetAccounts;
+    target.oauth = target.oauth || (targetAccounts[0] ? { provider: targetAccounts[0].provider, id: targetAccounts[0].id } : null);
+    if (!target.passwordHash && source.passwordHash && source.passwordSalt) {
+      target.passwordHash = source.passwordHash;
+      target.passwordSalt = source.passwordSalt;
+    } else if (source.passwordHash && source.passwordSalt
+        && (source.passwordHash !== target.passwordHash || source.passwordSalt !== target.passwordSalt)) {
+      target.passwordCredentials ||= [];
+      target.passwordCredentials.push({ passwordHash: source.passwordHash, passwordSalt: source.passwordSalt });
     }
-  }
+    for (const credential of source.passwordCredentials || []) {
+      target.passwordCredentials ||= [];
+      if (!target.passwordCredentials.some(existing => existing.passwordHash === credential.passwordHash && existing.passwordSalt === credential.passwordSalt)) {
+        target.passwordCredentials.push(credential);
+      }
+    }
 
-  for (const [key, value] of Object.entries(source)) {
-    if (!AUTH_FIELDS.has(key) && (target[key] === undefined || target[key] === null || target[key] === '')) target[key] = value;
-  }
-  if (!target.minecraft && source.minecraft) target.minecraft = source.minecraft;
-  else if (target.minecraft && source.minecraft && target.minecraft.uuid !== source.minecraft.uuid) {
-    next.mergeProfileConflicts ||= [];
-    next.mergeProfileConflicts.push({
-      id: createId('profile-conflict'),
-      userId: targetId,
-      field: 'minecraft',
-      preservedValue: source.minecraft,
-      createdAt: now
-    });
+    for (const [key, value] of Object.entries(source)) {
+      if (!AUTH_FIELDS.has(key) && (target[key] === undefined || target[key] === null || target[key] === '')) target[key] = value;
+    }
+    if (!target.minecraft && source.minecraft) target.minecraft = source.minecraft;
+    else if (target.minecraft && source.minecraft && target.minecraft.uuid !== source.minecraft.uuid) {
+      next.mergeProfileConflicts ||= [];
+      next.mergeProfileConflicts.push({
+        id: createId('profile-conflict'),
+        userId: targetId,
+        field: 'minecraft',
+        preservedValue: source.minecraft,
+        createdAt: now
+      });
+    }
   }
 
   mergeFriends(next, sourceUsername, targetUsername);
   mergeServers(next, sourceUsername, targetUsername);
+  mergeGroups(next, sourceUsername, targetUsername);
   mergeMessages(next, sourceUsername, targetUsername, targetId, now, createId);
   mergeReadCursors(next, sourceUsername, targetUsername);
   mergeActivities(next, sourceUsername, targetUsername);
   mergeInvites(next, sourceUsername, targetUsername);
   mergeShop(next, targetId, sourceId);
-  next.mergedUsernames[sourceUsername.toLowerCase()] = targetUsername;
+  // The empty value reserves the retired name without making it a login alias.
+  for (const [alias, username] of Object.entries(next.mergedUsernames)) {
+    if (username === sourceUsername) next.mergedUsernames[alias] = ownerDestination ? '' : targetUsername;
+  }
+  next.mergedUsernames[sourceUsername.toLowerCase()] = ownerDestination ? '' : targetUsername;
   delete next.users[sourceUsername];
   for (const [key, state] of Object.entries(next.oauthStates || {})) {
     if (state?.userId === sourceId || state?.targetUserId === sourceId || state?.sourceUserId === sourceId) delete next.oauthStates[key];
@@ -158,7 +183,10 @@ function mergeData(data, targetId, sourceId, now, createId) {
     sourceUsername,
     actorUserId: targetId,
     createdAt: now,
-    summary: { preserved: ['profile', 'linked identities', 'password sign-in methods', 'messages', 'friends', 'servers', 'shop inventory', 'wallet', 'purchase history'] }
+    summary: { preserved: [
+      ...(ownerDestination ? ['owner profile and existing sign-in methods'] : ['profile', 'linked identities', 'password sign-in methods']),
+      'messages', 'friends', 'servers', 'group chats', 'shop inventory', 'wallet', 'purchase history'
+    ] }
   };
   next.accountMergeAudit.push(audit);
   return { state: next, audit };
@@ -189,6 +217,17 @@ function mergeServers(data, sourceUsername, targetUsername) {
   for (const invite of Object.values(data.invites || {})) {
     if (invite.createdBy === sourceUsername) invite.createdBy = targetUsername;
   }
+}
+
+function mergeGroups(data, sourceUsername, targetUsername) {
+  for (const group of Object.values(data.groupDms || {})) {
+    if (!group.members?.includes(sourceUsername)) continue;
+    group.members = [...new Set(group.members.map(member => member === sourceUsername ? targetUsername : member))];
+    if (group.owner === sourceUsername) group.owner = targetUsername;
+  }
+  if (!Object.hasOwn(data.groupRead || {}, sourceUsername)) return;
+  data.groupRead[targetUsername] = { ...data.groupRead[sourceUsername], ...data.groupRead[targetUsername] };
+  delete data.groupRead[sourceUsername];
 }
 
 function mergeMessages(data, sourceUsername, targetUsername, targetId, now, createId) {
@@ -356,7 +395,7 @@ function mergeRoutes(app, context) {
     if (!['google', 'microsoft', 'github'].includes(provider)) return res.status(400).json({ error: 'Choose a supported sign-in provider.' });
     if (!isRecentTargetProof(data, req.minecordUser.id, sessionHash(req))) return res.status(401).json({ error: 'Re-authenticate the destination account before proving the source account.' });
     const source = Object.values(data.users).find(user => user.username.toLowerCase() === username);
-    if (!source || source.id === req.minecordUser.id || source.id === context.ownerUserId || req.minecordUser.id === context.ownerUserId) return res.status(400).json({ error: 'Choose a different eligible account. The configured App Owner cannot be merged.' });
+    if (!eligibleSource(source, req.minecordUser, context.ownerUserId)) return res.status(400).json({ error: 'Choose a different eligible source account. The App Owner can only be the account you keep.' });
     const prefix = provider.toUpperCase();
     if (!process.env[`${prefix}_CLIENT_ID`] || !process.env[`${prefix}_CLIENT_SECRET`]) return res.status(503).json({ error: `${provider} sign-in is not configured.` });
     const state = createId('merge-state');
@@ -382,10 +421,10 @@ function mergeRoutes(app, context) {
     if (!isRecentTargetProof(data, req.minecordUser.id, sessionHash(req))) return res.status(401).json({ error: 'Re-authenticate the destination account before proving the source account.' });
     const username = typeof req.body?.username === 'string' ? req.body.username.trim().toLowerCase() : '';
     const source = Object.values(data.users).find(user => user.username.toLowerCase() === username);
-    if (!source || source.id === req.minecordUser.id || source.id === context.ownerUserId || req.minecordUser.id === context.ownerUserId) return res.status(400).json({ error: 'Choose a different eligible account. The configured App Owner cannot be merged.' });
+    if (!eligibleSource(source, req.minecordUser, context.ownerUserId)) return res.status(400).json({ error: 'Choose a different eligible source account. The App Owner can only be the account you keep.' });
     if (!validPassword(req.body?.password, source)) return res.status(401).json({ error: 'Source account password was not verified.' });
     try {
-      const result = createPreview(data, req.minecordUser, source, sessionHash(req), createId);
+      const result = createPreview(data, req.minecordUser, source, sessionHash(req), context.ownerUserId);
       save();
       res.json(result);
     } catch (error) {
@@ -409,14 +448,14 @@ function mergeRoutes(app, context) {
     if (!isRecentTargetProof(data, req.minecordUser.id, sessionHash(req))) return res.status(401).json({ error: 'Re-authenticate the destination account before merging.' });
     const target = req.minecordUser;
     const source = Object.values(data.users).find(user => user.id === preview.sourceUserId);
-    if (!source || source.id === target.id || source.mergedInto) return res.status(409).json({ error: 'The source account is no longer eligible for merging.' });
-    if (JSON.stringify(preview.summary) !== JSON.stringify(previewFor(data, target, source))) {
+    if (!eligibleSource(source, target, context.ownerUserId)) return res.status(409).json({ error: 'The source account is no longer eligible for merging.' });
+    if (JSON.stringify(preview.summary) !== JSON.stringify(previewFor(data, target, source, context.ownerUserId))) {
       return res.status(409).json({ error: 'Account data changed since the preview. Verify both accounts and review a new preview.' });
     }
     const before = structuredClone(data);
     let migration;
     try {
-      migration = mergeData(data, target.id, source.id, Date.now(), createId);
+      migration = mergeData(data, target.id, source.id, Date.now(), createId, context.ownerUserId);
       delete migration.state.mergeProofs[sessionHash(req)];
       migration.state.accountMergeAudit[migration.state.accountMergeAudit.length - 1].summary.preview = preview.summary;
       delete migration.state.mergePreviews[preview.tokenHash];
@@ -491,8 +530,8 @@ function mergeRoutes(app, context) {
         if (!identityUser || identityUser.id !== state.sourceUserId) return res.redirect('/app#merge-error=source-proof-failed');
         const target = Object.values(data.users).find(user => user.id === state.targetUserId);
         const source = identityUser;
-        if (!target || source.id === target.id || source.id === context.ownerUserId || target.id === context.ownerUserId || !isRecentTargetProof(data, target.id, currentSession)) return res.redirect('/app#merge-error=proof-expired');
-        const result = createPreview(data, target, source, currentSession, createId);
+        if (!eligibleSource(source, target, context.ownerUserId) || !isRecentTargetProof(data, target.id, currentSession)) return res.redirect('/app#merge-error=proof-expired');
+        const result = createPreview(data, target, source, currentSession, context.ownerUserId);
         save();
         return res.redirect(`/app#merge-preview=${encodeURIComponent(result.previewToken)}`);
       }
@@ -504,8 +543,8 @@ function mergeRoutes(app, context) {
   });
 }
 
-function createPreview(data, target, source, currentSession, createId) {
-  if (target.id === source.id || source.mergedInto || target.mergedInto) throw new Error('These accounts cannot be merged.');
+function createPreview(data, target, source, currentSession, configuredOwnerId) {
+  if (!eligibleSource(source, target, configuredOwnerId)) throw new Error('These accounts cannot be merged.');
   const hasIdentityConflict = oauthAccounts(source).some(identity => Object.values(data.users).some(user =>
     user.id !== source.id && user.id !== target.id
     && oauthAccounts(user).some(account => account.provider === identity.provider && account.id === identity.id)
@@ -513,7 +552,7 @@ function createPreview(data, target, source, currentSession, createId) {
   if (hasIdentityConflict) throw new Error('A provider identity is already attached to a different account.');
   const previewToken = crypto.randomBytes(32).toString('base64url');
   const tokenHash = crypto.createHash('sha256').update(previewToken).digest('hex');
-  const summary = previewFor(data, target, source);
+  const summary = previewFor(data, target, source, configuredOwnerId);
   const preview = {
     tokenHash,
     targetUserId: target.id,

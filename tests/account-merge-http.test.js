@@ -8,11 +8,20 @@ const { once } = require('node:events');
 const { test } = require('node:test');
 const WebSocket = require('ws');
 
-test('HTTP merge requires proof of both accounts and invalidates source sessions', { timeout: 60000 }, async () => {
+for (const ownerDestination of [false, true]) {
+test(ownerDestination ? 'HTTP owner merge preserves existing sign-in and retires source credentials' : 'HTTP merge requires proof of both accounts and invalidates source sessions', { timeout: 60000 }, async () => {
+  const targetPassword = 'Strong-merge-test-passphrase!';
+  const sourcePassword = ownerDestination ? 'Distinct-merge-source-pass!' : targetPassword;
   const tempDir = mkdtempSync(path.join(os.tmpdir(), 'minecord-merge-test-'));
   const databaseFile = path.join(tempDir, 'merge.sqlite');
-  const init = spawnSync(process.execPath, ['-e', `require('./server/database').writeState({
-    users: {}, servers: [], messages: {}, friends: {}, invites: {},
+  const init = spawnSync(process.execPath, ['-e', `
+    const owner = ${ownerDestination};
+    const crypto = require('node:crypto');
+    const passwordSalt = 'fixture-salt';
+    const passwordHash = crypto.scryptSync(${JSON.stringify(targetPassword)}, passwordSalt, 64, { N:16384, r:8, p:1, maxmem:64*1024*1024 }).toString('hex');
+    const target = { id:'fixture-owner', username:'merge_target', displayName:'Owner fixture', passwordHash, passwordSalt };
+    require('./server/database').writeState({
+    users: owner ? { merge_target:target } : {}, servers: [], messages: {}, friends: {}, invites: {},
     oauthStates: {}, gameActivities: {}, dmRead: {}
   })`], {
     cwd: path.resolve(__dirname, '..'),
@@ -37,7 +46,7 @@ test('HTTP merge requires proof of both accounts and invalidates source sessions
       PORT: String(port),
       APP_URL: origin,
       DATABASE_URL: databaseFile,
-      APP_OWNER_USER_ID: '',
+      APP_OWNER_USER_ID: ownerDestination ? 'fixture-owner' : '',
       APP_OWNER_USERNAME: '',
       GOOGLE_CLIENT_ID: '',
       GOOGLE_CLIENT_SECRET: '',
@@ -63,13 +72,16 @@ test('HTTP merge requires proof of both accounts and invalidates source sessions
     }
     throw new Error(`Merge test server did not start: ${stderr}`);
   }
-  async function register(username) {
-    const response = await fetch(`${origin}/api/auth/register`, {
+  async function auth(action, username, password) {
+    return fetch(`${origin}/api/auth/${action}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: origin },
-      body: JSON.stringify({ username, password: 'Strong-merge-test-passphrase!' })
+      body: JSON.stringify({ username, password })
     });
-    assert.equal(response.status, 201);
+  }
+  async function getCookie(action, username, password) {
+    const response = await auth(action, username, password);
+    assert.equal(response.status, action === 'login' ? 200 : 201);
     return response.headers.get('set-cookie').split(';', 1)[0];
   }
   async function post(url, cookie, body) {
@@ -82,8 +94,8 @@ test('HTTP merge requires proof of both accounts and invalidates source sessions
 
   try {
     await waitForServer();
-    const targetCookie = await register('merge_target');
-    const sourceCookie = await register('merge_source');
+    const targetCookie = await getCookie(ownerDestination ? 'login' : 'register', 'merge_target', targetPassword);
+    const sourceCookie = await getCookie('register', 'merge_source', sourcePassword);
     sourceSocket = new WebSocket(origin.replace(/^http/, 'ws'), {
       headers: { Cookie: sourceCookie, Origin: origin }
     });
@@ -109,12 +121,14 @@ test('HTTP merge requires proof of both accounts and invalidates source sessions
     assert.equal(badSourcePassword.status, 401);
     const sourceProof = await post('/api/accounts/merge/source-password', targetCookie, {
       username: 'merge_source',
-      password: 'Strong-merge-test-passphrase!'
+      password: sourcePassword
     });
     assert.equal(sourceProof.status, 200);
     const { previewToken, preview } = await sourceProof.json();
     assert.equal(preview.destination.username, 'merge_target');
     assert.equal(preview.source.username, 'merge_source');
+    assert.equal(preview.ownerDestination, ownerDestination);
+    if (ownerDestination) assert.equal(preview.destination.role, 'app_owner');
 
     const stolenPreview = await fetch(`${origin}/api/accounts/merge/preview/${encodeURIComponent(previewToken)}`, { headers: { Cookie: sourceCookie } });
     assert.equal(stolenPreview.status, 403);
@@ -128,21 +142,28 @@ test('HTTP merge requires proof of both accounts and invalidates source sessions
 
     const sourceSessionRevoked = await fetch(`${origin}/api/auth/me`, { headers: { Cookie: sourceCookie } });
     assert.equal(sourceSessionRevoked.status, 401);
-    const sourceUsernameAliasLogin = await fetch(`${origin}/api/auth/login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: origin },
-      body: JSON.stringify({ username: 'merge_source', password: 'Strong-merge-test-passphrase!' })
-    });
-    assert.equal(sourceUsernameAliasLogin.status, 200);
-    assert.equal((await sourceUsernameAliasLogin.json()).user.username, 'merge_target');
-    const mergedCookie = sourceUsernameAliasLogin.headers.get('set-cookie').split(';', 1)[0];
+    const sourceUsernameAliasLogin = await auth('login', 'merge_source', sourcePassword);
+    assert.equal(sourceUsernameAliasLogin.status, ownerDestination ? 401 : 200);
+    let mergedCookie;
+    if (ownerDestination) {
+      const formerPassword = await auth('login', 'merge_target', sourcePassword);
+      assert.equal(formerPassword.status, 401);
+      const ownerLogin = await auth('login', 'merge_target', targetPassword);
+      assert.equal(ownerLogin.status, 200);
+      assert.equal((await ownerLogin.json()).user.role, 'app_owner');
+      mergedCookie = ownerLogin.headers.get('set-cookie').split(';', 1)[0];
+      assert.equal((await auth('register', 'merge_source', sourcePassword)).status, 409);
+    } else {
+      assert.equal((await sourceUsernameAliasLogin.json()).user.username, 'merge_target');
+      mergedCookie = sourceUsernameAliasLogin.headers.get('set-cookie').split(';', 1)[0];
+    }
     const reauthenticatedTarget = await post('/api/accounts/merge/target-password', mergedCookie, {
       password: 'Strong-merge-test-passphrase!'
     });
     assert.equal(reauthenticatedTarget.status, 200);
     const repeatSourceProof = await post('/api/accounts/merge/source-password', mergedCookie, {
       username: 'merge_source',
-      password: 'Strong-merge-test-passphrase!'
+      password: sourcePassword
     });
     assert.equal(repeatSourceProof.status, 400);
   } finally {
@@ -159,3 +180,4 @@ test('HTTP merge requires proof of both accounts and invalidates source sessions
     rmSync(tempDir, { recursive: true, force: true });
   }
 });
+}

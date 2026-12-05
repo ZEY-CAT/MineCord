@@ -6,9 +6,15 @@ const { buildAuthorizationUrl } = require('../server/account-links');
 test('GitHub asks the user to pick a provider account during either merge proof without changing normal sign-in', async t => {
   const priorId = process.env.GITHUB_CLIENT_ID;
   const priorSecret = process.env.GITHUB_CLIENT_SECRET;
+  const priorGoogleId = process.env.GOOGLE_CLIENT_ID;
+  const priorGoogleSecret = process.env.GOOGLE_CLIENT_SECRET;
+  process.env.GOOGLE_CLIENT_ID = 'fixture-google-client';
+  process.env.GOOGLE_CLIENT_SECRET = 'fixture-google-secret';
   process.env.GITHUB_CLIENT_ID = 'fixture-github-client';
   process.env.GITHUB_CLIENT_SECRET = 'fixture-github-secret';
   t.after(() => {
+    if (priorGoogleId === undefined) delete process.env.GOOGLE_CLIENT_ID; else process.env.GOOGLE_CLIENT_ID = priorGoogleId;
+    if (priorGoogleSecret === undefined) delete process.env.GOOGLE_CLIENT_SECRET; else process.env.GOOGLE_CLIENT_SECRET = priorGoogleSecret;
     if (priorId === undefined) delete process.env.GITHUB_CLIENT_ID; else process.env.GITHUB_CLIENT_ID = priorId;
     if (priorSecret === undefined) delete process.env.GITHUB_CLIENT_SECRET; else process.env.GITHUB_CLIENT_SECRET = priorSecret;
   });
@@ -21,7 +27,7 @@ test('GitHub asks the user to pick a provider account during either merge proof 
   const cookieBindings = [];
   let nextState = 0, chosenIdentity = 'github-source';
   const origin = () => 'http://127.0.0.1:4173';
-  const redirectUri = () => origin() + '/auth/github/callback';
+  const redirectUri = (provider = 'github') => origin() + '/auth/' + provider + '/callback';
   const database = {
     createOAuthState: (state, value) => states.set(state, value),
     getOAuthState: state => states.get(state),
@@ -92,4 +98,27 @@ test('GitHub asks the user to pick a provider account during either merge proof 
   const goodSource = providerState(begin(sourceStart, { username: source.username }));
   assert.match((await returnWith(goodSource)).location, /^\/app#merge-preview=/);
   assert.equal(data.users[source.username], source, 'proof never changes or merges either user');
+
+  target.role = 'app_owner';
+  source.oauthAccounts.push({ provider: 'google', id: 'google-source' });
+  chosenIdentity = 'github-target';
+  const ownerProof = providerState(begin(targetStart));
+  assert.equal((await returnWith(ownerProof)).location, '/app#merge-target-verified');
+  const googleSource = () => {
+    const url = new URL(begin(sourceStart, { username: source.username, provider: 'google' }).body.authorizeUrl);
+    assert.equal(url.origin + url.pathname, 'https://accounts.google.com/o/oauth2/v2/auth');
+    assert.equal(url.searchParams.get('prompt'), 'select_account');
+    assert.equal(url.searchParams.get('redirect_uri'), redirectUri('google'));
+    return url.searchParams.get('state');
+  };
+  const googleCallback = (state, overrides = {}) => returnWith(state, { params: { provider: 'google' }, ...overrides });
+  chosenIdentity = 'different-google';
+  assert.equal((await googleCallback(googleSource())).location, '/app#merge-error=source-proof-failed');
+  chosenIdentity = 'google-source';
+  assert.equal((await googleCallback(googleSource(), { headers: { cookie: 'mc_session=different_session' } })).statusCode, 401);
+  const verified = await googleCallback(googleSource());
+  assert.match(verified.location, /^\/app#merge-preview=/);
+  assert.equal(Object.values(data.mergePreviews).at(-1).summary.ownerDestination, true);
+  assert.equal(Object.values(data.mergePreviews).at(-1).summary.counts.linkedIdentities, 0);
+  assert.equal(data.users[source.username], source);
 });
