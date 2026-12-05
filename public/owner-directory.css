@@ -12,3 +12,11 @@
 .mcOwnerDirectory li > div { display:grid; gap:3px }
 .mcOwnerDirectoryAvatar { display:grid; place-items:center; width:36px; height:36px; border-radius:50%; background:var(--hover); font-size:.8rem; font-weight:750 }
 .mcOwnerDirectoryTitle { font-size:.83rem; color:var(--blue) }
+.mcOwnerDirectory .mcOwnerMemberEditor { grid-column:1/-1; min-width:0; gap:8px; margin:4px 0 0 }
+.mcOwnerMemberEditor fieldset { display:grid; min-width:0; gap:7px; border:1px solid var(--line); border-radius:8px }
+.mcOwnerMemberEditor label:not([hidden]) { display:grid; gap:4px }
+.mcOwnerMemberEditor [hidden] { display:none !important }
+.mcOwnerMemberEditor :is(input,select) { width:100%; min-width:0 }
+.mcOwnerDirectoryManage { justify-self:start }
+.mcOwnerDirectoryBan, .mcOwnerMemberEditor [data-editor-error] { color:var(--danger,#d7384f) }
+.mcOwnerMemberEditor [data-editor-error]:empty, .mcOwnerDirectory [data-directory-notice]:empty { display:none }

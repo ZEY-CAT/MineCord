@@ -1496,6 +1496,71 @@ test('admin ban commands enforce authorization, bans, temp bans, and unbans', { 
   }
 });
 
+test('owner member controls protect access, preserve identity, and persist profile and ban changes', { timeout: 60000 }, async () => {
+  const port = await availablePort();
+  let running = await startServer(port);
+  const origin = running.origin;
+  try {
+    const ownerCookie = await createAccount(origin, 'DirectoryOwner');
+    const memberCookie = await createAccount(origin, 'DirectoryMember');
+    const adminCookie = await createAccount(origin, 'DirectoryAdmin');
+    const owner = (await httpJson(origin, '/api/auth/me', { cookie: ownerCookie })).json.user;
+    const member = (await httpJson(origin, '/api/auth/me', { cookie: memberCookie })).json.user;
+    await stopServer(running.child);
+    running = await startServer(port, owner.id);
+    const write = (pathname, cookie, method, body) => httpJson(origin, pathname, { cookie, method, body });
+    const setRole = username => write('/api/admin/users/' + username + '/role', ownerCookie, 'POST', { role: 'administrator' });
+    const profilePath = '/api/admin/users/DirectoryMember/profile';
+    const edit = (cookie, body) => write(profilePath, cookie, 'PATCH', body);
+    const directory = async () => (await httpJson(origin, '/api/admin/users?view=directory', { cookie: ownerCookie })).json.users
+      .find(user => user.username === 'DirectoryMember');
+    assert.equal((await setRole('DirectoryAdmin')).response.status, 200);
+    assert.equal((await edit(memberCookie, { displayName: 'Forbidden' })).response.status, 403);
+    assert.equal((await edit(adminCookie, { avatar: '' })).response.status, 403);
+    assert.equal((await edit(undefined, { avatar: '' })).response.status, 401);
+    const foreign = await fetch(origin + profilePath, {
+      method: 'PATCH', headers: { Cookie: ownerCookie, Origin: 'https://unrelated.example', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ displayName: 'Forbidden' })
+    });
+    assert.equal(foreign.status, 403);
+    assert.equal((await write('/api/admin/users/DirectoryOwner/profile', ownerCookie, 'PATCH', { displayName: 'Owner test' })).response.status, 400);
+    for (const body of [
+      {}, { role: 'administrator' }, { username: 'DifferentMember' }, { displayName: '' }, { displayName: 'a'.repeat(33) },
+      { avatar: 'http://cdn.example/photo.png' }, { avatar: 'https://test:secret@cdn.example/photo.png' }, { avatar: {} }
+    ]) assert.equal((await edit(ownerCookie, body)).response.status, 400);
+    const avatar = 'https://cdn.example/photo.png';
+    const updated = await edit(ownerCookie, { displayName: 'Test Builder', avatar });
+    assert.equal(updated.response.status, 200);
+    assert.equal(updated.json.user.displayName, 'Test Builder');
+    assert.equal((await setRole('DirectoryMember')).response.status, 200);
+    const updatedMe = (await httpJson(origin, '/api/auth/me', { cookie: memberCookie })).json.user;
+    assert.equal(updatedMe.id, member.id);
+    assert.equal(updatedMe.username, 'DirectoryMember');
+    assert.equal(updatedMe.avatar, avatar);
+    assert.equal(updatedMe.role, 'administrator');
+    assert.equal((await write('/api/admin/users/DirectoryMember/role', ownerCookie, 'POST', { role: 'member' })).response.status, 200);
+    const banned = await write('/api/admin/bans', ownerCookie, 'POST', {
+      username: 'DirectoryMember', permanent: true, reason: 'Sample moderation reason'
+    });
+    assert.equal(banned.response.status, 200);
+    assert.equal((await httpJson(origin, '/api/auth/me', { cookie: memberCookie })).response.status, 401);
+    assert.deepEqual(await directory(), {
+      username: 'DirectoryMember', displayName: 'Test Builder', role: 'member', roleLabel: 'Member', title: null, banned: true
+    });
+    await stopServer(running.child);
+    running = await startServer(port, owner.id);
+    assert.equal((await directory()).banned, true);
+    assert.equal((await write('/api/admin/bans/DirectoryMember', ownerCookie, 'DELETE')).response.status, 200);
+    assert.equal((await directory()).banned, false);
+    const verifiedCookie = await loginAccount(origin, 'DirectoryMember');
+    assert.equal((await httpJson(origin, '/api/auth/me', { cookie: verifiedCookie })).json.user.avatar, avatar);
+    assert.equal((await edit(ownerCookie, { avatar: '' })).response.status, 200);
+    assert.equal((await httpJson(origin, '/api/auth/me', { cookie: verifiedCookie })).json.user.avatar, '');
+  } finally {
+    await stopServer(running.child);
+  }
+});
+
 test('security headers are set on app and API responses', { timeout: 30000 }, async () => {
   const port = await availablePort();
   const running = await startServer(port);

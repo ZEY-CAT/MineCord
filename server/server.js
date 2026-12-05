@@ -154,6 +154,14 @@ function pub(u,viewer=u.username){return {id:u.id,username:u.username,displayNam
 function send(ws,o){if(ws&&ws.readyState===1)ws.send(JSON.stringify(o))} function toUser(name,o){for(const [ws,u] of clients)if(u===name)send(ws,o)} function disconnectUser(name,reason='Account unavailable.'){for(const [ws,u] of clients)if(u===name)try{ws.close(1008,reason)}catch{}}
 function onlineFor(username){return [...new Set(clients.values())].filter(subject=>subject===username||(isAcceptedFriend(username,subject)&&presenceFor(subject)!=='offline'))}
 function visibleProfilesFor(username){const names=new Set([username,...clients.values()]);for(const friendship of Object.values(data.friends||{}))if(friendship.status==='accepted'&&(friendship.a===username||friendship.b===username)){names.add(friendship.a);names.add(friendship.b)}return Object.fromEntries([...names].filter(name=>data.users[name]&&(name===username||isAcceptedFriend(username,name))).map(name=>[name,pub(data.users[name],username)]))}
+function notifyAccountChange(subject){
+  toUser(subject.username,{type:'profile',me:pub(subject)});
+  for(const [client,viewer] of clients){
+    if(viewer!==subject.username&&isAcceptedFriend(viewer,subject.username)){
+      send(client,{type:'friend_profile',user:pub(subject,viewer)});
+    }
+  }
+}
 function broadcastPresence(){for(const [client,username] of clients)send(client,{type:'presence',online:onlineFor(username),members:visibleProfilesFor(username)})}
 const BUILT_PUBLIC=process.env.MINECORD_PUBLIC_DIR?path.resolve(process.env.MINECORD_PUBLIC_DIR):path.join(__dirname,'../dist/web');
 const PUBLIC=fs.existsSync(path.join(BUILT_PUBLIC,'index.html'))?BUILT_PUBLIC:path.join(__dirname,'../public');
@@ -319,7 +327,7 @@ function loginRateLimited(key){const entry=loginAttempts.get(key);if(!entry)retu
 function recordLoginFailure(key){const now=Date.now(),entry=loginAttempts.get(key);if(!entry||entry.resetAt<=now)loginAttempts.set(key,{count:1,resetAt:now+LOGIN_WINDOW_MS});else entry.count++}
 function clearLoginFailures(key){loginAttempts.delete(key)}
 setInterval(()=>{const now=Date.now();for(const [key,entry] of loginAttempts)if(entry.resetAt<=now)loginAttempts.delete(key)},60*1000).unref();
-accountLinks.accountLinkRoutes(app,{data,save,authUser,requireAuth,setSession,appUrl:APP_URL,ownerUserId:APP_OWNER_USER_ID,createId:id,originAllowed,oauthOrigin,oauthRedirectUri,oauthRedirectUriForState,database,activeBan:user=>bans.activeBan(data,user),banMessage:bans.banMessage,bindBrowserToOAuthState:oauthStateCookie.bindBrowserToOAuthState,hasBrowserOAuthState:oauthStateCookie.hasBrowserOAuthState,clearBrowserOAuthState:oauthStateCookie.clearBrowserOAuthState});
+accountLinks.accountLinkRoutes(app,{data,save,authUser,requireAuth,setSession,appUrl:APP_URL,ownerUserId:APP_OWNER_USER_ID,createId:id,cleanAvatar,notifyAccountChange,originAllowed,oauthOrigin,oauthRedirectUri,oauthRedirectUriForState,database,activeBan:user=>bans.activeBan(data,user),banMessage:bans.banMessage,bindBrowserToOAuthState:oauthStateCookie.bindBrowserToOAuthState,hasBrowserOAuthState:oauthStateCookie.hasBrowserOAuthState,clearBrowserOAuthState:oauthStateCookie.clearBrowserOAuthState});
 accountMerge.ensureMergeState(data);
 shopModule.initializeShop(data);
 companionPreferenceRoutes(app,{data,save,requireAuth,originAllowed,companionCosmetics:shopModule.companionCosmetics,onError:()=>console.warn('[companion] Could not persist companion preferences.')});

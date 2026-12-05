@@ -61,6 +61,7 @@ function accountLinkRoutes(app, context) {
   const { data, save, authUser, requireAuth, setSession, appUrl, ownerUserId, originAllowed, oauthOrigin, oauthRedirectUri } = context;
   const { ASSIGNABLE_ROLES, can, ROLE_LABELS } = require('./roles');
   const ownerFor = user => Boolean(ownerUserId && user?.id === ownerUserId);
+  const findAccount = username => require('./bans').findUser(data, username);
   const publicAccount = user => ({
     username: user.username,
     displayName: user.displayName,
@@ -128,9 +129,51 @@ function accountLinkRoutes(app, context) {
     if (!ownerUserId || !can(req.minecordUser, 'manage_roles', ownerUserId)) return res.status(403).json({ error: 'App Owner access is required.' });
     const directoryView = req.query?.view === 'directory';
     const users = Object.values(data.users).map(user => directoryView
-      ? { ...publicAccount(user), title: require('./shop').equippedTitle(data, user.id) }
+      ? { ...publicAccount(user), title: require('./shop').equippedTitle(data, user.id), banned: Boolean(context.activeBan(user)) }
       : publicAccount(user));
     res.json({ users: users.sort((a, b) => a.username.localeCompare(b.username)) });
+  });
+
+  app.patch('/api/admin/users/:username/profile', requireAuth, (req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!originAllowed(req)) return res.status(403).json({ error: 'Request origin is not allowed.' });
+    if (!ownerUserId || !can(req.minecordUser, 'manage_roles', ownerUserId)) return res.status(403).json({ error: 'App Owner access is required.' });
+    const target = findAccount(req.params.username);
+    if (!target) return res.status(404).json({ error: 'MINECORD account not found.' });
+    if (ownerFor(target)) return res.status(400).json({ error: 'Edit your own profile in Profile settings.' });
+    const body = req.body;
+    if (!body || Array.isArray(body) || typeof body !== 'object' || !Object.keys(body).length ||
+        Object.keys(body).some(key => key !== 'displayName' && key !== 'avatar')) {
+      return res.status(400).json({ error: 'Only display name and profile picture can be edited here.' });
+    }
+    const previous = { displayName: target.displayName, avatar: target.avatar };
+    let displayName = previous.displayName;
+    let avatar = previous.avatar;
+    if (Object.hasOwn(body, 'displayName')) {
+      displayName = typeof body.displayName === 'string' ? body.displayName.trim() : '';
+      if (!displayName || displayName.length > 32 || /[\x00-\x1f\x7f]/.test(displayName)) {
+        return res.status(400).json({ error: 'Enter a display name of 1–32 characters.' });
+      }
+    }
+    if (Object.hasOwn(body, 'avatar')) {
+      avatar = typeof body.avatar === 'string' && body.avatar.length <= 500
+        ? context.cleanAvatar(body.avatar) : null;
+      if (avatar === null || avatar.length > 500) {
+        return res.status(400).json({ error: 'Use an HTTPS image URL without embedded credentials, or remove the picture.' });
+      }
+    }
+    if (displayName === previous.displayName && avatar === previous.avatar) {
+      return res.json({ user: publicAccount(target), changed: false });
+    }
+    Object.assign(target, { displayName, avatar });
+    try {
+      save();
+    } catch {
+      Object.assign(target, previous);
+      return res.status(503).json({ error: 'The profile could not be saved. Try again.' });
+    }
+    context.notifyAccountChange(target);
+    res.json({ user: publicAccount(target), changed: true });
   });
 
   app.get('/api/admin/roles/audit', requireAuth, (req, res) => {
@@ -152,12 +195,12 @@ function accountLinkRoutes(app, context) {
     if (!can(req.minecordUser, 'manage_roles', ownerUserId)) return res.status(403).json({ error: 'App Owner access is required.' });
     const role = req.body?.role;
     if (!ASSIGNABLE_ROLES.has(role)) return res.status(400).json({ error: 'That account role cannot be assigned through this endpoint.' });
-    const username = req.params.username.toLowerCase();
-    const user = Object.values(data.users).find(candidate => candidate.username.toLowerCase() === username);
+    const user = findAccount(req.params.username);
     if (!user) return res.status(404).json({ error: 'MINECORD account not found.' });
     if (ownerFor(user)) return res.status(400).json({ error: 'The configured App Owner role cannot be changed here.' });
     const previousRole = user.role || 'member';
     if (previousRole === role) return res.json({ user: publicAccount(user), changed: false });
+    const previousOnboarding = user.onboardingCompletedAt;
     user.role = role;
     if (role === 'member') user.onboardingCompletedAt ||= Date.now();
     data.roleAudit ||= [];
@@ -169,7 +212,15 @@ function accountLinkRoutes(app, context) {
       newRole: role,
       createdAt: Date.now()
     });
-    save();
+    try {
+      save();
+    } catch {
+      user.role = previousRole;
+      user.onboardingCompletedAt = previousOnboarding;
+      data.roleAudit.pop();
+      return res.status(503).json({ error: 'The role could not be saved. Try again.' });
+    }
+    context.notifyAccountChange(user);
     res.json({ user: publicAccount(user), changed: true });
   });
 
