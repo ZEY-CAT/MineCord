@@ -11,7 +11,7 @@
     <label class="row" style="align-items:flex-start"><input type="checkbox" id="mcDisableNonFriendDMs" checked disabled>
       <span>Disable DMs from non-friends</span>
     </label>
-    <p class="muted">On by default. Turn this off to let someone sharing a server with you start a DM without a friend request. You can reply while you share a server. Turning this on again stops new shared-server DMs to you. Friend DMs are unaffected unless you block someone.</p>
+    <p class="muted">On by default. Turn this off to let someone sharing a server with you start a DM without a friend request. You can reply while you share a server. Turning this on again stops new shared-server DMs to you. Friend DMs are unaffected unless you block someone. The App Owner’s trusted-contact permissions are managed separately.</p>
     <label class="row" style="align-items:flex-start"><input type="checkbox" id="mcDisableIncomingFriends" disabled>
       <span>Disable incoming friend requests</span>
     </label>
@@ -142,6 +142,13 @@
   };
   new MutationObserver(observeModal).observe(modal, { attributes: true, attributeFilter: ['class'] });
   observeModal();
+  // OAuth return may open Settings before the socket reports the signed-in account.
+  const previousHandle = window.handle;
+  window.handle = function (event) {
+    const result = previousHandle.call(this, event);
+    if (event?.type === 'ready' && wasOpen && me?.id && me.id !== account) void loadPrivacy();
+    return result;
+  };
 
   const openKnownDM = openDM;
   let openRequest = 0;
