@@ -956,10 +956,17 @@ test('call to offline user is rejected', { timeout: 30000 }, async () => {
     
     // Make them friends
     await sendAndWait(aliceSocket, { type: 'friend_request', to: 'bob_offline' }, m => m.type === 'friend_status' && m.status === 'pending');
-    await sendAndWait(bobSocket, { type: 'friend_accept', with: 'alice_offline' }, m => m.type === 'friend_status' && m.status === 'accepted');
-    
-    // Bob disconnects
-    await closeSocket(bobSocket);
+    await Promise.all([
+      waitFor(aliceSocket, m => m.type === 'presence' && m.online.includes('bob_offline')),
+      sendAndWait(bobSocket, { type: 'friend_accept', with: 'alice_offline' }, m => m.type === 'friend_status' && m.status === 'accepted')
+    ]);
+
+    // A client-side close can complete before the server removes the socket.
+    // Wait for Alice to see the server's actual presence transition.
+    await Promise.all([
+      waitFor(aliceSocket, m => m.type === 'presence' && !m.online.includes('bob_offline')),
+      closeSocket(bobSocket)
+    ]);
     bobSocket = null;
     
     // Alice tries to call Bob (should fail because offline)
