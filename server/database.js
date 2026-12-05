@@ -175,18 +175,62 @@ function run(sql, ...values) {
 
 let lastSavedState;
 
+function assertFreshSnapshot() {
+  if (!postgres) return;
+  const currentState = db.prepare('SELECT value FROM app_state WHERE id = 1').get()?.value;
+  if (currentState !== lastSavedState) {
+    // A rolling deployment must never replace newer state with an older copy.
+    setImmediate(() => process.exit(1));
+    throw new Error('MineCord state changed in another process. Restarting to reload it.');
+  }
+}
+
+function persistChatMutation(state, project) {
+  const serialized = JSON.stringify(state);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    assertFreshSnapshot();
+    project?.();
+    run('INSERT INTO app_state(id, value) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET value = excluded.value', serialized);
+    db.exec('COMMIT');
+    if (postgres) lastSavedState = serialized;
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* Keep the original failure. */ }
+    throw error;
+  }
+}
+
+function appendChatMessage(state, scope, item) {
+  persistChatMutation(state, () => {
+    // Group DMs are snapshot-only, matching the existing full-state writer.
+    if (scope.startsWith('gdm:')) return;
+    const sender = state.users[item.from]?.id;
+    let serverId = null, channelId = null, conversationId = null;
+    if (scope.startsWith('dm:')) {
+      conversationId = scope;
+      const [first, second] = scope.slice(3).split('::');
+      const a = state.users[first]?.id, b = state.users[second]?.id;
+      if (!a || !b || a === b) throw new Error('Invalid DM participants for persistence.');
+      run('INSERT INTO conversations(id, created_at) VALUES(?, ?) ON CONFLICT DO NOTHING', scope, item.at);
+      run('INSERT INTO conversation_members(conversation_id, user_id) VALUES(?, ?), (?, ?) ON CONFLICT DO NOTHING', scope, a, scope, b);
+    } else {
+      const separator = scope.indexOf(':');
+      serverId = scope.slice(0, separator);
+      channelId = scope.slice(separator + 1);
+    }
+    run('INSERT INTO messages(id, sender_id, server_id, channel_id, conversation_id, text, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)',
+      item.id, sender, serverId, channelId, conversationId, item.text, item.at);
+  });
+}
+
+function saveChatCursor(state) {
+  persistChatMutation(state);
+}
+
 function writeState(state, options = {}) {
   db.exec('BEGIN IMMEDIATE');
   try {
-    if (postgres) {
-      const currentState = db.prepare('SELECT value FROM app_state WHERE id = 1').get()?.value;
-      if (currentState !== lastSavedState) {
-        // A rolling deployment can overlap with the previous process. A stale
-        // process must reload instead of replacing a newer persisted snapshot.
-        setImmediate(() => process.exit(1));
-        throw new Error('MineCord state changed in another process. Restarting to reload it.');
-      }
-    }
+    assertFreshSnapshot();
     const serialized = JSON.stringify(state);
     run('INSERT INTO app_state(id, value) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET value = excluded.value', serialized);
     const stateTables = ['messages', 'conversation_members', 'conversations', 'channels', 'server_members', 'invites', 'friends', 'oauth_identities', 'game_activity', 'role_audit', 'shop_transactions', 'shop_inventory', 'shop_wallets', 'account_merge_audit', 'game_servers', 'game_accounts', 'eaglercraft_links', 'servers'];
@@ -639,4 +683,4 @@ function saveMeteredTurnCredential(userId, credential) {
   credential.createdAt, credential.expiresAt);
 }
 
-module.exports = { loadState, writeState, createSession, findSession, deleteSession, deleteSessionsForUser, pruneSessions, createOAuthState, getOAuthState, consumeOAuthState, createNativeAuthHandoff, consumeNativeAuthHandoff, createActivityPairing, claimActivityPairing, findActivityConnector, hasActivityConnector, revokeActivityToken, revokeActivityConnector, findMeteredTurnCredential, saveMeteredTurnCredential };
+module.exports = { loadState, writeState, appendChatMessage, saveChatCursor, createSession, findSession, deleteSession, deleteSessionsForUser, pruneSessions, createOAuthState, getOAuthState, consumeOAuthState, createNativeAuthHandoff, consumeNativeAuthHandoff, createActivityPairing, claimActivityPairing, findActivityConnector, hasActivityConnector, revokeActivityToken, revokeActivityConnector, findMeteredTurnCredential, saveMeteredTurnCredential };

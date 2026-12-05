@@ -1004,6 +1004,42 @@ const petWave=require('./pet-waves').createPetWaves({
  canonicalUsername,isAcceptedFriend,notify:toUser
 });
 const CHAT_SEND_TYPES=new Set(['message','dm','group_dm_message']);
+function persistChatSend(socket, message, scope, item) {
+ const existing=data.messages[scope];
+ const items=existing||(data.messages[scope]=[]);
+ items.push(item);
+ try {
+  database.appendChatMessage(data,scope,item);
+  databaseObservation={ok:true,time:Date.now()};
+  messageCache.clear();
+ } catch {
+  items.pop();
+  if(!existing)delete data.messages[scope];
+  databaseObservation={ok:false,time:Date.now()};
+  sendChatResult(socket,message,'Could not confirm this message was saved. Check the chat before resending.');
+  return false;
+ }
+ sendChatResult(socket,message);
+ return true;
+}
+
+function persistReadCursor(reads, username, scope, cursor) {
+ if(!cursor||reads[username]?.[scope]===cursor)return true;
+ const existing=reads[username], cursors=existing||(reads[username]={});
+ const previous=cursors[scope];
+ cursors[scope]=cursor;
+ try {
+  database.saveChatCursor(data);
+  databaseObservation={ok:true,time:Date.now()};
+  return true;
+ } catch {
+  if(previous===undefined)delete cursors[scope];else cursors[scope]=previous;
+  if(!existing)delete reads[username];
+  databaseObservation={ok:false,time:Date.now()};
+  return false;
+ }
+}
+
 function sendChatResult(socket,message,error,code){
  const clientMessageId=message.clientMessageId;
  if(CHAT_SEND_TYPES.has(message.type)&&typeof clientMessageId==='string'&&/^[1-9][0-9]{0,14}$/.test(clientMessageId)){
@@ -1080,14 +1116,14 @@ if(m.type==='edit_message'){
 }
 if(m.type==='delete_message'){const scope=clean(m.scope,120),messageId=clean(m.messageId,80),access=channelForUser(username,scope,'text');if(!access)return send(ws,{type:'error',message:'Channel not found.'});if(!canServer(username,access.server,'manageMessages'))return send(ws,{type:'error',message:'You need the Manage Messages permission to delete messages.'});const messages=data.messages[scope]||[],index=messages.findIndex(message=>message.id===messageId);if(index<0)return send(ws,{type:'error',message:'Message not found.'});messages.splice(index,1);save();toServerMembers(access.server.id,{type:'message_deleted',scope,messageId});return}
 if(m.type==='history'){const scope=clean(m.scope,120);if(!channelForUser(username,scope))return send(ws,{type:'error',message:'You do not have access to that channel.'});return send(ws,{type:'history',scope,messages:decorateMessages(data.messages[scope]||[])})}
-if(m.type==='message'){const scope=clean(m.scope,120),text=clean(m.text,2000);if(!scope||!text)return sendChatResult(ws,m,'Choose a text channel and enter a message.');if(!channelForUser(username,scope,'text'))return sendChatResult(ws,m,'You do not have permission to post in that channel.');const item={id:id('msg'),from:username,text,at:Date.now(),role:me.role||roles.ROLES.MEMBER};data.messages[scope]??=[];data.messages[scope].push(item);save();sendChatResult(ws,m);const serverId=scope.slice(0,scope.indexOf(':'));trusted.ping(me,data.servers.find(server=>server.id===serverId),text);return toServerMembers(serverId,{type:'message',scope,item})}
+if(m.type==='message'){const scope=clean(m.scope,120),text=clean(m.text,2000);if(!scope||!text)return sendChatResult(ws,m,'Choose a text channel and enter a message.');if(!channelForUser(username,scope,'text'))return sendChatResult(ws,m,'You do not have permission to post in that channel.');const item={id:id('msg'),from:username,text,at:Date.now(),role:me.role||roles.ROLES.MEMBER};if(!persistChatSend(ws,m,scope,item))return;const serverId=scope.slice(0,scope.indexOf(':'));trusted.ping(me,data.servers.find(server=>server.id===serverId),text);return toServerMembers(serverId,{type:'message',scope,item})}
 if(m.type==='dm_history'){const other=canonicalUsername(m.username);if(!other||!canAccessDM(username,other))return send(ws,{type:'error',message:'Direct messages are available to accepted friends and existing conversation participants.'});const s='dm:'+pair(username,other);return send(ws,{type:'dm_history',username:other,messages:decorateMessages(data.messages[s]||[])})}
-if(m.type==='dm_read'){const other=canonicalUsername(m.username);if(!other||!canAccessDM(username,other))return;const conversation='dm:'+pair(username,other),messages=data.messages[conversation]||[],cursor=messages[messages.length-1]?.id;if(cursor){data.dmRead[username]??={};data.dmRead[username][conversation]=cursor;save()}toUser(username,{type:'dm_unread',username:other,count:0});return}
-if(m.type==='dm'){const to=canonicalUsername(m.to),text=clean(m.text,2000);if(!to||!data.users[to]||to===username||!text)return sendChatResult(ws,m,'That account could not be found or the message was empty.');if(!isAcceptedFriend(username,to)&&!trusted.canDM(username,to))return sendChatResult(ws,m,'You can message accepted friends only unless this account allows your DMs.');const s='dm:'+pair(username,to),item={id:id('dm'),from:username,to,text,at:Date.now(),role:me.role||roles.ROLES.MEMBER};data.messages[s]??=[];data.messages[s].push(item);save();sendChatResult(ws,m);send(ws,{type:'dm',message:item});toUser(to,{type:'dm',message:item,unread:dmUnreadCount(to,username)});return}
+if(m.type==='dm_read'){const other=canonicalUsername(m.username);if(!other||!canAccessDM(username,other))return;const conversation='dm:'+pair(username,other),messages=data.messages[conversation]||[],cursor=messages[messages.length-1]?.id;if(!persistReadCursor(data.dmRead,username,conversation,cursor))return;toUser(username,{type:'dm_unread',username:other,count:0});return}
+if(m.type==='dm'){const to=canonicalUsername(m.to),text=clean(m.text,2000);if(!to||!data.users[to]||to===username||!text)return sendChatResult(ws,m,'That account could not be found or the message was empty.');if(!isAcceptedFriend(username,to)&&!trusted.canDM(username,to))return sendChatResult(ws,m,'You can message accepted friends only unless this account allows your DMs.');const s='dm:'+pair(username,to),item={id:id('dm'),from:username,to,text,at:Date.now(),role:me.role||roles.ROLES.MEMBER};if(!persistChatSend(ws,m,s,item))return;send(ws,{type:'dm',message:item});toUser(to,{type:'dm',message:item,unread:dmUnreadCount(to,username)});return}
 if(m.type==='group_dm_create'){const requested=[...new Set((Array.isArray(m.members)?m.members:[]).map(value=>clean(value,32)).filter(Boolean))];const others=requested.filter(name=>name!==username&&data.users[name]&&isAcceptedFriend(username,name));if(others.length<2)return send(ws,{type:'error',message:'Choose at least two accepted friends for a group conversation.'});const members=[username,...others].slice(0,10),defaultName=others.map(name=>data.users[name]?.displayName||name).slice(0,3).join(', ')+(others.length>3?` +${others.length-3}`:'');const group={id:id('gdm'),name:clean(m.name,40)||defaultName,owner:username,members,createdAt:Date.now()};data.groupDms[group.id]=group;save();for(const member of members)toUser(member,{type:'group_dm_created',group});return}
 if(m.type==='group_dm_history'){const group=groupForUser(username,m.groupId);if(!group)return send(ws,{type:'error',message:'Group conversation not found.'});return send(ws,{type:'group_dm_history',group,messages:decorateMessages(data.messages['gdm:'+group.id]||[])})}
-if(m.type==='group_dm_message'){const group=groupForUser(username,m.groupId),text=clean(m.text,2000);if(!group)return sendChatResult(ws,m,'Group conversation not found.');if(!text)return sendChatResult(ws,m,'Enter a message.');const conversation='gdm:'+group.id,item={id:id('gdmmsg'),from:username,text,at:Date.now(),role:me.role||roles.ROLES.MEMBER};data.messages[conversation]??=[];data.messages[conversation].push(item);save();sendChatResult(ws,m);for(const member of group.members)toUser(member,{type:'group_dm_message',groupId:group.id,group,message:item,unread:member===username?0:groupUnreadCount(member,group.id)});return}
-if(m.type==='group_dm_read'){const group=groupForUser(username,m.groupId);if(!group)return;const conversation='gdm:'+group.id,messages=data.messages[conversation]||[],cursor=messages[messages.length-1]?.id;if(cursor){data.groupRead[username]??={};data.groupRead[username][conversation]=cursor;save()}toUser(username,{type:'group_dm_unread',groupId:group.id,count:0});return}
+if(m.type==='group_dm_message'){const group=groupForUser(username,m.groupId),text=clean(m.text,2000);if(!group)return sendChatResult(ws,m,'Group conversation not found.');if(!text)return sendChatResult(ws,m,'Enter a message.');const conversation='gdm:'+group.id,item={id:id('gdmmsg'),from:username,text,at:Date.now(),role:me.role||roles.ROLES.MEMBER};if(!persistChatSend(ws,m,conversation,item))return;for(const member of group.members)toUser(member,{type:'group_dm_message',groupId:group.id,group,message:item,unread:member===username?0:groupUnreadCount(member,group.id)});return}
+if(m.type==='group_dm_read'){const group=groupForUser(username,m.groupId);if(!group)return;const conversation='gdm:'+group.id,messages=data.messages[conversation]||[],cursor=messages[messages.length-1]?.id;if(!persistReadCursor(data.groupRead,username,conversation,cursor))return;toUser(username,{type:'group_dm_unread',groupId:group.id,count:0});return}
 if(m.type==='group_dm_add'){const group=groupForUser(username,m.groupId);if(!group)return send(ws,{type:'error',message:'Group conversation not found.'});if(group.owner!==username)return send(ws,{type:'error',message:'Only the group owner can add members.'});const requested=[...new Set((Array.isArray(m.members)?m.members:[]).map(value=>clean(value,32)).filter(Boolean))];const added=requested.filter(name=>!group.members.includes(name)&&data.users[name]&&isAcceptedFriend(username,name));if(!added.length)return send(ws,{type:'error',message:'Choose at least one accepted friend who is not already in the group.'});if(group.members.length+added.length>10)return send(ws,{type:'error',message:'A group conversation can have at most 10 members.'});group.members.push(...added);save();for(const member of group.members)toUser(member,{type:'group_dm_updated',group,added});return}
 if(m.type==='group_dm_rename'){const group=groupForUser(username,m.groupId);if(!group)return send(ws,{type:'error',message:'Group conversation not found.'});if(group.owner!==username)return send(ws,{type:'error',message:'Only the group owner can rename this conversation.'});const name=clean(m.name,40);if(!name)return send(ws,{type:'error',message:'Group name cannot be empty.'});group.name=name;save();for(const member of group.members)toUser(member,{type:'group_dm_updated',group});return}
 if(m.type==='group_dm_leave'){const group=groupForUser(username,m.groupId);if(!group)return send(ws,{type:'error',message:'Group conversation not found.'});group.members=group.members.filter(member=>member!==username);if(!group.members.length){delete data.groupDms[group.id];delete data.messages['gdm:'+group.id];for(const reads of Object.values(data.groupRead||{}))delete reads['gdm:'+group.id];save();return send(ws,{type:'group_dm_left',groupId:group.id})}if(group.owner===username)group.owner=group.members[0];save();send(ws,{type:'group_dm_left',groupId:group.id});for(const member of group.members)toUser(member,{type:'group_dm_updated',group,removed:username});return}
