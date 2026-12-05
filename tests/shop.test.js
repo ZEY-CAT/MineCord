@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { equippedCosmetics, hasNitro, shopRoutes } = require('../server/shop');
 
-function fixture({ data = {}, persist = () => {}, canClaimFreeNitro, canOfferNitro } = {}) {
+function fixture({ data = {}, persist = () => {}, canClaimFreeNitro, canOfferNitro, canNitroPing } = {}) {
   const routes = new Map();
   let writes = 0;
   const published = [];
@@ -18,7 +18,7 @@ function fixture({ data = {}, persist = () => {}, canClaimFreeNitro, canOfferNit
     createId: () => 'transaction-' + data.shop.transactions.length,
     canUseShop: user => user.role !== 'new_member',
     hasUnlimitedCredits: user => user.role === "app_owner",
-    canClaimFreeNitro, canOfferNitro,
+    canClaimFreeNitro, canOfferNitro, canNitroPing,
     onCosmeticsChanged: user => published.push(user.id)
   });
   return {
@@ -208,4 +208,31 @@ test('removal after preview cannot turn a free claim into a paid purchase', () =
   assert.equal(response.statusCode, 409);
   assert.equal(f.data.shop.balances[nitroBuyer.id], 20_000);
   assert.equal(hasNitro(f.data, nitroBuyer.id), false);
+});
+
+test('a configured Nitro server offers paid membership even with owner ping disabled', () => {
+  const f = fixture({ canOfferNitro: () => true, canNitroPing: () => false });
+  const shop = f.run('GET', '', nitroBuyer).payload;
+  const item = shop.catalog.find(row => row.id === nitro.itemId);
+  assert.equal(shop.balance, 1_000);
+  assert.equal(item.price, 10_000);
+  assert.match(item.description, /5,000/);
+  assert.doesNotMatch(item.description, /ping/i);
+  assert.equal(f.run('POST', '/purchase', nitroBuyer, nitro).statusCode, 400);
+  assert.equal(f.data.shop.balances[nitroBuyer.id], 1_000);
+  assert.equal(hasNitro(f.data, nitroBuyer.id), false);
+  fundNitroBuyer(f, 10_000);
+  assert.equal(f.run('POST', '/purchase', nitroBuyer, nitro).payload.balance, 5_000);
+  assert.doesNotMatch(f.run('GET', '', nitroBuyer).payload.catalog.find(row => row.id === nitro.itemId).description, /ping/i);
+});
+
+test('owner ping alone cannot make an unconfigured Nitro server saleable', () => {
+  const f = fixture({ canOfferNitro: () => false, canNitroPing: () => true });
+  fundNitroBuyer(f, 10_000);
+  assert.equal(f.run('GET', '', nitroBuyer).payload.catalog.some(row => row.id === nitro.itemId), false);
+  assert.equal(f.run('POST', '/purchase', nitroBuyer, nitro).statusCode, 409);
+  assert.equal(hasNitro(f.data, nitroBuyer.id), false);
+  assert.equal(f.data.shop.balances[nitroBuyer.id], 10_000);
+  const configured = fixture({ canOfferNitro: () => true, canNitroPing: () => true });
+  assert.match(configured.run('GET', '', nitroBuyer).payload.catalog.find(row => row.id === nitro.itemId).description, /ping/i);
 });

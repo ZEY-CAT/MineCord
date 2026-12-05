@@ -3,7 +3,7 @@ const NITRO_PRICE = 10_000;
 const NITRO_REBATE = 5_000;
 
 const CATALOG = Object.freeze([
-  Object.freeze({ id: NITRO_ITEM_ID, category: 'Memberships', name: 'MineCord Nitro', description: 'Permanent Nitro name tag, Nitro server access, and the ability to ping Zayn. Get 5,000 MineCreds back once after purchase.', price: NITRO_PRICE, rebate: NITRO_REBATE, preview: 'linear-gradient(135deg,#8c35ab,#4c2db2)', slot: null }),
+  Object.freeze({ id: NITRO_ITEM_ID, category: 'Memberships', name: 'MineCord Nitro', description: 'Permanent Nitro name tag and Nitro server access. Get 5,000 MineCreds back once after purchase.', price: NITRO_PRICE, rebate: NITRO_REBATE, preview: 'linear-gradient(135deg,#8c35ab,#4c2db2)', slot: null }),
   { id: 'demo-decoration-aurora', category: 'Profile Decorations', name: 'Aurora Frame', description: 'A shimmering demo frame for your profile portrait.', price: 180, preview: 'linear-gradient(135deg,#4dd0e1,#5865f2,#d06bff)', slot: 'decoration' },
   { id: 'demo-decoration-ember', category: 'Profile Decorations', name: 'Ember Frame', description: 'A warm, ember-colored frame for your profile portrait and chat avatar.', price: 160, preview: 'linear-gradient(135deg,#ff9a52,#d83c63,#6e3dcc)', slot: 'decoration' },
   { id: 'demo-nameplate-neon', category: 'Nameplates', name: 'Neon Nameplate', description: 'A bright cyan accent behind your display name.', price: 120, preview: 'linear-gradient(90deg,#122f45,#14c9d6)', slot: 'nameplate' },
@@ -71,7 +71,7 @@ function companionCosmetics(data, userId) {
   };
 }
 
-function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, canUseShop, hasUnlimitedCredits = () => false, canOfferNitro = () => true, canClaimFreeNitro = () => false, onCosmeticsChanged, onTitleChanged }) {
+function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, canUseShop, hasUnlimitedCredits = () => false, canOfferNitro = () => true, canNitroPing = () => false, canClaimFreeNitro = () => false, onCosmeticsChanged, onTitleChanged }) {
   initializeShop(data);
 
   function grantDemoCredits(user) {
@@ -117,14 +117,15 @@ function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, can
     }
     const freeClaim = canPurchase && !hasNitro(data, userId) && canClaimFreeNitro(req.minecordUser);
     const paidNitro = canOfferNitro();
+    const pingPerk = canNitroPing() ? ' Nitro members can also ping the app owner where permitted.' : '';
     res.set('Cache-Control', 'no-store').json({
       currency: DEMO_CURRENCY,
       balance: data.shop.balances[userId] || 0,
       unlimitedCredits: hasUnlimitedCredits(req.minecordUser),
       canPurchase,
       catalog: CATALOG.flatMap(item => item.id !== NITRO_ITEM_ID ? [item] : freeClaim
-        ? [{ ...item, freeClaim: true, price: 0, rebate: 0, description: 'Your account can claim a permanent Nitro name tag and Nitro server access for free.' }]
-        : paidNitro || hasNitro(data, userId) ? [item] : []),
+        ? [{ ...item, freeClaim: true, price: 0, rebate: 0, description: 'Your account can claim a permanent Nitro name tag and Nitro server access for free.' + pingPerk }]
+        : paidNitro || hasNitro(data, userId) ? [{ ...item, description: item.description + pingPerk }] : []),
       inventory: inventoryFor(userId),
       transactions: data.shop.transactions.filter(entry => entry.userId === userId).slice(-100).reverse()
     });
