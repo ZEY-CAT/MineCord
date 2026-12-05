@@ -7,6 +7,7 @@ import 'minecord_presence.dart';
 import 'messaging_privacy.dart';
 import 'messaging_privacy_screen.dart';
 import 'notifications.dart';
+import 'pet_screen.dart';
 
 void main() => runApp(MineCordApp(api: HttpMineCordApi()));
 
@@ -103,6 +104,19 @@ class _MineCordAppState extends State<MineCordApp> {
             builder: (_) => MessagingPrivacyScreen(
               key: accountKey,
               api: api as MessagingPrivacyApi,
+            ),
+          ),
+        ),
+      );
+    } else if (section == 'pets' && transport != null) {
+      final client = transport!;
+      unawaited(
+        navigator.currentState?.push<void>(
+          MaterialPageRoute(
+            builder: (_) => PetScreen(
+              key: accountKey,
+              load: client.fetchCompanion,
+              save: client.updateCompanion,
             ),
           ),
         ),
@@ -479,6 +493,11 @@ class _MineCordAppState extends State<MineCordApp> {
                     tooltip: 'Account settings',
                     icon: const Icon(Icons.settings_outlined),
                     itemBuilder: (_) => [
+                      if (transport != null)
+                        const PopupMenuItem(
+                          value: 'pets',
+                          child: Text('Companion Pets'),
+                        ),
                       const PopupMenuItem(
                         value: 'privacy',
                         child: Text('Messaging privacy'),

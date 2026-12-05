@@ -109,6 +109,20 @@ void main() {
             'allowSharedServerDMs': allowNonFriends,
             'disableIncomingFriendRequests': true,
           });
+        } else if (path == '/api/companion/preferences') {
+          expect(request.headers.value('origin'), origin.origin);
+          final changed = request.method == 'PATCH';
+          if (changed) {
+            expect(jsonDecode(await utf8.decoder.bind(request).join()), {
+              'name': 'Misty',
+            });
+          } else {
+            expect(request.method, 'GET');
+          }
+          await _json(response, {
+            'preferences': changed ? {'name': 'Misty'} : null,
+            'cosmetics': {'ownedAccessories': []},
+          });
         } else if (path == '/api/calls/missed') {
           expect(request.method, 'GET');
           await _json(response, {
@@ -178,6 +192,22 @@ void main() {
     await Future.wait(sockets.map((socket) => socket.close()));
     await server.close(force: true);
   });
+
+  test(
+    'native pets use signed-in PATCH without replacing preferences',
+    () async {
+      final native = api as HttpMineCordApi;
+      await expectLater(
+        native.fetchCompanion(),
+        throwsA(isA<MineCordException>()),
+      );
+      await api.login('tester', 'fixture-password');
+      expect((await native.fetchCompanion())['preferences'], isNull);
+      expect((await native.updateCompanion({'name': 'Misty'}))['preferences'], {
+        'name': 'Misty',
+      });
+    },
+  );
 
   test(
     'native Inbox receives unsolicited events and server read acknowledgments',

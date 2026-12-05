@@ -278,6 +278,24 @@ final class HttpMineCordApi implements MineCordApi, MessagingPrivacyApi {
     }),
   );
 
+  Future<MineCordRecord> fetchCompanion() => _companion('GET');
+
+  Future<MineCordRecord> updateCompanion(MineCordRecord patch) =>
+      _companion('PATCH', patch);
+
+  Future<MineCordRecord> _companion(String method, [MineCordRecord? body]) =>
+      _enqueue(() async {
+        if (_sessionCookie == null) throw _signedOut;
+        final (status, response) = await _request(
+          method,
+          '/api/companion/preferences',
+          body: body,
+        );
+        if (status != HttpStatus.ok)
+          _fail(response, 'Could not sync your companion.');
+        return response;
+      });
+
   Future<List<MineCordRecord>> fetchMissedCalls() => _enqueue(() async {
     if (_sessionCookie == null) throw _signedOut;
     final (status, body) = await _request('GET', '/api/calls/missed');
