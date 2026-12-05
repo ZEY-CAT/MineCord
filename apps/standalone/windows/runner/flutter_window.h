@@ -6,6 +6,7 @@
 
 #include <memory>
 
+#include "desktop_companion.h"
 #include "system_tray.h"
 #include "win32_window.h"
 
@@ -24,6 +25,7 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  DesktopCompanion companion_;
   SystemTray system_tray_;
 
   // The project to run.

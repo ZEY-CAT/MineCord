@@ -5,6 +5,8 @@
 
 #include <shellapi.h>
 
+class DesktopCompanion;
+
 // Win32 notification-area integration. Owns no Flutter or session state.
 class SystemTray final {
  public:
@@ -13,7 +15,7 @@ class SystemTray final {
   SystemTray(const SystemTray&) = delete;
   SystemTray& operator=(const SystemTray&) = delete;
 
-  void Initialize(HWND window);
+  void Initialize(HWND window, DesktopCompanion* companion);
   void Shutdown();
   bool HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
 
@@ -30,6 +32,7 @@ class SystemTray final {
   void ToggleCloseToTray();
 
   HWND window_ = nullptr;
+  DesktopCompanion* companion_ = nullptr;
   UINT taskbar_created_message_ = 0;
   bool icon_added_ = false;
   bool icon_version_4_ = false;

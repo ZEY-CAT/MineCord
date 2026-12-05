@@ -4,6 +4,10 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
+namespace {
+constexpr UINT kRestorePetAfterMinimize = WM_APP + 0x82;
+}  // namespace
+
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
@@ -35,13 +39,14 @@ bool FlutterWindow::OnCreate() {
   // registered. The following call ensures a frame is pending to ensure the
   // window is shown. It is a no-op if the first frame hasn't completed yet.
   flutter_controller_->ForceRedraw();
-  system_tray_.Initialize(GetHandle());
+  system_tray_.Initialize(GetHandle(), &companion_);
 
   return true;
 }
 
 void FlutterWindow::OnDestroy() {
   system_tray_.Shutdown();
+  companion_.Shutdown();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -58,6 +63,14 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     return 0;
   }
 
+  if (message == kRestorePetAfterMinimize) {
+    companion_.RestoreAfterOwnerChange();
+    return 0;
+  }
+  if (message == WM_SIZE && wparam == SIZE_MINIMIZED && companion_.visible()) {
+    // Windows may hide owned popups when the owner minimizes.
+    PostMessageW(hwnd, kRestorePetAfterMinimize, 0, 0);
+  }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

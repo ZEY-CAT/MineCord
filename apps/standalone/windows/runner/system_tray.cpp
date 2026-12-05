@@ -2,6 +2,7 @@
 
 #include <windowsx.h>
 
+#include "desktop_companion.h"
 #include "resource.h"
 
 namespace {
@@ -11,6 +12,8 @@ constexpr UINT kTrayCallback = WM_APP + 0x81;
 constexpr UINT kShowCommand = 1;
 constexpr UINT kCloseToTrayCommand = 2;
 constexpr UINT kQuitCommand = 3;
+constexpr UINT kPetCommand = 4;
+constexpr UINT kPetClickThroughCommand = 5;
 constexpr wchar_t kPreferenceKey[] = L"Software\\MineCord\\Standalone\\Preferences";
 constexpr wchar_t kPreferenceName[] = L"CloseToTray";
 
@@ -33,9 +36,10 @@ bool SaveCloseToTray(bool enabled) {
 
 SystemTray::~SystemTray() { Shutdown(); }
 
-void SystemTray::Initialize(HWND window) {
+void SystemTray::Initialize(HWND window, DesktopCompanion* companion) {
   Shutdown();
   window_ = window;
+  companion_ = companion;
   if (!window_) {
     return;
   }
@@ -55,6 +59,7 @@ void SystemTray::Shutdown() {
     Shell_NotifyIconW(NIM_DELETE, &data);
   }
   window_ = nullptr;
+  companion_ = nullptr;
   icon_added_ = false;
   icon_version_4_ = false;
   taskbar_created_message_ = 0;
@@ -111,6 +116,7 @@ bool SystemTray::HideOnClose() {
     return false;
   }
   ShowWindow(window_, SW_HIDE);
+  if (companion_) companion_->RestoreAfterOwnerChange();
   return true;
 }
 
@@ -142,9 +148,19 @@ void SystemTray::OpenMenu(POINT point) {
     return;
   }
   const UINT flags = close_to_tray_ ? MF_STRING | MF_CHECKED : MF_STRING;
+  const UINT pet_flags = companion_ && companion_->visible()
+                             ? MF_STRING | MF_CHECKED : MF_STRING;
+  const UINT click_flags = !companion_ || !companion_->visible()
+                               ? MF_STRING | MF_GRAYED
+                               : companion_->click_through()
+                                     ? MF_STRING | MF_CHECKED : MF_STRING;
   const bool complete =
       AppendMenuW(menu, MF_STRING, kShowCommand, L"Show MineCord") &&
       AppendMenuW(menu, flags, kCloseToTrayCommand, L"Close window to tray") &&
+      (!companion_ ||
+       (AppendMenuW(menu, pet_flags, kPetCommand, L"Show desktop pet") &&
+        AppendMenuW(menu, click_flags, kPetClickThroughCommand,
+                    L"Desktop pet click-through"))) &&
       AppendMenuW(menu, MF_SEPARATOR, 0, nullptr) &&
       AppendMenuW(menu, MF_STRING, kQuitCommand, L"Quit MineCord");
   if (!complete) {
@@ -169,6 +185,17 @@ void SystemTray::OpenMenu(POINT point) {
     case kCloseToTrayCommand:
       ToggleCloseToTray();
       break;
+    case kPetCommand:
+      if (companion_ && companion_->visible()) {
+        companion_->Hide();
+      } else if (companion_ && !companion_->Show(window_)) {
+        MessageBoxW(window_, L"The desktop pet could not open on this desktop.",
+                    L"MineCord", MB_OK | MB_ICONWARNING);
+      }
+      break;
+    case kPetClickThroughCommand:
+      if (companion_) companion_->SetClickThrough(!companion_->click_through());
+      break;
     case kQuitCommand:
       quitting_ = true;  // Bypass close-to-tray for this explicit request.
       if (!PostMessageW(window_, WM_CLOSE, 0, 0)) {
@@ -186,8 +213,10 @@ void SystemTray::OpenMenu(POINT point) {
 
 bool SystemTray::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
   if (taskbar_created_message_ && message == taskbar_created_message_) {
-    if (!ConfirmIcon() && window_ && !IsWindowVisible(window_)) {
-      ShowWindowFromTray();
+    if (!ConfirmIcon()) {
+      // Do not strand a click-through popup if Explorer loses its controls.
+      if (companion_) companion_->Hide();
+      if (window_ && !IsWindowVisible(window_)) ShowWindowFromTray();
     }
     return true;
   }
