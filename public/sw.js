@@ -1,4 +1,4 @@
-const CACHE_NAME = 'minecord-shell-v32';
+const CACHE_NAME = 'minecord-shell-v33';
 const SHELL = ['/app', '/app-theme.css', '/app-workspace.css', '/app-workspace.js', '/feature-roadmap.css', '/feature-roadmap.js', '/tauri-activity.js', '/registered-games.js', '/registered-games.css', '/app-inbox-search.css', '/app-inbox-search.js', '/app-profile-actions.css', '/app-profile-actions.js', '/owner-directory.css', '/owner-directory.js', '/server-navigation.js', '/password-settings.js', '/manifest.json', '/calls.js', '/native-oauth.js', '/onboarding.js', '/mobile-layout.js', '/quests.js', '/quests.css', '/developer-bots.js', '/trusted-contacts.js', '/official-server.js', '/message-editing.js', '/chat-composer.js', '/companion.js', '/companion.css', '/companion.html', '/notifications.js', '/sw.js', '/edition.js', '/features.js', '/desktop-updater.js', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/minecord-icon.svg', '/icons/minecord-nitro.svg', '/icons/notification-badge.png'];
 
 self.addEventListener('install', event => {
