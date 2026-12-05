@@ -1,4 +1,13 @@
 (() => {
+  function openServer(id) {
+    if (typeof servers !== 'undefined' && servers.some(server => server.id === id) && typeof selectServer === 'function') {
+      if (typeof closeDrawer === 'function') closeDrawer('side');
+      selectServer(id);
+      return;
+    }
+    location.assign('/app?server=' + encodeURIComponent(id));
+  }
+
   function setup(path, attribute, label) {
     const all = () => [...document.querySelectorAll(attribute)];
     let current = null, discovered = false, busy = false;
@@ -24,7 +33,7 @@
       if (!current || busy) return;
       const { server, canCreate } = current;
       if (server?.joined) {
-        location.assign('/app?server=' + encodeURIComponent(server.id));
+        openServer(server.id);
         return;
       }
       if (!(server?.canJoin || canCreate)) return;
@@ -37,7 +46,7 @@
         });
         const result = await response.json();
         if (!response.ok || !result.server?.joined) throw new Error(result.error || 'The server could not be opened.');
-        location.assign('/app?server=' + encodeURIComponent(result.server.id));
+        openServer(result.server.id);
       } catch (error) {
         showAlert(error.message, label);
       } finally {

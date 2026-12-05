@@ -51,6 +51,7 @@
       location.replace('/invite/' + encodeURIComponent(invite));
       return;
     }
+    window.releaseMineCordSessionCheck?.();
     show('login', false);
     connect();
   }

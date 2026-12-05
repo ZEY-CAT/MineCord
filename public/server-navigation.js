@@ -14,11 +14,15 @@
     } catch { return ''; }
   }
 
+  function canDelete(server, username) {
+    return Boolean(username && server?.id && server.owner === username && !Object.hasOwn(officialIcons, server.id));
+  }
+
   function initials(name) {
     return (String(name || '').trim().split(/\s+/u).filter(Boolean).slice(0, 2)
       .map(part => [...part][0]).join('').toUpperCase() || 'MC').slice(0, 4);
   }
 
-  if (typeof module === 'object' && module.exports) module.exports = { iconSource, initials };
-  if (typeof window === 'object') window.MineCordServerNavigation = Object.freeze({ iconSource, initials });
+  if (typeof module === 'object' && module.exports) module.exports = { iconSource, initials, canDelete };
+  if (typeof window === 'object') window.MineCordServerNavigation = Object.freeze({ iconSource, initials, canDelete });
 })();

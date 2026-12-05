@@ -603,3 +603,6 @@ button:disabled { cursor: not-allowed; }
 .app .main .msg:hover, .app .main .msg:focus-within { background: #ffffff08; }
 .app .main .msg .bubble { padding: 3px 0 0; border: 0; background: transparent; }
 .app .main .msg .meta { min-width: 0; flex-wrap: wrap; gap: 6px; }
+
+.serverDeleteControls{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin:8px 0 14px;padding:10px;border:1px solid var(--line);border-radius:8px}
+.serverDeleteControls .danger{flex:none}

@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const { test } = require('node:test');
 
 const html = readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8').replace(/\r\n/g, '\n');
-const marker = '(async()=>{\n  show(\'login\',true);';
+const marker = '(async()=>{\n  // Check the existing session before offering sign-in.';
 const start = html.indexOf(marker);
 if (start < 0) throw new Error('Could not find MineCord authentication startup.');
 const endMarker = '\n})();';
@@ -27,7 +27,7 @@ test('login shows account and provider sign-in without redundant browser or copy
   assert.doesNotMatch(login, /Sign in with (?:browser|website)|Copy sign-in link/i);
 });
 
-async function runStartup({ search = '', authenticated = false, inviteResponse } = {}) {
+async function runStartup({ search = '', authenticated = false, inviteResponse, authStatus, nativeSignsIn = false } = {}) {
   const loginError = { textContent: '' };
   const shown = [];
   const alerts = [];
@@ -35,6 +35,7 @@ async function runStartup({ search = '', authenticated = false, inviteResponse }
   const historyUpdates = [];
   const requests = [];
   const oauthButtons = [{}, {}, {}];
+  let shownDuringAuth;
   const context = {
     URLSearchParams,
     encodeURIComponent,
@@ -44,7 +45,9 @@ async function runStartup({ search = '', authenticated = false, inviteResponse }
       replace: value => redirects.push(value)
     },
     history: { replaceState: (_state, _title, url) => historyUpdates.push(url) },
-    document: { querySelectorAll: () => oauthButtons },
+    document: { querySelectorAll: () => oauthButtons, querySelector: () => null },
+    me: null,
+    AbortSignal,
     localStorage: { getItem: key => key === 'gamerUi' ? 'false' : null },
     show: (id, visible) => shown.push([id, visible]),
     showAlert: (message, title) => alerts.push({ message, title }),
@@ -55,7 +58,10 @@ async function runStartup({ search = '', authenticated = false, inviteResponse }
     fetch: async url => {
       requests.push(String(url));
       if (url === '/api/auth/me') {
-        return { ok: authenticated, json: async () => ({ user: { username: 'test-user' } }) };
+        shownDuringAuth = shown.slice();
+        if (nativeSignsIn) context.me = { username: 'native-user' };
+        return { status: authStatus ?? (authenticated ? 200 : 401), ok: authenticated,
+          json: async () => authenticated ? { user: { username: 'test-user' } } : {} };
       }
       if (String(url).startsWith('/api/invite/preview?')) {
         return inviteResponse || { ok: true, json: async () => ({ server: { id: 'server' } }) };
@@ -72,7 +78,7 @@ async function runStartup({ search = '', authenticated = false, inviteResponse }
   vm.runInContext(startupScript, context);
   await context.__startup;
   await new Promise(resolve => setImmediate(resolve));
-  return { context, loginError, shown, alerts, redirects, historyUpdates, requests, oauthButtons };
+  return { context, loginError, shown, alerts, redirects, historyUpdates, requests, oauthButtons, shownDuringAuth };
 }
 
 async function runLogin({ registration = false, search = '', password = 'a-valid-test-password' } = {}) {
@@ -92,6 +98,7 @@ async function runLogin({ registration = false, search = '', password = 'a-valid
     connect: () => { context.connections += 1; },
     connections: 0
   };
+  context.window = context;
   context.$ = id => {
     if (id === 'username') return { value: 'test-user' };
     if (id === 'password') return { value: password };
@@ -213,4 +220,21 @@ test('stale invitation state cannot redirect a subsequent normal login', async (
   const laterPasswordLogin = await runLogin();
   assert.deepEqual(laterPasswordLogin.redirects, []);
   assert.equal(laterPasswordLogin.connections, 1);
+});
+
+
+test('startup never flashes login while checking a session or after successful native sign-in', async () => {
+  const signedIn = await runStartup({ authenticated: true });
+  assert.deepEqual(signedIn.shownDuringAuth.filter(([name]) => name === 'login'), []);
+  assert.ok(!signedIn.shown.some(([name, visible]) => name === 'login' && visible));
+  assert.ok(signedIn.shown.some(([name, visible]) => name === 'sessionCheck' && !visible));
+  const signedOut = await runStartup();
+  assert.deepEqual(signedOut.shownDuringAuth.filter(([name]) => name === 'login'), []);
+  assert.ok(signedOut.shown.some(([name, visible]) => name === 'login' && visible));
+  const unavailable = await runStartup({ authStatus: 503 });
+  assert.ok(!unavailable.shown.some(([name, visible]) => name === 'login' && visible));
+  assert.ok(unavailable.shown.some(([name, visible]) => name === 'sessionCheckRetry' && visible));
+  const native = await runStartup({ nativeSignsIn: true });
+  assert.equal(native.context.me.username, 'native-user');
+  assert.ok(!native.shown.some(([name, visible]) => name === 'login' && visible));
 });
