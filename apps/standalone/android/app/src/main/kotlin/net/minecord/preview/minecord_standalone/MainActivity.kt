@@ -1,5 +1,118 @@
 package net.minecord.preview.minecord_standalone
 
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity()
+class MainActivity : FlutterActivity() {
+    private val notifications by lazy { getSystemService(NOTIFICATION_SERVICE) as NotificationManager }
+    private var pendingPermission: MethodChannel.Result? = null
+    private var channel: MethodChannel? = null
+    private var inBackground = false
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "net.minecord/alerts")
+        channel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "enable" -> {
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        if (pendingPermission != null) result.success(false)
+                        else {
+                            pendingPermission = result
+                            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), PERMISSION_ID)
+                        }
+                    } else result.success(available())
+                }
+                "show" -> result.success(showAlert())
+                "clear" -> {
+                    notifications.cancel(ALERT_ID)
+                    result.success(true)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        pendingPermission?.success(false)
+        pendingPermission = null
+        channel?.setMethodCallHandler(null)
+        channel = null
+        notifications.cancel(ALERT_ID)
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        inBackground = false
+        notifications.cancel(ALERT_ID)
+    }
+
+    override fun onPause() {
+        inBackground = true
+        super.onPause()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != PERMISSION_ID) return
+        val result = pendingPermission
+        pendingPermission = null
+        result?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED && available())
+    }
+
+    private fun available(): Boolean {
+        if (Build.VERSION.SDK_INT >= 24 && !notifications.areNotificationsEnabled()) return false
+        if (Build.VERSION.SDK_INT < 26) return true
+        notifications.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "Direct messages", NotificationManager.IMPORTANCE_LOW)
+        )
+        return notifications.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
+    }
+
+    @Suppress("DEPRECATION")
+    private fun showAlert(): Boolean {
+        if (!inBackground || !available()) return false
+        val open = Intent(this, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        val tap = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE)
+        val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL_ID)
+                      else Notification.Builder(this)
+        val notification = builder
+            .setSmallIcon(R.drawable.ic_minecord_notification)
+            .setContentTitle("MineCord")
+            .setContentText("You have an unread direct message.")
+            .setVisibility(Notification.VISIBILITY_SECRET)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+            .setContentIntent(tap)
+            .build()
+        return try {
+            notifications.notify(ALERT_ID, notification)
+            true
+        } catch (_: SecurityException) {
+            false // Android permission can be revoked between the check and posting.
+        }
+    }
+
+    private companion object {
+        const val CHANNEL_ID = "minecord_direct_messages"
+        const val ALERT_ID = 5819
+        const val PERMISSION_ID = 5820
+    }
+}

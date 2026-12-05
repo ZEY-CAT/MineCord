@@ -13,8 +13,12 @@ the web application and its Supabase data remain independent of the migration.
 - Desktop split view and compact phone/tablet navigation, white cube branding,
   and light/dark mode.
 - The authentication cookie is kept in process memory only for now. This
-  preview does not have OAuth, persistent secure session storage, or offline
-  chat. It has no native media, pets, tray, overlays, or updater yet.
+  preview does not yet have installed browser OAuth, persistent secure session
+  storage, offline chat, native media, or a verified signed updater.
+- In-app Inbox, manual Rich Presence, animated Companion Pets, and a Windows
+  tray with an optional floating pet.
+- Opt-in Android DM alerts while a signed-in app remains connected in the
+  background. This is not push delivery.
 
 The Flutter version is pinned in the non-publishing preview workflow. See
 [Flutter's platform documentation](https://docs.flutter.dev/platform-integration)

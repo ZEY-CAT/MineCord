@@ -28,7 +28,7 @@ installer or live update. Keep the executable and supporting files together.
 - Signed Windows upgrade and restart from a previous version on an isolated
   update feed. Keep the older installations until the replacement passes.
 - Physical Intel Mac launch and iPhone/iPad installation after personal signing.
-- Native media and OS notifications, desktop pet overlay, and automatic game
+- Native media, system push when the client is offline, and automatic game
   detection are separate from in-app pets, inbox items, and manual Rich Presence.
 - Confirm calls and screen sharing on different networks using real devices.
 - Nintendo play-testing still requires authorized SDK access. No console build
@@ -47,3 +47,18 @@ browser sign-in is not enabled yet: platform callback handling must coexist
 with or replace the older MineCord client's URL handler, and use the existing
 session-cookie transport. Do not register an experimental handler on an
 everyday Windows profile.
+
+## Android DM alerts
+
+On a preview APK, sign in and choose **Account settings → Turn on Android DM
+alerts for this sign-in**. Allow notifications when Android asks. Put the app
+in the background and send one DM from a second test account. Look for a generic
+indicator in the notification drawer: it should not contain the sender or
+message, or appear on the lock screen. Open the app to clear it; test that
+foreground delivery, disabled Android permission, and the app setting turned
+off do not post another notification. Signing out clears the indicator and
+turns the feature off.
+
+The preview uses the existing connected session. It cannot receive after the
+OS suspends or kills the process, or when its connection drops; it is not
+background push. A physical Android test is still required.

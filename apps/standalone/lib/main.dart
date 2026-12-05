@@ -1,6 +1,9 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
+import 'android_message_alerts.dart';
 
 import 'group_chat_screen.dart';
 import 'minecord_api.dart';
@@ -20,7 +23,7 @@ class MineCordApp extends StatefulWidget {
   State<MineCordApp> createState() => _MineCordAppState();
 }
 
-class _MineCordAppState extends State<MineCordApp> {
+class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   final username = TextEditingController();
   final password = TextEditingController();
   final composer = TextEditingController();
@@ -36,6 +39,8 @@ class _MineCordAppState extends State<MineCordApp> {
   Timer? refreshTimer;
   ThemeMode mode = ThemeMode.system;
   NativeInboxController? inbox;
+  AndroidMessageAlerts? messageAlerts;
+  bool requestingAlerts = false;
   StreamSubscription<MineCordRecord>? events;
   final navigator = GlobalKey<NavigatorState>();
   HttpMineCordApi? get transport =>
@@ -46,6 +51,10 @@ class _MineCordAppState extends State<MineCordApp> {
     super.initState();
     final client = transport;
     if (client == null) return;
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      WidgetsBinding.instance.addObserver(this);
+      messageAlerts = AndroidMessageAlerts();
+    }
     inbox = NativeInboxController(loadMissedCalls: client.fetchMissedCalls);
     events = client.events.listen(onMineCordEvent);
   }
@@ -53,6 +62,7 @@ class _MineCordAppState extends State<MineCordApp> {
   void onMineCordEvent(MineCordRecord frame) {
     if (!mounted || account == null) return;
     inbox?.acceptFrame(frame);
+    messageAlerts?.acceptFrame(frame);
     final thread = selected;
     final own = label(account?['username']).toLowerCase();
     if (frame['type'] == 'dm') {
@@ -93,12 +103,38 @@ class _MineCordAppState extends State<MineCordApp> {
     );
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    messageAlerts?.setBackground(state == AppLifecycleState.paused);
+  }
+
+  Future<void> toggleMessageAlerts() async {
+    final alerts = messageAlerts;
+    if (alerts == null || requestingAlerts || account == null) return;
+    if (alerts.enabled) {
+      setState(alerts.disable);
+      return;
+    }
+    final session = generation;
+    setState(() => requestingAlerts = true);
+    final allowed = await alerts.enable();
+    if (!mounted || session != generation) return;
+    setState(() {
+      requestingAlerts = false;
+      status = allowed
+          ? 'DM alerts are on for this sign-in while MineCord stays connected.'
+          : 'DM alerts are blocked. Check Android’s notification settings.';
+    });
+  }
+
   void openAccountSettings(String section) {
     if (!mounted || account == null) return;
     final accountKey = ValueKey(
       label(account?['id'], label(account?['username'])),
     );
-    if (section == 'privacy' && api is MessagingPrivacyApi) {
+    if (section == 'message-alerts') {
+      unawaited(toggleMessageAlerts());
+    } else if (section == 'privacy' && api is MessagingPrivacyApi) {
       unawaited(
         navigator.currentState?.push<void>(
           MaterialPageRoute(
@@ -156,6 +192,8 @@ class _MineCordAppState extends State<MineCordApp> {
   void dispose() {
     refreshTimer?.cancel();
     unawaited(events?.cancel() ?? Future<void>.value());
+    if (messageAlerts != null) WidgetsBinding.instance.removeObserver(this);
+    messageAlerts?.startSession(null);
     inbox?.dispose();
     api.close();
     username.dispose();
@@ -181,6 +219,7 @@ class _MineCordAppState extends State<MineCordApp> {
       if (!mounted || generation != g) return;
       password.clear();
       inbox?.startSession(label(result['username']));
+      messageAlerts?.startSession(label(result['username']));
       setState(() => account = result);
       refreshTimer?.cancel();
       refreshTimer = Timer.periodic(const Duration(seconds: 8), (_) {
@@ -252,6 +291,7 @@ class _MineCordAppState extends State<MineCordApp> {
     final g = ++generation;
     refreshTimer?.cancel();
     inbox?.startSession(null);
+    messageAlerts?.startSession(null);
     setState(() {
       signingIn = true;
       account = null;
@@ -264,6 +304,7 @@ class _MineCordAppState extends State<MineCordApp> {
       loading = false;
       loadingDirectory = false;
       openingDirect = false;
+      requestingAlerts = false;
       sending = false;
       showingChat = false;
       status = null;
@@ -494,6 +535,16 @@ class _MineCordAppState extends State<MineCordApp> {
                     tooltip: 'Account settings',
                     icon: const Icon(Icons.settings_outlined),
                     itemBuilder: (_) => [
+                      if (messageAlerts case final alerts?)
+                        PopupMenuItem(
+                          value: 'message-alerts',
+                          enabled: !requestingAlerts,
+                          child: Text(
+                            alerts.enabled
+                                ? 'Turn off Android DM alerts'
+                                : 'Turn on Android DM alerts for this sign-in',
+                          ),
+                        ),
                       if (transport != null)
                         const PopupMenuItem(
                           value: 'pets',
