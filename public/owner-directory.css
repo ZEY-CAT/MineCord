@@ -1,0 +1,12 @@
+.mcOwnerDirectory { grid-column:1/-1; min-width:0 }
+.mcOwnerDirectory > summary { padding:6px 0; cursor:pointer; font-weight:750 }
+.mcOwnerDirectory form { display:grid; gap:4px; max-width:32rem; margin:12px 0 }
+.mcOwnerDirectory input { min-height:42px }
+.mcOwnerDirectory ul { list-style:none; padding:0; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap:8px }
+.mcOwnerDirectory li { display:grid; gap:3px; overflow-wrap:anywhere; border:1px solid var(--line); border-radius:8px; padding:9px 11px }
+.mcOwnerDirectory nav:not([hidden]) { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+.mcOwnerDirectory :is(summary,input,button):focus-visible { outline:2px solid var(--blue); outline-offset:2px }
+.mcOwnerDirectory li { grid-template-columns:auto minmax(0,1fr); gap:8px; align-items:start }
+.mcOwnerDirectory li > div { display:grid; gap:3px }
+.mcOwnerDirectoryAvatar { display:grid; place-items:center; width:36px; height:36px; border-radius:50%; background:var(--hover); font-size:.8rem; font-weight:750 }
+.mcOwnerDirectoryTitle { font-size:.83rem; color:var(--blue) }

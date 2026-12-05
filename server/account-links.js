@@ -124,8 +124,13 @@ function accountLinkRoutes(app, context) {
   });
 
   app.get('/api/admin/users', requireAuth, (req, res) => {
-    if (!can(req.minecordUser, 'manage_roles', ownerUserId)) return res.status(403).json({ error: 'App Owner access is required.' });
-    res.json({ users: Object.values(data.users).map(publicAccount).sort((a, b) => a.username.localeCompare(b.username)) });
+    res.set('Cache-Control', 'private, no-store');
+    if (!ownerUserId || !can(req.minecordUser, 'manage_roles', ownerUserId)) return res.status(403).json({ error: 'App Owner access is required.' });
+    const directoryView = req.query?.view === 'directory';
+    const users = Object.values(data.users).map(user => directoryView
+      ? { ...publicAccount(user), title: require('./shop').equippedTitle(data, user.id) }
+      : publicAccount(user));
+    res.json({ users: users.sort((a, b) => a.username.localeCompare(b.username)) });
   });
 
   app.get('/api/admin/roles/audit', requireAuth, (req, res) => {
