@@ -1,0 +1,43 @@
+/* Roadmap uses the same app palette and light-mode variables as the workspace. */
+.app .mcRoadmapNav, .sideDrawer .mcRoadmapNav {
+  display:flex; align-items:center; gap:8px; width:100%; min-width:0; min-height:39px; padding:7px 9px;
+  text-align:start; color:var(--ink,#edefed); background:transparent; border:1px solid transparent;
+  border-radius:8px; box-shadow:none; transform:none; white-space:normal;
+}
+.app .mcRoadmapNav:hover, .sideDrawer .mcRoadmapNav:hover { background:var(--hover,#353a45); border-color:var(--line,#414650) }
+.mcRoadmapNav .uiIcon { flex:0 0 16px; width:16px; height:16px }
+.mcRoadmap {
+  position:fixed; inset:0; box-sizing:border-box; margin:auto; padding:0; max-width:none;
+  width:min(710px,calc(100vw - 24px)); max-height:calc(100vh - 28px); max-height:calc(100dvh - 28px);
+  color:var(--ink,#edf1f4); background:var(--panel,#20242b); border:1px solid var(--panel-border,#3a414d);
+  border-radius:15px; box-shadow:0 20px 80px #0009; overflow:auto; overscroll-behavior:contain;
+}
+.mcRoadmap:not([open]) { display:none }
+.mcRoadmap::backdrop { background:#0009 }
+.mcRoadmapHead {
+  position:sticky; top:0; z-index:1; display:flex; align-items:flex-start; gap:11px; padding:clamp(11px,3.5vw,20px);
+  background:var(--panel,#20242b); border-bottom:1px solid var(--line,#3a414d)
+}
+.mcRoadmapLogo { flex:none; border:1px solid var(--line,#3a414d); border-radius:10px; background:#222427 }
+.mcRoadmapHeading { flex:1; min-width:0 }
+.mcRoadmapHeading h2 { font:750 clamp(1.15rem,4vw,1.55rem)/1.17 var(--font-ui,system-ui); margin:2px 0 5px }
+.mcRoadmapHeading p, .mcRoadmapItem p { margin:0; color:var(--muted,#bcc3cd); line-height:1.45 }
+.mcRoadmap .mcRoadmapClose { min-width:44px; min-height:44px; padding:0; margin:0; flex:none; font:24px/1 system-ui; background:transparent; box-shadow:none }
+.mcRoadmapBody { padding:clamp(11px,3.5vw,20px) }
+.mcRoadmapGroup + .mcRoadmapGroup { margin-top:19px }
+.mcRoadmapGroupTitle { display:flex; align-items:center; gap:7px; font:750 .95rem/1.2 var(--font-ui,system-ui); margin:0 0 8px }
+.mcRoadmapGroupTitle::before { content:""; width:8px; height:8px; border-radius:50%; background:currentColor }
+.mcRoadmapGroupTitle[data-stage=available] { color:var(--green,#82dfa1) }
+.mcRoadmapGroupTitle[data-stage=testing] { color:var(--yellow,#edcb84) }
+.mcRoadmapGroupTitle[data-stage=prototype] { color:var(--blue,#9dc3ff) }
+.mcRoadmapGrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); list-style:none; padding:0; margin:0; gap:8px }
+.mcRoadmapItem { display:flex; flex-direction:column; align-items:flex-start; min-width:0; padding:11px; gap:6px; border:1px solid var(--line,#3a414d); border-radius:9px; background:var(--input-bg,#191c23); overflow-wrap:anywhere }
+.mcRoadmapItem h4 { margin:0; font:700 .94rem/1.2 var(--font-ui,system-ui) }
+.mcRoadmapItem p { font-size:.87rem; flex:1 }
+.mcRoadmap .mcRoadmapAction { min-height:38px; margin:3px 0 0; color:var(--blue,#9dc3ff); font-weight:700; box-shadow:none; background:transparent }
+.mcRoadmap :focus-visible, .mcRoadmapNav:focus-visible { outline:2px solid var(--blue,#9dc3ff); outline-offset:-2px }
+@media(max-width:540px) {
+  .mcRoadmapGrid { grid-template-columns:1fr }
+  .sideDrawer .mcRoadmapNav, .mcRoadmap .mcRoadmapAction { min-height:44px }
+  .mcRoadmapLogo { width:34px; height:34px }
+}

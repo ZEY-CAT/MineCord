@@ -1,10 +1,12 @@
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { runInNewContext } = require('node:vm');
+const { createContext, runInContext } = require('node:vm');
 const { test } = require('node:test');
+const {createComposer} = require('../public/chat-composer');
 
 const html = readFileSync(join(__dirname, '../public/index.html'), 'utf8');
+const composerCode = html.slice(html.indexOf('const chatComposer ='), html.indexOf("$('enter').onclick="));
 const paneCode = html.slice(html.indexOf('let appPane ='), html.indexOf('function showTips()'));
 const locationSource = html.match(/<script>\s*\(\(\) => \{\s*const originalSelectServer = selectServer;[\s\S]*?<\/script>/)[0]
   .replace(/^<script>|<\/script>$/g, '');
@@ -13,7 +15,7 @@ function makeApp(initialPath = '/app') {
   const elements = new Map();
   const get = id => {
     if (!elements.has(id)) elements.set(id, {
-      hidden: false, dataset: {}, attributes: {},
+      hidden: false, value: '', textContent: '', dataset: {}, attributes: {},
       setAttribute(key, value) { this.attributes[key] = value; },
       focus() { this.focused = true; },
       replaceChildren() { this.cleared = true; }
@@ -31,7 +33,8 @@ function makeApp(initialPath = '/app') {
   const c = {
     URLSearchParams, location, history: { pushState: writeUrl, replaceState: writeUrl },
     $: get, document: { querySelector: selector => get(selector) },
-    window: { addEventListener: (name, callback) => { listeners[name] = callback; } },
+    send: () => true, scope: () => [c.currentServer?.id, c.currentChannel?.id].join(':'),
+    window: { createMineCordChatComposer: createComposer, addEventListener: (name, callback) => { listeners[name] = callback; } },
     cleanupGame: () => { cleanups++; }, closeDrawer() {},
     renderServers() {}, renderChannels() {}, renderDMs() {}, renderGroupDms() {},
     servers: [{ id: 'server', channels: [{ id: 'general', name: 'general', type: 'text' }, { id: 'voice', type: 'voice' }] }],
@@ -43,7 +46,9 @@ function makeApp(initialPath = '/app') {
     openDM(name) { c.currentDM = name; c.currentChannel = c.currentGroupDm = null; },
     openGroupDM(id) { c.currentGroupDm = c.groupDms.find(g => g.id === id); c.currentDM = c.currentChannel = null; }
   };
-  runInNewContext(paneCode + '\n' + locationSource, c);
+  createContext(c);
+  runInContext(composerCode, c);
+  runInContext(paneCode + '\n' + locationSource, c);
   return { c, get, listeners, cleanups: () => cleanups };
 }
 
@@ -72,11 +77,15 @@ test('no conversation is selected on sign-in; servers, DMs, and group chats open
   c.openDM('bob');
   assert.equal(get('composer').hidden, false);
   assert.equal(c.location.search, '?dm=bob');
+  get('messageInput').value = 'private DM draft';
   c.showHome(true);
   c.openGroupDM('group');
   assert.equal(get('homePage').hidden, true);
   assert.equal(get('composer').hidden, false);
   assert.equal(c.location.search, '?group=group');
+  assert.equal(get('messageInput').value, '');
+  c.openDM('bob');
+  assert.equal(get('messageInput').value, 'private DM draft');
 });
 
 test('LIVE opens separately, returns to the same conversation, and Back restores the empty pane', () => {

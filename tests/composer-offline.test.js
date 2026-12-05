@@ -12,9 +12,10 @@ function setup() {
     send: packet => connected && !!sent.push(packet),
     clock: {setTimeout(callback) { timer = callback; return 1; }, clearTimeout() {timer = null;}}
   });
+  composer.syncTarget();
   const form = {onsubmit: composer.submit};
   return {input,status,sent,composer, click: () => form.onsubmit({preventDefault(){}}),
-    connect: () => {connected = true;}, timeout:()=>timer?.(), switchTo:newKey=>{key = newKey;},
+    connect: () => {connected = true;}, timeout:()=>timer?.(), switchTo:newKey=>{key = newKey; composer.syncTarget();},
     result: (ok,id=sent.at(-1).clientMessageId) => composer.result({type:'message_send_result',clientMessageId:id,ok,error:'Permission denied'})};
 }
 test('send button only clears the same draft after matching confirmation, not offline or at socket enqueue', () => {
@@ -46,10 +47,35 @@ test('permission rejection, socket disconnect, and timeout preserve the draft wi
   assert.equal(f.input.value,'  draft  ');
   assert.equal(f.sent.length,3);
 });
-test('a successful send never clears a newer composition or the input after switching conversations', () => {
+test('a successful send does not clear a newer composition', () => {
   const f=setup();f.connect();f.click();
   f.input.value='new draft';f.result(true);
   assert.equal(f.input.value,'new draft');
-  f.click();f.switchTo('server:elsewhere');f.result(true);
-  assert.equal(f.input.value,'new draft');
+});
+test('switching conversations never carries a private draft or an error into a different chat', () => {
+  const f=setup();f.connect();
+  f.switchTo('server:elsewhere');
+  assert.equal(f.input.value, '');
+  f.click();
+  assert.equal(f.sent.length, 0);
+  f.input.value='public draft';
+  f.switchTo('dm:friend');
+  assert.equal(f.input.value, '  draft  ');
+  f.click();
+  f.switchTo('server:elsewhere');
+  f.result(false);
+  assert.equal(f.input.value, 'public draft');
+  assert.equal(f.status.textContent, '');
+  f.switchTo('dm:friend');
+  assert.equal(f.input.value, '  draft  ');
+  assert.equal(f.status.textContent, 'Permission denied');
+});
+test('late success removes only the sent draft while a different chat is open', () => {
+  const f=setup();f.connect();f.click();
+  f.switchTo('server:elsewhere');
+  f.input.value='public draft';
+  f.result(true);
+  assert.equal(f.input.value, 'public draft');
+  f.switchTo('dm:friend');
+  assert.equal(f.input.value, '');
 });

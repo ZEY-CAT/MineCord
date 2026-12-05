@@ -23,6 +23,7 @@ function fixture({ overlayMode = false } = {}) {
     motion: { matches: false },
     ownGameActive: false,
     overlayMode,
+    menu: { hidden: true },
     document: { visibilityState: 'visible', getElementById: () => node },
     Math: { floor: Math.floor, random: () => 0 },
     Date: { now: () => now },

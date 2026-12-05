@@ -122,7 +122,19 @@
   widget.id = 'minecordCompanion';
   widget.hidden = true;
   widget.setAttribute('aria-label', 'MineCord Companion');
-  widget.innerHTML = `<div class="mc-pet-bubble" id="minecordPetBubble" role="status" aria-live="polite"></div><div class="mc-pet-card"><button class="mc-pet-art mc-pet-animation-idle" id="minecordPetArt" type="button" aria-label="Pet your companion"></button><span class="mc-pet-name" id="minecordPetName"></span></div><div id="minecordCompanionMenu" role="region" aria-labelledby="minecordPetSettingsTitle" hidden><h3 id="minecordPetSettingsTitle" tabindex="-1">Companion</h3><div class="mc-pet-actions"><button id="minecordPetPlay" type="button">Play</button><button id="minecordPetRest" type="button">Nap</button></div><label class="mc-pet-field">Name<input id="minecordPetNameInput" type="text" maxlength="24" autocomplete="off"></label><label class="mc-pet-field">Appearance<select id="minecordPetSkin">${labelOptions(skins)}</select></label><label class="mc-pet-field">Accessory<select id="minecordPetAccessory">${labelOptions(accessories)}</select></label><p id="minecordPetShopAccessory" class="mc-pet-hint" hidden></p><label class="mc-pet-field">Toy<select id="minecordPetToy">${labelOptions(toys)}</select></label><p id="minecordPetActionStatus" role="status" class="mc-pet-hint"></p><label class="mc-pet-field">Animation<select id="minecordPetAnimation"><option value="idle">Idle</option><option value="walking">Walking</option><option value="running">Running</option><option value="sitting">Sitting</option><option value="jumping">Jumping</option><option value="sleeping">Sleeping</option><option value="happy">Happy</option><option value="excited">Excited</option><option value="playful">Playful</option></select></label><label><input id="minecordPetVisible" type="checkbox"> Show pet in MineCord</label><label><input id="minecordPetReactions" type="checkbox"> React to MineCord activity</label><label><input id="minecordPetAnimations" type="checkbox"> Enable animations</label><label><input id="minecordPetAmbient" type="checkbox"> Animate on its own</label><label><input id="minecordPetSounds" type="checkbox"> Play sounds when I interact</label><label><input id="minecordPetFriendWaves" type="checkbox"> Let accepted friends send pet waves</label><label><input id="minecordPetGaming" type="checkbox"> Pause while my game activity is active</label><label id="minecordOverlayRow"><input id="minecordPetOverlay" type="checkbox"> Show a floating desktop pet</label><label class="mc-pet-field" id="minecordOverlaySizeRow">Desktop pet size<select id="minecordPetOverlaySize">${labelOptions(overlaySizes)}</select></label><button id="minecordPetClose" type="button">Done</button></div>`;
+  widget.innerHTML = `<div class="mc-pet-bubble" id="minecordPetBubble" role="status" aria-live="polite"></div><div class="mc-pet-card"><button class="mc-pet-art mc-pet-animation-idle" id="minecordPetArt" type="button" aria-label="Pet your companion"></button><span class="mc-pet-name" id="minecordPetName"></span></div><div id="minecordCompanionMenu" role="region" aria-labelledby="minecordPetSettingsTitle" hidden><header class="mc-pet-menu-header"><h3 id="minecordPetSettingsTitle" tabindex="-1">Companion Pets</h3><button id="minecordPetClose" type="button">Done</button></header>
+    <div class="mc-pet-preview">
+      <button class="mc-pet-pick" id="minecordPetPrev" type="button" aria-label="Previous pet">‹</button>
+      <div class="mc-pet-preview-content">
+        <button class="mc-pet-art" id="minecordPetPreviewArt" type="button" aria-label="Pet your companion"></button>
+        <strong id="minecordPetPreviewName"></strong>
+        <span id="minecordPetPreviewSpecies"></span>
+        <span id="minecordPetPreviewState"></span>
+      </div>
+      <button class="mc-pet-pick" id="minecordPetNext" type="button" aria-label="Next pet">›</button>
+    </div>
+    <p class="mc-pet-hint mc-pet-preview-help">Tap your pet to say hi. An on-screen pet is optional.</p>
+    <div class="mc-pet-actions"><button id="minecordPetPlay" type="button">Play</button><button id="minecordPetRest" type="button">Nap</button></div><p id="minecordPetActionStatus" role="status" class="mc-pet-hint"></p><label class="mc-pet-field">Name<input id="minecordPetNameInput" type="text" maxlength="24" autocomplete="off"></label><label class="mc-pet-field">Appearance<select id="minecordPetSkin">${labelOptions(skins)}</select></label><label class="mc-pet-field">Accessory<select id="minecordPetAccessory">${labelOptions(accessories)}</select></label><p id="minecordPetShopAccessory" class="mc-pet-hint" hidden></p><label class="mc-pet-field">Toy<select id="minecordPetToy">${labelOptions(toys)}</select></label><label class="mc-pet-field">Animation<select id="minecordPetAnimation"><option value="idle">Idle</option><option value="walking">Walking</option><option value="running">Running</option><option value="sitting">Sitting</option><option value="jumping">Jumping</option><option value="sleeping">Sleeping</option><option value="happy">Happy</option><option value="excited">Excited</option><option value="playful">Playful</option></select></label><label><input id="minecordPetVisible" type="checkbox"> Show pet in MineCord</label><label><input id="minecordPetReactions" type="checkbox"> React to MineCord activity</label><label><input id="minecordPetAnimations" type="checkbox"> Enable animations</label><label><input id="minecordPetAmbient" type="checkbox"> Animate on its own</label><label><input id="minecordPetSounds" type="checkbox"> Play sounds when I interact</label><label><input id="minecordPetFriendWaves" type="checkbox"> Let accepted friends send pet waves</label><label><input id="minecordPetGaming" type="checkbox"> Pause while my game activity is active</label><label id="minecordOverlayRow"><input id="minecordPetOverlay" type="checkbox"> Show a floating desktop pet</label><label class="mc-pet-field" id="minecordOverlaySizeRow">Desktop pet size<select id="minecordPetOverlaySize">${labelOptions(overlaySizes)}</select></label></div>`;
   const menu = widget.querySelector('#minecordCompanionMenu');
   document.body.append(widget, menu);
 
@@ -262,10 +274,29 @@
     widget.style.right = 'auto';
     widget.style.bottom = 'auto';
   }
+  function renderPetArt(art, animate, animation, visible) {
+    art.innerHTML = petSvg(preferences.skin, preferences.resting, preferences.styleAccessory, equippedAccessory);
+    art.setAttribute('aria-label', `${preferences.resting ? 'Wake' : 'Pet'} ${preferences.name}`);
+    art.className = `mc-pet-art${animate ? ' mc-pet-animation-' + animation : ''}`;
+    art.querySelector('svg').style.animationPlayState = visible && document.visibilityState === 'visible' && animate ? 'running' : 'paused';
+  }
+  function choosePet(skin) {
+    if (!Object.hasOwn(skins, skin) || skin === preferences.skin) return;
+    preferences.skin = skin;
+    resetMood();
+    document.getElementById('minecordPetActionStatus').textContent = '';
+    save('skin');
+    render();
+  }
+  function selectRelativePet(step) {
+    const choices = Object.keys(skins);
+    const current = Math.max(0, choices.indexOf(preferences.skin));
+    choosePet(choices[(current + step + choices.length) % choices.length]);
+  }
   function render() {
     widget.hidden = overlayMode
       ? !preferences.overlayEnabled
-      : !preferences.enabled && menu.hidden;
+      : !preferences.enabled || !menu.hidden;
     document.getElementById('minecordPetName').textContent = preferences.name;
     widget.dataset.resting = String(preferences.resting);
     if (!overlayMode) {
@@ -293,13 +324,18 @@
       document.getElementById('minecordPetRest').textContent = preferences.resting ? 'Wake up' : 'Nap';
       document.getElementById('minecordPetPlay').disabled = preferences.resting;
     }
-    const art = document.getElementById('minecordPetArt');
-    art.innerHTML = petSvg(preferences.skin, preferences.resting, preferences.styleAccessory, equippedAccessory);
-    art.setAttribute('aria-label', `${preferences.resting ? 'Wake' : 'Pet'} ${preferences.name}`);
     const animation = preferences.resting ? 'sleeping' : temporaryAnimation || preferences.animation;
     const animate = preferences.animationsEnabled && !motion.matches && !pausedByGame();
-    art.className = `mc-pet-art${animate ? ' mc-pet-animation-' + animation : ''}`;
-    art.querySelector('svg').style.animationPlayState = !widget.hidden && document.visibilityState === 'visible' && animate ? 'running' : 'paused';
+    renderPetArt(document.getElementById('minecordPetArt'), animate, animation, !widget.hidden);
+    if (!overlayMode && !menu.hidden) {
+      const preview = document.getElementById('minecordPetPreviewArt');
+      document.getElementById('minecordPetPreviewName').textContent = preferences.name;
+      document.getElementById('minecordPetPreviewSpecies').textContent = skins[preferences.skin].label;
+      document.getElementById('minecordPetPreviewState').textContent = preferences.resting ? 'Napping' : pausedByGame() ? 'Paused for game' : 'Awake';
+      renderPetArt(preview, animate, animation, true);
+    } else if (!overlayMode) {
+      document.getElementById('minecordPetPreviewArt').replaceChildren();
+    }
     setPosition();
     scheduleAmbient();
   }
@@ -390,6 +426,10 @@
     if (!overlayMode && preferences.overlayEnabled) channel?.postMessage({ type: 'companion-play' });
   }
   function bubble(text) {
+    if (!overlayMode && !menu.hidden) {
+      document.getElementById('minecordPetActionStatus').textContent = text;
+      return;
+    }
     const node = document.getElementById('minecordPetBubble');
     node.textContent = text;
     node.classList.add('is-visible');
@@ -429,6 +469,8 @@
     returnToDrawer = Boolean(button.closest('#sideDrawer.open'));
     if (returnToDrawer && typeof closeDrawer === 'function') closeDrawer('side');
     menu.hidden = false;
+    menu.scrollTop = 0;
+    document.getElementById('minecordPetActionStatus').textContent = '';
     for (const control of toggles) control.setAttribute('aria-expanded', 'true');
     render();
     // Focus the heading, not a text field, so a phone opens the whole panel without the keyboard.
@@ -445,6 +487,9 @@
   }
   for (const button of toggles) button.addEventListener('click', () => openSettings(button));
   document.getElementById('minecordPetClose').addEventListener('click', closeSettings);
+  document.getElementById('minecordPetPrev').addEventListener('click', () => selectRelativePet(-1));
+  document.getElementById('minecordPetNext').addEventListener('click', () => selectRelativePet(1));
+  document.getElementById('minecordPetPreviewArt').addEventListener('click', play);
   menu.addEventListener('keydown', event => {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeSettings(); }
   });
@@ -453,6 +498,8 @@
     save('name');
     document.getElementById('minecordPetName').textContent = preferences.name;
     document.getElementById('minecordPetArt').setAttribute('aria-label', `${preferences.resting ? 'Wake' : 'Pet'} ${preferences.name}`);
+    document.getElementById('minecordPetPreviewName').textContent = preferences.name;
+    document.getElementById('minecordPetPreviewArt').setAttribute('aria-label', `${preferences.resting ? 'Wake' : 'Pet'} ${preferences.name}`);
   });
   document.getElementById('minecordPetPlay').addEventListener('click', event => play(event, true));
   document.getElementById('minecordPetRest').addEventListener('click', () => setResting(!preferences.resting));
@@ -474,7 +521,7 @@
   });
   document.getElementById('minecordPetFriendWaves').addEventListener('change', event => { preferences.friendWavesEnabled = event.target.checked; save('friendWavesEnabled'); });
   document.getElementById('minecordPetSounds').addEventListener('change', event => { preferences.soundsEnabled = event.target.checked; save('soundsEnabled'); });
-  document.getElementById('minecordPetSkin').addEventListener('change', event => { preferences.skin = event.target.value; save('skin'); render(); });
+  document.getElementById('minecordPetSkin').addEventListener('change', event => choosePet(event.target.value));
   document.getElementById('minecordPetAnimation').addEventListener('change', event => { preferences.animation = event.target.value; temporaryAnimation = ''; save('animation'); render(); });
   document.getElementById('minecordPetVisible').addEventListener('change', event => { preferences.enabled = event.target.checked; save('enabled'); render(); });
   document.getElementById('minecordPetReactions').addEventListener('change', event => { preferences.reactionsEnabled = event.target.checked; save('reactionsEnabled'); render(); });

@@ -59,3 +59,18 @@
 #minecordCompanionMenu .mc-pet-actions button{overflow-wrap:anywhere}
 
 #minecordOverlaySizeRow[hidden],#minecordPetShopAccessory[hidden]{display:none!important}
+
+/* The settings preview is independent of the optional in-app or desktop pet. */
+#minecordCompanionMenu{box-sizing:border-box;width:min(350px,calc(100vw - 24px));right:max(12px,env(safe-area-inset-right))}
+.mc-pet-menu-header{display:flex;align-items:center;justify-content:space-between;gap:10px;position:sticky;top:-14px;z-index:2;margin:-14px -14px 12px;padding:10px 14px;background:#20242d;border-bottom:1px solid #42494d}
+#minecordCompanionMenu .mc-pet-menu-header h3{margin:0}
+#minecordCompanionMenu .mc-pet-menu-header button{width:auto;min-width:62px}
+.mc-pet-preview{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:8px;align-items:center;text-align:center;padding:8px;border:1px solid #547565;border-radius:14px;background:radial-gradient(ellipse at 50% 26%,#385d4f,#202e29 72%);color:#f6fff8}
+.mc-pet-preview-content{display:grid;justify-items:center;min-width:0;gap:2px}
+#minecordCompanionMenu #minecordPetPreviewArt{width:80px;height:80px;padding:1px;border:0;background:transparent;touch-action:manipulation;cursor:pointer}
+#minecordCompanionMenu .mc-pet-pick{width:44px;height:44px;padding:0;font-size:25px;line-height:1;background:#25372f}
+#minecordPetPreviewName{overflow-wrap:anywhere}
+#minecordPetPreviewSpecies,#minecordPetPreviewState{font-size:12px;color:#d4e8d9}
+#minecordPetPreviewState{margin-top:3px;color:#efffdc}
+.mc-pet-preview-help{text-align:center}
+#minecordPetActionStatus{min-height:1em;margin:0 0 8px}

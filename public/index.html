@@ -397,7 +397,7 @@ body.presence-dnd .count{display:none!important}
  .callDeviceSelect select{max-width:none;flex:1}
 }
 @media(max-width:470px){.callControl .callControlLabel{display:none}.callControl{padding:8px}.callVideoGrid{grid-template-columns:1fr}.callInviteCard{width:100%;max-height:92vh}.callInviteFooter button{flex:1}}
-</style><link rel="stylesheet" href="/app-theme.css"><link rel="stylesheet" href="/app-workspace.css"><link rel="stylesheet" href="/app-inbox-search.css"><link rel="stylesheet" href="/app-profile-actions.css"><link rel="stylesheet" href="/quests.css"></head><body>
+</style><link rel="stylesheet" href="/app-theme.css"><link rel="stylesheet" href="/app-workspace.css"><link rel="stylesheet" href="/feature-roadmap.css"><link rel="stylesheet" href="/app-inbox-search.css"><link rel="stylesheet" href="/app-profile-actions.css"><link rel="stylesheet" href="/quests.css"></head><body>
 <svg class="iconSprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
 <symbol id="icon-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-5v-6h-5v6h-5A1.5 1.5 0 0 1 3 19.5z"/></symbol>
 <symbol id="icon-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9.7 9a2.4 2.4 0 1 1 3.6 2.1c-.8.5-1.3 1-1.3 2.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="17" r="1.2"/></symbol>
@@ -3783,6 +3783,7 @@ function setAppPane(next) {
   if (appPane === 'game' && next !== 'game') cleanupGame();
   appPane = next;
   const active = hasChatTarget();
+  chatComposer.syncTarget();
   const isChat = next === 'chat';
   const main = document.querySelector('.main');
   main.dataset.pane = next;
@@ -4314,6 +4315,8 @@ function closeDrawer(side) {
 <script src="/quests.js" defer></script>
 <script src="/message-editing.js"></script>
 <script src="/app-workspace.js" defer></script>
+<script src="/feature-roadmap.js" defer></script>
+<script src="/tauri-activity.js" defer></script>
 <script src="/app-inbox-search.js" defer></script>
 <script src="/app-profile-actions.js"></script>
 </body></html>

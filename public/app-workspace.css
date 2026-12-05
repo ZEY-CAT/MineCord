@@ -54,3 +54,29 @@ html[data-mc-appearance="light"] :is(.mcQuickDialog .mcQuickRow,.mcQuickInvite,.
 html[data-mc-gamer-accent="true"]:not([data-mc-appearance="light"]) body {
   background:linear-gradient(135deg,#161c19,#232e29);
 }
+
+/* Keep the familiar rail → conversations → chat hierarchy, with MineCord’s palette. */
+.app > .side .navItem.active, .sideDrawer .navItem.active {
+  box-shadow:inset 3px 0 0 var(--green);
+}
+.app > .side .sideHead, .app > .main > .top, .app > .right .rightHead {
+  border-bottom-color:var(--line);
+}
+.app > .main > .top :is(button,input):focus-visible,
+.app > .side :is(.navItem,.friendRow,button):focus-visible {
+  outline:2px solid var(--blue);
+  outline-offset:-2px;
+}
+.app .composerBox {
+  border-radius:12px;
+}
+@media (min-width:981px) {
+  .app > .side .userBar { row-gap:5px; column-gap:7px; }
+  .app > .side .userBar .mcAudioControls { padding-top:2px; }
+  .app > .side .userBar .mcAudioControls button { min-height:30px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .app > .side :is(.navItem,.friendRow),.app .composerBox {
+    transition:background-color .14s ease,border-color .14s ease,box-shadow .14s ease;
+  }
+}

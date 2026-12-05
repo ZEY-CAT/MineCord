@@ -4,19 +4,47 @@
   function createComposer({ input, status, target, send, clock = root, timeoutMs = 8000 }) {
     let pending = null;
     let sequence = 0;
+    let selectedKey;
+    const drafts = new Map();
+    function remember(key, draft, notice) {
+      if (key === null) return;
+      if (draft || notice) drafts.set(key, {draft, notice});
+      else drafts.delete(key);
+    }
+    function syncTarget() {
+      const nextKey = target()?.key ?? null;
+      if (selectedKey === undefined) { selectedKey = nextKey; return; }
+      if (nextKey === selectedKey) return;
+      remember(selectedKey, input.value, status.textContent);
+      selectedKey = nextKey;
+      const saved = drafts.get(nextKey);
+      input.value = saved?.draft || '';
+      status.textContent = saved?.notice || '';
+    }
     const uncertain = 'Delivery not confirmed. Check the conversation before sending again.';
     function finish(message) {
       if (!pending) return;
       const expected = pending;
       clock.clearTimeout(expected.timer);
+      syncTarget();
       pending = null;
-      if (message?.ok === true && input.value === expected.draft && target()?.key === expected.key) input.value = '';
-      status.textContent = message?.ok === true ? '' : message?.error || uncertain;
+      const notice = message?.ok === true ? '' : message?.error || uncertain;
+      let draft = selectedKey === expected.key ? input.value : drafts.get(expected.key)?.draft || '';
+      if (message?.ok === true && draft === expected.draft) draft = '';
+      remember(expected.key, draft, notice);
+      if (selectedKey === expected.key) {
+        input.value = draft;
+        status.textContent = notice;
+      }
     }
     return {
       submit(event) {
         event.preventDefault();
-        if (pending) return;
+        syncTarget();
+        if (pending) {
+          if (pending.key !== selectedKey) status.textContent = 'Wait for the previous message to finish before sending again.';
+          return;
+        }
         const destination = target();
         const draft = input.value;
         const text = draft.trim();
@@ -41,7 +69,8 @@
       result(packet) {
         if (packet?.type === 'message_send_result' && packet.clientMessageId === pending?.id) finish(packet);
       },
-      disconnected() { finish(); }
+      disconnected() { finish(); },
+      syncTarget
     };
   }
   if (typeof module !== 'undefined' && module.exports) module.exports = {createComposer};
