@@ -1,12 +1,15 @@
 import { createSwitchBackend } from './backend.mjs';
 import { createControllerNavigation, createTextInput } from './platform.mjs';
+import { wireSwitchResume } from './resume.mjs';
 import { skins, petSvg } from './pet-art.mjs';
 
 const $ = id => document.getElementById(id);
 const root = $('switch-app'), nav = $('switch-nav'), content = $('switch-content'), status = $('switch-status');
 const api = createSwitchBackend();
 let route = 'home', user = null, ready = null, active = null, revision = 0, connected = false;
-let mono = null, pendingSend = null;
+let mono = null, pendingSend = null, reconnecting = null, generation = 0, connectingGeneration = -1, resumeQueued = false, signingOut = false;
+const reconnect = $('switch-reconnect');
+const updateReconnect = () => { reconnect.hidden = !user || connected; reconnect.setAttribute('aria-disabled', String(Boolean(reconnecting))); };
 const histories = new Map(), drafts = new Map();
 const labels = { home:'Home', friends:'Friends', chats:'Messages', servers:'Servers', profile:'Profile and accounts', inbox:'Notifications', pets:'Companion Pets', shop:'Shop', inventory:'Inventory', games:'Games', activity:'Rich Presence' };
 const announce = value => { status.textContent = value; };
@@ -64,15 +67,63 @@ function authenticate(){
     link('Sign in with Microsoft',api.oauthUrl('microsoft')),
     txt('Provider sign-in may return to the regular web app. Come back here after signing in to use the same session.'));
 }
-async function startAccount(){
-  announce('Connecting to MineCord…');await render();
-  try{ready=await api.connect();connected=true;announce('Connected to MineCord.');}
-  catch(error){announce(error.message || 'Not connected. Try again.');}
-  await render();
+function discardSession(){
+  generation++;resumeQueued=false;
+  user=null;ready=null;active=null;histories.clear();drafts.clear();
+  if(pendingSend)clearTimeout(pendingSend.timer);
+  pendingSend=null;
+  api.disconnect();
+  updateReconnect();
+}
+function requestActiveHistory(){
+  if(!active)return;
+  try { api.history(active); } catch(error) { announce(error.message); }
+}
+function startAccount(){
+  if(!user||signingOut)return;
+  if(reconnecting){
+    if(connectingGeneration!==generation)resumeQueued=true;
+    return reconnecting;
+  }
+  const account = user.id, token = generation, previous = ready;
+  const reconnectFocused = document.activeElement===reconnect;
+  connectingGeneration=token;
+  announce('Connecting to MineCord…');
+  reconnecting=(async()=>{
+    try{
+      const verified=await api.me();
+      if(token!==generation)return;
+      if(!verified || verified.id!==account){
+        discardSession();go('home',true);
+        announce('Your MineCord session changed. Sign in again.');
+        return;
+      }
+      const result=await api.connect(account);
+      if(token!==generation)return;
+      ready=result;connected=true;
+      announce('Connected to MineCord.');
+      // Keep the existing composer, draft and controller focus on resume.
+      if(!previous || (!active&&['home','friends','chats','servers','inbox'].includes(route)))await render(reconnectFocused);
+      else if(reconnectFocused && [reconnect,document.body].includes(document.activeElement))content.querySelector('textarea')?.focus();
+      requestActiveHistory();
+    }catch(error){
+      if(token!==generation)return;
+      if(error.status===401||error.status===403||error.code==='account_changed'){
+        discardSession();go('home',true);
+      }
+      announce(error.message || 'Not connected. Try again.');
+    }
+  })().finally(()=>{
+    reconnecting=null;
+    updateReconnect();
+    if(resumeQueued){resumeQueued=false;void startAccount();}
+  });
+  updateReconnect();
+  return reconnecting;
 }
 function openConversation(target,title) {
   active={...target,title};void render(true);
-  try { api.history(active); } catch(error) { announce(error.message); }
+  requestActiveHistory();
 }
 function renderMessages(){
   const list=$('switch-messages'); if(!list || !active)return;
@@ -117,7 +168,14 @@ function incoming(k,item) {
   }
 }
 api.subscribe(event=>{
-  if(event.type==='connection'){connected=event.state==='ready'||event.state==='connected';if(!connected&&pendingSend){clearTimeout(pendingSend.timer);pendingSend=null;announce('Disconnected. Your draft is still here.');}return;}
+  if(event.type==='connection'){
+    const wasConnected=connected;
+    connected=event.state==='connected';
+    updateReconnect();
+    if(!connected&&pendingSend){clearTimeout(pendingSend.timer);pendingSend=null;}
+    if(!connected&&wasConnected&&user)announce('Disconnected. Unsent drafts stay in this preview.');
+    return;
+  }
   if(event.type==='ready'){ready=event;if(event.me)user=event.me;return;}
   if(!ready)return;
   if(event.type==='history')applyHistory('channel:'+event.scope,event.messages);
@@ -185,7 +243,12 @@ async function profileView(){
     ...(providers.providers?.microsoft===true?[link('Link Minecraft Java','/auth/minecraft/link?returnTo=%2Fapp'),link('Link Minecraft Bedrock','/auth/bedrock/link?returnTo=%2Fapp')]:[]),
     txt('Provider verification may return to the regular web app. Return here after verification. No provider tokens are stored by this prototype.'));
   return [section(user.displayName||user.username,txt('@'+user.username),txt(user.title?.name||safe(user.title)||'MineCord member'),
-    button('Sign out',async()=>{await api.signOut();api.disconnect();user=null;ready=null;active=null;histories.clear();drafts.clear();if(pendingSend)clearTimeout(pendingSend.timer);pendingSend=null;go('home',true);})),accountLinks];
+    button('Sign out',async()=>{
+      if(signingOut)return;
+      signingOut=true;generation++;
+      try { await api.signOut(); }
+      finally { signingOut=false;discardSession();go('home',true); }
+    })),accountLinks];
 }
 async function inboxView(){
   const data=await call('/api/calls/missed');
@@ -262,7 +325,7 @@ async function render(focus=false){
     let result;
     if(!user && !['home','games'].includes(current))result=authenticate();
     else switch(current){
-      case 'home': result=user?section('The couch-friendly MineCord',txt('Same MineCord account. Larger controls for handheld and TV.'),button('Open messages',()=>go('chats',true)),...(connected?[]:[button('Reconnect',startAccount)])):authenticate();break;
+      case 'home': result=user?section('The couch-friendly MineCord',txt('Same MineCord account. Larger controls for handheld and TV.'),button('Open messages',()=>go('chats',true))):authenticate();break;
       case 'friends': result=friendsView();break;
       case 'chats': result=chatsView();break;
       case 'servers': result=serversView();break;
@@ -306,5 +369,8 @@ async function fillFromKeyboard(field,purpose,maxLength){
   const value=await textInput.request({purpose,initialValue:field.value,maxLength});
   if(value!==null&&field.isConnected){field.value=value;field.dispatchEvent(new Event('input',{bubbles:true}));field.focus();}
 }
-window.addEventListener('pagehide',()=>controller.stop());
+reconnect.addEventListener('click',()=>void startAccount());
+wireSwitchResume({view:window,document,controller,resume:startAccount,canResume:()=>Boolean(user&&!connected&&!signingOut),
+  suspend(){generation++;resumeQueued=false;api.disconnect();}
+});
 (async()=>{try{user=await api.me();if(user)await startAccount();else{announce('Sign in to sync with MineCord, or try a local game.');await render();}}catch(error){announce(error.message);await render();}})();
