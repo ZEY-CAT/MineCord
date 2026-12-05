@@ -92,6 +92,31 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('phone starts a direct message using an exact username', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = FixtureApi()..fail = false;
+    await signIn(tester, api);
+    await tester.tap(find.byTooltip('New direct message'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '  stranger  ');
+    await tester.pump();
+    await tester.tap(find.text('Open conversation'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hey from the backend'), findsOneWidget);
+    expect(find.text('stranger'), findsWidgets);
+    await tester.enterText(find.byKey(const Key('composer')), 'Hello!');
+    await tester.tap(find.byTooltip('Send message'));
+    await tester.pumpAndSettle();
+    expect(api.sent, ['Hello!']);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('stranger'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('phone opens server channel and navigates back to directory', (
     tester,
   ) async {

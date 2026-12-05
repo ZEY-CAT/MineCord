@@ -25,7 +25,7 @@ class _MineCordAppState extends State<MineCordApp> {
   _Thread? selected;
   String? status;
   bool loading = false, signingIn = false, sending = false, showingChat = false;
-  bool loadingDirectory = false;
+  bool loadingDirectory = false, openingDirect = false;
   int generation = 0, historyRequest = 0;
   Timer? refreshTimer;
   ThemeMode mode = ThemeMode.system;
@@ -139,6 +139,7 @@ class _MineCordAppState extends State<MineCordApp> {
       composer.clear();
       loading = false;
       loadingDirectory = false;
+      openingDirect = false;
       sending = false;
       showingChat = false;
       status = null;
@@ -157,16 +158,85 @@ class _MineCordAppState extends State<MineCordApp> {
     }
   }
 
-  void open(_Thread thread) {
+  Future<void> startDirect(BuildContext context) async {
+    if (openingDirect || account == null) return;
+    final g = generation;
+    setState(() => openingDirect = true);
+    try {
+      var input = '';
+      final peer = await showDialog<String>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+          builder: (context, update) => AlertDialog(
+            title: const Text('New direct message'),
+            content: TextField(
+              autofocus: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              maxLength: 32,
+              decoration: const InputDecoration(labelText: 'Exact username'),
+              onChanged: (value) => update(() => input = value.trim()),
+              onSubmitted: (_) {
+                if (input.isNotEmpty) Navigator.of(context).pop(input);
+              },
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: input.isEmpty
+                    ? null
+                    : () => Navigator.of(context).pop(input),
+                child: const Text('Open conversation'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (peer == null || !mounted || g != generation) return;
+      final existing = direct
+          .where((thread) => thread.id.toLowerCase() == peer.toLowerCase())
+          .firstOrNull;
+      if (existing != null) {
+        open(existing);
+        return;
+      }
+      if (peer.toLowerCase() == label(account?['username']).toLowerCase()) {
+        setState(() => status = 'Enter another MineCord username.');
+        return;
+      }
+      final initial = await api.fetchDirectMessages(peer);
+      if (!mounted || g != generation) return;
+      final thread = _Thread(peer, peer);
+      open(thread, initial: initial);
+    } catch (_) {
+      if (mounted && g == generation) {
+        setState(
+          () => status =
+              'This direct conversation could not be opened. Check the exact username and try again.',
+        );
+      }
+    } finally {
+      if (mounted && g == generation) setState(() => openingDirect = false);
+    }
+  }
+
+  void open(_Thread thread, {List<MineCordRecord>? initial}) {
     if (selected != null) drafts[selected!] = composer.text;
     setState(() {
       selected = thread;
-      history = [];
+      history = initial ?? [];
+      if (initial != null) {
+        historyRequest++;
+        loading = false;
+      }
       composer.text = drafts[thread] ?? '';
       showingChat = true;
       status = null;
     });
-    unawaited(loadHistory(thread));
+    if (initial == null) unawaited(loadHistory(thread));
   }
 
   Future<void> loadHistory(_Thread thread, {bool quiet = false}) async {
@@ -217,6 +287,12 @@ class _MineCordAppState extends State<MineCordApp> {
         drafts.remove(thread);
       }
       if (selected == thread) await loadHistory(thread, quiet: true);
+      if (thread.serverId == null &&
+          !direct.any(
+            (known) => known.id.toLowerCase() == thread.id.toLowerCase(),
+          )) {
+        setState(() => direct = [...direct, thread]);
+      }
     } catch (_) {
       if (mounted && g == generation && selected == thread) {
         setState(
@@ -375,7 +451,16 @@ class _MineCordAppState extends State<MineCordApp> {
       Expanded(
         child: ListView(
           children: [
-            const ListTile(title: Text('Friends & direct messages')),
+            Builder(
+              builder: (context) => ListTile(
+                title: const Text('Friends & direct messages'),
+                trailing: IconButton(
+                  tooltip: 'New direct message',
+                  icon: const Icon(Icons.add_comment_outlined),
+                  onPressed: openingDirect ? null : () => startDirect(context),
+                ),
+              ),
+            ),
             if (direct.isEmpty && !loadingDirectory)
               const ListTile(subtitle: Text('No conversations to show yet.')),
             for (final thread in direct)
