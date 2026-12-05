@@ -1,0 +1,494 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import 'minecord_api.dart';
+
+void main() => runApp(MineCordApp(api: HttpMineCordApi()));
+
+class MineCordApp extends StatefulWidget {
+  const MineCordApp({super.key, required this.api});
+  final MineCordApi api;
+
+  @override
+  State<MineCordApp> createState() => _MineCordAppState();
+}
+
+class _MineCordAppState extends State<MineCordApp> {
+  final username = TextEditingController();
+  final password = TextEditingController();
+  final composer = TextEditingController();
+  final drafts = <_Thread, String>{};
+  Map<String, dynamic>? account;
+  List<_Thread> direct = [], channels = [];
+  List<Map<String, dynamic>> history = [];
+  _Thread? selected;
+  String? status;
+  bool loading = false, signingIn = false, sending = false, showingChat = false;
+  bool loadingDirectory = false;
+  int generation = 0, historyRequest = 0;
+  Timer? refreshTimer;
+  ThemeMode mode = ThemeMode.system;
+
+  MineCordApi get api => widget.api;
+
+  @override
+  void dispose() {
+    refreshTimer?.cancel();
+    api.close();
+    username.dispose();
+    password.dispose();
+    composer.dispose();
+    super.dispose();
+  }
+
+  static String label(Object? value, [String fallback = '']) =>
+      value is String && value.isNotEmpty ? value : fallback;
+
+  Future<void> signIn() async {
+    if (signingIn || username.text.trim().isEmpty || password.text.isEmpty) {
+      return;
+    }
+    final g = ++generation;
+    setState(() {
+      signingIn = true;
+      status = null;
+    });
+    try {
+      final result = await api.login(username.text.trim(), password.text);
+      if (!mounted || generation != g) return;
+      password.clear();
+      setState(() => account = result);
+      refreshTimer?.cancel();
+      refreshTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+        if (selected != null && !loading && !sending) {
+          unawaited(loadHistory(selected!, quiet: true));
+        }
+      });
+      await loadDirectory();
+    } catch (_) {
+      if (mounted && generation == g) {
+        setState(
+          () => status =
+              'Sign-in failed. Check your username, password, and connection.',
+        );
+      }
+    } finally {
+      if (mounted && generation == g) setState(() => signingIn = false);
+    }
+  }
+
+  Future<void> loadDirectory() async {
+    if (loadingDirectory || account == null) return;
+    final g = generation;
+    setState(() {
+      loadingDirectory = true;
+      status = null;
+    });
+    try {
+      final friends = await api.fetchFriends();
+      final servers = await api.fetchServers();
+      final nextDirect = <_Thread>[
+        for (final f in friends)
+          if (label(f['username']).isNotEmpty)
+            _Thread(
+              label(f['username']),
+              label(f['displayName'], label(f['username'])),
+            ),
+      ];
+      final nextChannels = <_Thread>[
+        for (final s in servers)
+          if (label(s['id']).isNotEmpty && s['channels'] is List)
+            for (final c in s['channels'] as List)
+              if (c is Map && label(c['id']).isNotEmpty && c['type'] != 'voice')
+                _Thread(
+                  label(c['id']),
+                  label(c['name'], 'Channel'),
+                  serverId: label(s['id']),
+                  serverName: label(s['name'], 'Server'),
+                ),
+      ];
+      if (!mounted || g != generation) return;
+      setState(() {
+        direct = nextDirect.toSet().toList();
+        channels = nextChannels.toSet().toList();
+      });
+    } catch (_) {
+      if (mounted && g == generation) {
+        setState(
+          () => status = 'Could not load conversations. Use Refresh to retry.',
+        );
+      }
+    } finally {
+      if (mounted && g == generation) setState(() => loadingDirectory = false);
+    }
+  }
+
+  Future<void> signOut() async {
+    if (signingIn) return;
+    final g = ++generation;
+    refreshTimer?.cancel();
+    setState(() {
+      signingIn = true;
+      account = null;
+      selected = null;
+      history = [];
+      direct = [];
+      channels = [];
+      drafts.clear();
+      composer.clear();
+      loading = false;
+      loadingDirectory = false;
+      sending = false;
+      showingChat = false;
+      status = null;
+    });
+    try {
+      await api.logout();
+    } catch (_) {
+      if (mounted && g == generation) {
+        setState(
+          () => status =
+              'Signed out locally. The server could not confirm sign-out.',
+        );
+      }
+    } finally {
+      if (mounted && g == generation) setState(() => signingIn = false);
+    }
+  }
+
+  void open(_Thread thread) {
+    if (selected != null) drafts[selected!] = composer.text;
+    setState(() {
+      selected = thread;
+      history = [];
+      composer.text = drafts[thread] ?? '';
+      showingChat = true;
+      status = null;
+    });
+    unawaited(loadHistory(thread));
+  }
+
+  Future<void> loadHistory(_Thread thread, {bool quiet = false}) async {
+    final g = generation, r = ++historyRequest;
+    if (!quiet) setState(() => loading = true);
+    try {
+      final result = thread.serverId == null
+          ? await api.fetchDirectMessages(thread.id)
+          : await api.fetchChannelMessages(thread.serverId!, thread.id);
+      if (!mounted ||
+          g != generation ||
+          r != historyRequest ||
+          selected != thread)
+        return;
+      setState(() => history = result);
+    } catch (_) {
+      if (!quiet && mounted && g == generation && r == historyRequest) {
+        setState(
+          () => status = 'Could not load messages. Use Refresh to retry.',
+        );
+      }
+    } finally {
+      if (mounted && g == generation && r == historyRequest && loading) {
+        setState(() => loading = false);
+      }
+    }
+  }
+
+  Future<void> send() async {
+    final thread = selected, raw = composer.text;
+    if (thread == null || raw.trim().isEmpty || sending) return;
+    final g = generation;
+    setState(() {
+      sending = true;
+      status = null;
+    });
+    try {
+      if (thread.serverId == null) {
+        await api.sendDirectMessage(thread.id, raw.trim());
+      } else {
+        await api.sendChannelMessage(thread.serverId!, thread.id, raw.trim());
+      }
+      if (!mounted || g != generation) return;
+      if (selected == thread && composer.text == raw) {
+        composer.clear();
+        drafts.remove(thread);
+      } else if (selected != thread && drafts[thread] == raw) {
+        drafts.remove(thread);
+      }
+      if (selected == thread) await loadHistory(thread, quiet: true);
+    } catch (_) {
+      if (mounted && g == generation && selected == thread) {
+        setState(
+          () => status =
+              'Send was not confirmed. Check the conversation before retrying; your draft is still here.',
+        );
+      }
+    } finally {
+      if (mounted && g == generation) setState(() => sending = false);
+    }
+  }
+
+  Widget get notice => status == null
+      ? const SizedBox.shrink()
+      : Padding(
+          padding: const EdgeInsets.all(12),
+          child: Semantics(liveRegion: true, child: Text(status!)),
+        );
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'MineCord',
+    themeMode: mode,
+    theme: ThemeData(
+      colorSchemeSeed: const Color(0xff497d5d),
+      brightness: Brightness.light,
+    ),
+    darkTheme: ThemeData(
+      colorSchemeSeed: const Color(0xff82c09a),
+      brightness: Brightness.dark,
+    ),
+    home: SafeArea(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= 710;
+          return Scaffold(
+            appBar: AppBar(
+              leading: account != null && !wide && showingChat
+                  ? BackButton(
+                      onPressed: () => setState(() => showingChat = false),
+                    )
+                  : Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Image.asset(
+                        'assets/minecord.png',
+                        semanticLabel: 'MineCord white cube',
+                      ),
+                    ),
+              title: Text(
+                account != null && !wide && showingChat
+                    ? selected?.name ?? 'MineCord'
+                    : 'MineCord',
+              ),
+              actions: [
+                IconButton(
+                  tooltip: 'Switch theme',
+                  icon: const Icon(Icons.contrast),
+                  onPressed: () => setState(() {
+                    mode = Theme.of(context).brightness == Brightness.dark
+                        ? ThemeMode.light
+                        : ThemeMode.dark;
+                  }),
+                ),
+                if (account != null)
+                  IconButton(
+                    tooltip: 'Refresh',
+                    icon: const Icon(Icons.refresh),
+                    onPressed: () {
+                      if (selected != null && (wide || showingChat)) {
+                        unawaited(loadHistory(selected!));
+                      }
+                      unawaited(loadDirectory());
+                    },
+                  ),
+              ],
+            ),
+            body: account == null
+                ? signInView()
+                : wide
+                ? Row(
+                    children: [
+                      SizedBox(width: 278, child: directory()),
+                      const VerticalDivider(width: 1),
+                      Expanded(child: chat()),
+                    ],
+                  )
+                : showingChat
+                ? chat()
+                : directory(),
+          );
+        },
+      ),
+    ),
+  );
+
+  Widget signInView() => Center(
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 380),
+        child: AutofillGroup(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Sign in to MineCord',
+                style: TextStyle(fontSize: 27, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Standalone preview • Use your MineCord username and password.',
+              ),
+              const SizedBox(height: 20),
+              TextField(
+                controller: username,
+                enabled: !signingIn,
+                autofillHints: const [AutofillHints.username],
+                textInputAction: TextInputAction.next,
+                decoration: const InputDecoration(
+                  labelText: 'Username',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: password,
+                enabled: !signingIn,
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                autofillHints: const [AutofillHints.password],
+                onSubmitted: (_) => unawaited(signIn()),
+                decoration: const InputDecoration(
+                  labelText: 'Password',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 14),
+              FilledButton(
+                onPressed: signingIn ? null : signIn,
+                child: Text(signingIn ? 'Signing in…' : 'Sign in'),
+              ),
+              notice,
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget directory() => Column(
+    children: [
+      if (loadingDirectory) const LinearProgressIndicator(),
+      if (!showingChat) notice,
+      Expanded(
+        child: ListView(
+          children: [
+            const ListTile(title: Text('Friends & direct messages')),
+            if (direct.isEmpty && !loadingDirectory)
+              const ListTile(subtitle: Text('No conversations to show yet.')),
+            for (final thread in direct)
+              ListTile(
+                selected: selected == thread,
+                leading: const Icon(Icons.chat_bubble_outline),
+                title: Text(thread.name),
+                onTap: () => open(thread),
+              ),
+            const Divider(),
+            const ListTile(title: Text('Servers & text channels')),
+            for (final thread in channels)
+              ListTile(
+                selected: selected == thread,
+                leading: const Icon(Icons.tag),
+                title: Text(thread.name),
+                subtitle: Text(thread.serverName),
+                onTap: () => open(thread),
+              ),
+          ],
+        ),
+      ),
+      const Divider(height: 1),
+      ListTile(
+        leading: const Icon(Icons.account_circle_outlined),
+        title: Text(
+          label(
+            account?['displayName'],
+            label(account?['username'], 'Account'),
+          ),
+        ),
+        trailing: IconButton(
+          tooltip: 'Sign out',
+          icon: const Icon(Icons.logout),
+          onPressed: signOut,
+        ),
+      ),
+    ],
+  );
+
+  Widget chat() {
+    final thread = selected;
+    if (thread == null)
+      return const Center(
+        child: Text('Select a conversation to start chatting.'),
+      );
+    return Column(
+      children: [
+        ListTile(
+          title: Text(
+            thread.serverId == null ? thread.name : '# ${thread.name}',
+          ),
+          subtitle: thread.serverId == null ? null : Text(thread.serverName),
+        ),
+        if (loading) const LinearProgressIndicator(),
+        notice,
+        Expanded(
+          child: history.isEmpty && !loading
+              ? const Center(child: Text('No messages yet.'))
+              : ListView.builder(
+                  reverse: true,
+                  itemCount: history.length,
+                  itemBuilder: (context, index) {
+                    final row = history[history.length - index - 1];
+                    return ListTile(
+                      title: Text(label(row['from'], 'MineCord')),
+                      subtitle: SelectableText(label(row['text'])),
+                    );
+                  },
+                ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: TextField(
+                  key: const Key('composer'),
+                  controller: composer,
+                  minLines: 1,
+                  maxLines: 4,
+                  maxLength: 2000,
+                  decoration: InputDecoration(
+                    labelText: 'Message ${thread.name}',
+                    counterText: '',
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filled(
+                tooltip: 'Send message',
+                onPressed: sending ? null : send,
+                icon: const Icon(Icons.send),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Thread {
+  const _Thread(this.id, this.name, {this.serverId, this.serverName = ''});
+  final String id, name, serverName;
+  final String? serverId;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _Thread && id == other.id && serverId == other.serverId;
+
+  @override
+  int get hashCode => Object.hash(id, serverId);
+}

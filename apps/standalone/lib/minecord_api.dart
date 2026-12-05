@@ -1,0 +1,509 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+typedef MineCordRecord = Map<String, dynamic>;
+
+abstract interface class MineCordApi {
+  Future<MineCordRecord> login(String username, String password);
+  Future<MineCordRecord?> session();
+  Future<void> logout();
+  Future<List<MineCordRecord>> fetchFriends();
+  Future<List<MineCordRecord>> fetchServers();
+  Future<List<MineCordRecord>> fetchDirectMessages(String peerId);
+  Future<List<MineCordRecord>> fetchChannelMessages(
+    String serverId,
+    String channelId,
+  );
+  Future<void> sendDirectMessage(String peerId, String text);
+  Future<void> sendChannelMessage(
+    String serverId,
+    String channelId,
+    String text,
+  );
+  void close();
+}
+
+final class MineCordException implements Exception {
+  const MineCordException(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// Native transport for the hosted MineCord service. No browser or WebView.
+/// The HttpOnly session is kept only in memory for this first client slice.
+final class HttpMineCordApi implements MineCordApi {
+  HttpMineCordApi()
+    : _origin = Uri.https('minecord-8vg2.onrender.com'),
+      _loopback = false,
+      _timeout = const Duration(seconds: 20);
+
+  /// Fixture and isolated local integration tests only. There is deliberately
+  /// no production constructor that accepts a runtime-selected authentication origin.
+  HttpMineCordApi.loopbackForTest(Uri origin, {Duration? timeout})
+    : _origin = _validateLoopback(origin),
+      _loopback = true,
+      _timeout = timeout ?? const Duration(seconds: 5);
+
+  static Uri _validateLoopback(Uri origin) {
+    final address = InternetAddress.tryParse(origin.host);
+    if (origin.scheme != 'http' ||
+        address == null ||
+        !address.isLoopback ||
+        origin.userInfo.isNotEmpty ||
+        (origin.path.isNotEmpty && origin.path != '/') ||
+        origin.hasQuery ||
+        origin.hasFragment) {
+      throw ArgumentError(
+        'The test origin must be a literal HTTP loopback address.',
+      );
+    }
+    return origin;
+  }
+
+  final Uri _origin;
+  final bool _loopback;
+  final Duration _timeout;
+  final HttpClient _http = HttpClient();
+  Future<void> _operations = Future.value();
+  Cookie? _sessionCookie;
+  WebSocket? _socket;
+  Completer<MineCordRecord>? _pending;
+  bool Function(MineCordRecord)? _accept;
+  bool _acceptUntaggedErrors = false;
+  bool _closed = false;
+  int _nextMessage = 0;
+
+  static const _unavailable = MineCordException(
+    'Could not connect to MineCord.',
+  );
+  static const _signedOut = MineCordException('Sign in to MineCord first.');
+  static const _protocol = MineCordException(
+    'MineCord returned an unexpected response.',
+  );
+
+  Future<T> _enqueue<T>(Future<T> Function() action) {
+    final result = _operations.then((_) {
+      if (_closed) throw _unavailable;
+      return action();
+    });
+    _operations = result.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return result;
+  }
+
+  static MineCordRecord _record(Object? value) {
+    if (value is! Map<String, dynamic>) throw _protocol;
+    return value;
+  }
+
+  static List<MineCordRecord> _records(Object? value) {
+    if (value is! List) throw _protocol;
+    return List.unmodifiable(value.map(_record));
+  }
+
+  static List<String> _strings(Object? value) {
+    if (value is! List) throw _protocol;
+    return value.whereType<String>().toList(growable: false);
+  }
+
+  Future<(int, MineCordRecord)> _request(
+    String method,
+    String path, {
+    MineCordRecord? body,
+    bool acceptSession = false,
+  }) async {
+    final uri = _origin.replace(path: path);
+    HttpClientRequest? activeRequest;
+    var expired = false;
+    Future<(int, MineCordRecord)> perform() async {
+      final request = activeRequest = await _http.openUrl(method, uri);
+      if (expired || _closed) {
+        request.abort();
+        throw _unavailable;
+      }
+      request.followRedirects = false;
+      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      request.headers.set('origin', _origin.origin);
+      final session = _sessionCookie;
+      if (session != null) request.cookies.add(session);
+      if (body != null) {
+        request.headers.contentType = ContentType.json;
+        request.write(jsonEncode(body));
+      }
+      final response = await request.close();
+      if (response.statusCode >= 300 && response.statusCode < 400) {
+        await response.drain<void>();
+        throw _protocol;
+      }
+      // These endpoints return only small envelopes, not chat history.
+      const limit = 256 * 1024;
+      final bytes = <int>[];
+      await for (final data in response) {
+        if (expired || _closed) throw _unavailable;
+        if (bytes.length + data.length > limit) throw _protocol;
+        bytes.addAll(data);
+      }
+      final value = _record(jsonDecode(utf8.decode(bytes)));
+      if (acceptSession && response.statusCode == HttpStatus.ok) {
+        final cookies = response.cookies.where(
+          (cookie) =>
+              cookie.name == 'mc_session' &&
+              RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(cookie.value) &&
+              (_loopback || cookie.secure) &&
+              cookie.httpOnly &&
+              (cookie.domain == null || cookie.domain!.isEmpty) &&
+              cookie.path == '/',
+        );
+        if (cookies.length != 1) throw _protocol;
+        // Don't send Cookie attributes back as part of the request.
+        _sessionCookie = Cookie('mc_session', cookies.single.value);
+      }
+      return (response.statusCode, value);
+    }
+
+    try {
+      return await perform().timeout(
+        _timeout,
+        onTimeout: () {
+          expired = true;
+          activeRequest?.abort();
+          throw _unavailable;
+        },
+      );
+    } on IOException {
+      throw _unavailable;
+    } on FormatException {
+      throw _protocol;
+    }
+  }
+
+  Never _fail(MineCordRecord response, String fallback) {
+    final error = response['error'] ?? response['message'];
+    throw MineCordException(
+      error is String && error.isNotEmpty ? error : fallback,
+    );
+  }
+
+  @override
+  Future<MineCordRecord> login(String username, String password) =>
+      _enqueue(() async {
+        if (_sessionCookie != null) {
+          throw const MineCordException('Sign out before changing accounts.');
+        }
+        try {
+          final (status, response) = await _request(
+            'POST',
+            '/api/auth/login',
+            body: {'username': username.trim(), 'password': password},
+            acceptSession: true,
+          );
+          if (status != HttpStatus.ok) _fail(response, 'Could not sign in.');
+          final user = _record(response['user']);
+          if (user['username'] is! String) throw _protocol;
+          return user;
+        } catch (_) {
+          _sessionCookie = null;
+          rethrow;
+        }
+      });
+
+  @override
+  Future<MineCordRecord?> session() => _enqueue(() async {
+    if (_sessionCookie == null) return null;
+    final (status, response) = await _request('GET', '/api/auth/me');
+    if (status == HttpStatus.unauthorized || status == HttpStatus.forbidden) {
+      _sessionCookie = null;
+      _disconnect();
+      return null;
+    }
+    if (status != HttpStatus.ok)
+      _fail(response, 'Could not verify your session.');
+    return _record(response['user']);
+  });
+
+  @override
+  Future<void> logout() => _enqueue(() async {
+    try {
+      if (_sessionCookie == null) return;
+      final (status, response) = await _request('POST', '/api/auth/logout');
+      if (status != HttpStatus.ok)
+        _fail(response, 'Could not revoke the server session.');
+    } finally {
+      _sessionCookie = null;
+      _disconnect();
+    }
+  });
+
+  Future<void> _connect() async {
+    if (_socket?.readyState == WebSocket.open) return;
+    _disconnect();
+    final session = _sessionCookie;
+    if (session == null) throw _signedOut;
+    final target = _origin.replace(path: '/');
+    final address = target.replace(scheme: _loopback ? 'ws' : 'wss');
+    // Uri.replace otherwise keeps the default port of the old scheme, both
+    // protocols share their defaults; explicit fixture ports are preserved.
+    var expired = false;
+    WebSocket socket;
+    try {
+      socket =
+          await WebSocket.connect(
+                address.toString(),
+                customClient: _SingleUpgradeClient(_http, target),
+                headers: {
+                  'origin': _origin.origin,
+                  HttpHeaders.cookieHeader: 'mc_session=${session.value}',
+                },
+              )
+              .then((connection) {
+                if (expired || _closed) {
+                  unawaited(connection.close());
+                  throw _unavailable;
+                }
+                return connection;
+              })
+              .timeout(
+                _timeout,
+                onTimeout: () {
+                  expired = true;
+                  throw _unavailable;
+                },
+              );
+    } on WebSocketException catch (error) {
+      if (error.httpStatusCode == HttpStatus.unauthorized ||
+          error.httpStatusCode == HttpStatus.forbidden) {
+        _sessionCookie = null;
+        throw _signedOut;
+      }
+      throw _unavailable;
+    } on IOException {
+      throw _unavailable;
+    }
+    _socket = socket;
+    final ready = Completer<MineCordRecord>();
+    _pending = ready;
+    _accept = (response) => response['type'] == 'ready';
+    socket.pingInterval = const Duration(seconds: 25);
+    socket.listen(
+      (event) {
+        if (_socket != socket || event is! String) return;
+        try {
+          final response = jsonDecode(event);
+          if (response is! MineCordRecord) return;
+          final pending = _pending;
+          if (pending == null || pending.isCompleted) return;
+          if ((_acceptUntaggedErrors &&
+                  response['type'] == 'error' &&
+                  !response.containsKey('code')) ||
+              _accept!(response)) {
+            pending.complete(response);
+          }
+        } on FormatException {
+          // Ignore invalid unsolicited frames.
+        }
+      },
+      onDone: () {
+        if (_socket == socket) _disconnect();
+      },
+      onError: (Object _) {
+        if (_socket == socket) _disconnect();
+      },
+    );
+    try {
+      await ready.future.timeout(_timeout);
+    } on TimeoutException {
+      _disconnect();
+      throw _unavailable;
+    } finally {
+      if (_pending == ready) {
+        _pending = null;
+        _accept = null;
+        _acceptUntaggedErrors = false;
+      }
+    }
+  }
+
+  Future<MineCordRecord> _exchange(
+    MineCordRecord outgoing,
+    bool Function(MineCordRecord) matches, {
+    String timeoutMessage = 'MineCord did not respond. Try again.',
+    bool acceptUntaggedErrors = true,
+  }) async {
+    await _connect();
+    final pending = Completer<MineCordRecord>();
+    _pending = pending;
+    _accept = matches;
+    _acceptUntaggedErrors = acceptUntaggedErrors;
+    try {
+      _socket!.add(jsonEncode(outgoing));
+      final response = await pending.future.timeout(_timeout);
+      if (response['type'] == 'error')
+        _fail(response, 'MineCord rejected the request.');
+      return response;
+    } on TimeoutException {
+      // History replies are not tagged with unique request IDs. Never let
+      // a delayed reply on this socket satisfy the next request.
+      _disconnect();
+      throw MineCordException(timeoutMessage);
+    } finally {
+      if (_pending == pending) {
+        _pending = null;
+        _accept = null;
+        _acceptUntaggedErrors = false;
+      }
+    }
+  }
+
+  Future<MineCordRecord> _ready() =>
+      _exchange({'type': 'hello'}, (response) => response['type'] == 'ready');
+
+  @override
+  Future<List<MineCordRecord>> fetchFriends() => _enqueue(() async {
+    final ready = await _ready();
+    final members = _record(ready['members']);
+    final accepted = _strings(ready['friends']).toSet();
+    final names = {...accepted, ..._strings(ready['dmPeers'])};
+    return List.unmodifiable(
+      names.map((name) {
+        final profile = members[name];
+        return <String, dynamic>{
+          if (profile is MineCordRecord) ...profile,
+          'username': name,
+          'displayName':
+              profile is MineCordRecord && profile['displayName'] is String
+              ? profile['displayName']
+              : name,
+          'isFriend': accepted.contains(name),
+        };
+      }),
+    );
+  });
+
+  @override
+  Future<List<MineCordRecord>> fetchServers() =>
+      _enqueue(() async => _records((await _ready())['servers']));
+
+  @override
+  Future<List<MineCordRecord>> fetchDirectMessages(String peerId) => _enqueue(
+    () async {
+      final response = await _exchange(
+        {'type': 'dm_history', 'username': peerId},
+        (event) =>
+            event['type'] == 'dm_history' &&
+            event['username'] is String &&
+            (event['username'] as String).toLowerCase() == peerId.toLowerCase(),
+      );
+      return _records(response['messages']);
+    },
+  );
+
+  @override
+  Future<List<MineCordRecord>> fetchChannelMessages(
+    String serverId,
+    String channelId,
+  ) => _enqueue(() async {
+    final scope = '$serverId:$channelId';
+    final response = await _exchange({
+      'type': 'history',
+      'scope': scope,
+    }, (event) => event['type'] == 'history' && event['scope'] == scope);
+    return _records(response['messages']);
+  });
+
+  Future<void> _sendMessage(MineCordRecord outgoing, String text) async {
+    if (text.trim().isEmpty || text.length > 2000) {
+      throw const MineCordException(
+        'Enter a message of up to 2,000 characters.',
+      );
+    }
+    final id = (++_nextMessage).toString();
+    final response = await _exchange(
+      {...outgoing, 'text': text, 'clientMessageId': id},
+      (event) =>
+          event['type'] == 'message_send_result' &&
+          event['clientMessageId'] == id,
+      timeoutMessage:
+          'Delivery is unconfirmed. Refresh this chat before retrying.',
+      acceptUntaggedErrors: false,
+    );
+    if (response['ok'] != true)
+      _fail(response, 'MineCord could not save the message.');
+  }
+
+  @override
+  Future<void> sendDirectMessage(String peerId, String text) =>
+      _enqueue(() => _sendMessage({'type': 'dm', 'to': peerId}, text));
+
+  @override
+  Future<void> sendChannelMessage(
+    String serverId,
+    String channelId,
+    String text,
+  ) => _enqueue(
+    () => _sendMessage({
+      'type': 'message',
+      'scope': '$serverId:$channelId',
+    }, text),
+  );
+
+  void _disconnect() {
+    final socket = _socket;
+    _socket = null;
+    final pending = _pending;
+    // Set state synchronously before closing so stale socket callbacks are ignored.
+    _pending = null;
+    _accept = null;
+    _acceptUntaggedErrors = false;
+    if (pending != null && !pending.isCompleted) {
+      pending.completeError(
+        const MineCordException(
+          'MineCord disconnected. Refresh the conversation before retrying.',
+        ),
+      );
+    }
+    if (socket != null) unawaited(socket.close());
+  }
+
+  @override
+  void close() {
+    _closed = true;
+    _sessionCookie = null;
+    _disconnect();
+    _http.close(force: true);
+  }
+}
+
+/// dart:io's WebSocket handshake normally allows HTTP redirects. Pin it to
+/// the same service root and disable redirect following before cookies attach.
+final class _SingleUpgradeClient implements HttpClient {
+  _SingleUpgradeClient(this.client, this.target);
+  final HttpClient client;
+  final Uri target;
+
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async {
+    if (method != 'GET' ||
+        url.scheme != target.scheme ||
+        url.host != target.host ||
+        url.port != target.port ||
+        url.path != target.path ||
+        url.userInfo.isNotEmpty ||
+        url.query.isNotEmpty ||
+        url.fragment.isNotEmpty) {
+      throw HttpMineCordApi._protocol;
+    }
+    // dart:io reconstructs the handshake URL with empty query/fragment
+    // markers, so use our exact validated target for the HTTP request.
+    final request = await client.openUrl(method, target);
+    request.followRedirects = false;
+    return request;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}

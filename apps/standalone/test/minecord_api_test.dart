@@ -1,0 +1,240 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:minecord_standalone/minecord_api.dart';
+
+const _cookie = 'test_only_000000000000000000000000000000000';
+const _me = {
+  'id': 'usr_fixture',
+  'username': 'tester',
+  'displayName': 'Tester',
+};
+const _history = [
+  {'id': 'msg_1', 'from': 'friend', 'text': 'hello', 'at': 123},
+];
+const _snapshot = {
+  'type': 'ready',
+  'me': _me,
+  'members': {
+    'friend': {'username': 'friend', 'displayName': 'Friend'},
+  },
+  'friends': ['friend'],
+  'dmPeers': ['friend', 'oldPeer'],
+  'servers': [
+    {
+      'id': 'srv_fixture',
+      'name': 'Fixture',
+      'channels': [
+        {'id': 'general', 'name': 'General', 'type': 'text'},
+      ],
+    },
+  ],
+};
+
+Future<void> _json(
+  HttpResponse response,
+  Object value, {
+  int status = 200,
+}) async {
+  response.statusCode = status;
+  response.headers.contentType = ContentType.json;
+  response.write(jsonEncode(value));
+  await response.close();
+}
+
+void main() {
+  late HttpServer server;
+  late MineCordApi api;
+  late List<WebSocket> sockets;
+  late List<MineCordRecord> commands;
+  late bool redirectHttp;
+  late bool redirectSocket;
+  late bool loggedOut;
+  late bool redirectTargetReached;
+  late bool rejectSend;
+  late bool holdSend;
+  late Completer<(WebSocket, String)> lastSend;
+
+  setUp(() async {
+    redirectHttp = redirectSocket = loggedOut = redirectTargetReached = false;
+    rejectSend = holdSend = false;
+    sockets = [];
+    commands = [];
+    lastSend = Completer<(WebSocket, String)>();
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final origin = Uri(scheme: 'http', host: '127.0.0.1', port: server.port);
+    api = HttpMineCordApi.loopbackForTest(origin);
+    server.listen((request) async {
+      final response = request.response;
+      final path = request.uri.path;
+      if (path == '/elsewhere') {
+        redirectTargetReached = true;
+        await _json(response, {});
+      } else if (path == '/api/auth/login') {
+        final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
+        expect(request.method, 'POST');
+        expect(request.headers.value('origin'), origin.origin);
+        expect(body['username'], 'tester');
+        expect(body['password'], 'fixture-password');
+        response.cookies.add(
+          Cookie('mc_session', _cookie)
+            ..httpOnly = true
+            ..path = '/',
+        );
+        await _json(response, {'user': _me});
+      } else {
+        expect(request.cookies.map((cookie) => cookie.name), ['mc_session']);
+        expect(request.cookies.single.value, _cookie);
+        if ((path == '/api/auth/me' && redirectHttp) ||
+            (path == '/' && redirectSocket)) {
+          response.statusCode = HttpStatus.found;
+          response.headers.set(HttpHeaders.locationHeader, '/elsewhere');
+          await response.close();
+        } else if (path == '/api/auth/me') {
+          await _json(response, {'user': _me});
+        } else if (path == '/api/auth/logout') {
+          expect(request.method, 'POST');
+          loggedOut = true;
+          await _json(response, {'ok': true});
+        } else if (path == '/') {
+          final socket = await WebSocketTransformer.upgrade(request);
+          sockets.add(socket);
+          socket.add(jsonEncode(_snapshot));
+          socket.listen((event) {
+            final command = jsonDecode(event as String) as MineCordRecord;
+            commands.add(command);
+            switch (command['type']) {
+              case 'hello':
+                socket.add(jsonEncode(_snapshot));
+              case 'dm_history':
+                socket.add(
+                  jsonEncode({
+                    'type': 'dm_history',
+                    'username': command['username'],
+                    'messages': _history,
+                  }),
+                );
+              case 'history':
+                socket.add(
+                  jsonEncode({
+                    'type': 'history',
+                    'scope': command['scope'],
+                    'messages': _history,
+                  }),
+                );
+              case 'dm' || 'message':
+                final id = command['clientMessageId'] as String;
+                expect(RegExp(r'^[1-9][0-9]{0,14}$').hasMatch(id), isTrue);
+                socket.add(jsonEncode(_ack('9999', ok: true)));
+                if (!lastSend.isCompleted) lastSend.complete((socket, id));
+                if (!holdSend) {
+                  socket.add(jsonEncode(_ack(id, ok: !rejectSend)));
+                }
+              default:
+                fail('Unexpected command: ${command['type']}');
+            }
+          });
+        } else {
+          fail('Unexpected route: $path');
+        }
+      }
+    });
+  });
+
+  tearDown(() async {
+    api.close();
+    await Future.wait(sockets.map((socket) => socket.close()));
+    await server.close(force: true);
+  });
+
+  test(
+    'uses actual auth and WebSocket contracts for friends, servers, chat and logout',
+    () async {
+      expect(await api.session(), isNull);
+      expect(await api.login(' tester ', 'fixture-password'), _me);
+      expect(await api.session(), _me);
+      final friends = await api.fetchFriends();
+      expect(friends.map((record) => record['username']), [
+        'friend',
+        'oldPeer',
+      ]);
+      expect(friends.map((record) => record['isFriend']), [true, false]);
+      expect(friends.first['displayName'], 'Friend');
+      expect((await api.fetchServers()).single['id'], 'srv_fixture');
+      expect(await api.fetchDirectMessages('friend'), _history);
+      expect(
+        await api.fetchChannelMessages('srv_fixture', 'general'),
+        _history,
+      );
+      await api.sendDirectMessage('friend', 'from standalone');
+      expect(commands.last['to'], 'friend');
+      await api.sendChannelMessage('srv_fixture', 'general', 'again');
+      expect(commands.last['scope'], 'srv_fixture:general');
+      await api.logout();
+      expect(loggedOut, isTrue);
+      expect(await api.session(), isNull);
+      await expectLater(api.fetchServers(), throwsA(isA<MineCordException>()));
+    },
+  );
+
+  test(
+    'only a matching confirmation (including rejection) completes a send',
+    () async {
+      await api.login('tester', 'fixture-password');
+      holdSend = true;
+      var confirmed = false;
+      final send = api.sendDirectMessage('friend', 'check ack').then((_) {
+        confirmed = true;
+      });
+      final (socket, id) = await lastSend.future;
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(confirmed, isFalse);
+      socket.add(jsonEncode(_ack(id, ok: true)));
+      await send;
+      expect(confirmed, isTrue);
+      holdSend = false;
+      rejectSend = true;
+      await expectLater(
+        api.sendDirectMessage('friend', 'test rejection'),
+        throwsA(predicate((error) => error.toString() == 'Permission denied.')),
+      );
+    },
+  );
+
+  test(
+    'credentialed HTTP and WebSocket requests do not follow redirects',
+    () async {
+      await api.login('tester', 'fixture-password');
+      redirectHttp = true;
+      await expectLater(api.session(), throwsA(isA<MineCordException>()));
+      redirectSocket = true;
+      await expectLater(api.fetchServers(), throwsA(isA<MineCordException>()));
+      expect(redirectTargetReached, isFalse);
+    },
+  );
+
+  test('test constructor rejects non-loopback and non-origin addresses', () {
+    for (final url in [
+      'https://127.0.0.1',
+      'http://localhost',
+      'http://192.168.1.20',
+      'http://127.0.0.1/alternate',
+      'http://user@127.0.0.1',
+      'http://127.0.0.1/?redirect=foo',
+    ]) {
+      expect(
+        () => HttpMineCordApi.loopbackForTest(Uri.parse(url)),
+        throwsArgumentError,
+      );
+    }
+  });
+}
+
+MineCordRecord _ack(String id, {required bool ok}) => {
+  'type': 'message_send_result',
+  'clientMessageId': id,
+  'ok': ok,
+  if (!ok) 'error': 'Permission denied.',
+};
