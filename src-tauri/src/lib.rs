@@ -163,13 +163,23 @@ async fn check_update(
 async fn install_update(
     app: tauri::AppHandle,
     pending: State<'_, PendingUpdate>,
+    expected_version: Option<String>,
 ) -> Result<(), String> {
     if !updates_enabled() {
         return Err("Automatic updates are not configured for this build.".into());
     }
 
-    let update = pending.0.lock().map_err(|_| "The updater state is unavailable.")?
-        .take().ok_or("There is no verified update ready to install.")?;
+    let update = {
+        let Some(version) = expected_version.as_deref().filter(|version| !version.is_empty()) else {
+            return Err("Reopen MineCord to reload the update screen before installing.".into());
+        };
+        let mut state = pending.0.lock().map_err(|_| "The updater state is unavailable.")?;
+        let current = state.as_ref().ok_or("There is no verified update ready to install.")?;
+        if current.version != version {
+            return Err("The available update changed. Check the new version before installing.".into());
+        }
+        state.take().ok_or("There is no verified update ready to install.")?
+    };
     let progress_app = app.clone();
     let mut received = 0_u64;
     update.download_and_install(

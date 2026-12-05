@@ -58,7 +58,8 @@
   });
 
   install.addEventListener('click', async () => {
-    if (installing) return;
+    if (installing || !offeredVersion) return;
+    const approvedVersion = offeredVersion;
     installing = true;
     install.disabled = true;
     later.disabled = true;
@@ -75,14 +76,14 @@
           install.textContent = 'Check again';
           return;
         }
-        if (update.version !== offeredVersion) {
+        if (update.version !== approvedVersion) {
           // Never substitute a different release for the one the user approved.
           offerUpdate(update);
           return;
         }
         needsRecheck = false;
       }
-      await invoke('install_update');
+      await invoke('install_update', { expectedVersion: approvedVersion });
       restarting = true;
     } catch (error) {
       needsRecheck = true;

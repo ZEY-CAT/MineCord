@@ -482,12 +482,22 @@ test('accounts, server permissions, DM history, unread state, and reconnects', {
     const deniedJoin = sendAndWait(bobSocket, { type: 'join_server', serverId }, message => message.type === 'error');
     const deniedPost = sendAndWait(bobSocket, { type: 'message', scope: channelScope, text: 'not allowed' }, message => message.type === 'error');
     await Promise.all([deniedHistory, deniedJoin, deniedPost]);
+    for (const [packet, reason] of [
+      [{type:'message',scope:channelScope,text:'denied'}, /permission/],
+      [{type:'dm',to:'alice',text:'denied'}, /accepted friends/],
+      [{type:'group_dm_message',groupId:'fake',text:'denied'}, /not found/]
+    ]) {
+      const denied = await sendAndWait(bobSocket, {...packet,clientMessageId:'42'}, m => m.type === 'message_send_result');
+      assert.equal(denied.clientMessageId, '42');
+      assert.equal(denied.ok, false);
+      assert.match(denied.error, reason);
+    }
 
     const invite = await sendAndWait(aliceSocket, { type: 'invite_create', serverId }, message => message.type === 'invite');
     const joined = await sendAndWait(bobSocket, { type: 'invite_join', code: invite.code }, message => message.type === 'server_joined');
     assert.equal(joined.server.id, serverId);
     const serverDelivery = waitFor(bobSocket, message => message.type === 'message' && message.scope === channelScope);
-    aliceSocket.send(JSON.stringify({ type: 'message', scope: channelScope, text: 'channel message' }));
+    assert.deepEqual(await sendAndWait(aliceSocket, { type: 'message', scope: channelScope, text: 'channel message', clientMessageId:'1' }, m=>m.type==='message_send_result'), {type:'message_send_result',clientMessageId:'1',ok:true});
     const firstChannelMessage = (await serverDelivery).item;
     assert.equal(firstChannelMessage.text, 'channel message');
     const channelEdit = { type: 'edit_message', scope: channelScope, messageId: firstChannelMessage.id, text: 'edited channel message' };
@@ -568,7 +578,7 @@ test('accounts, server permissions, DM history, unread state, and reconnects', {
     await callEnded;
 
     const delivered = waitFor(bobSocket, message => message.type === 'dm' && message.message.text === 'first DM');
-    aliceSocket.send(JSON.stringify({ type: 'dm', to: 'bob', text: 'first DM' }));
+    assert.deepEqual(await sendAndWait(aliceSocket, { type: 'dm', to: 'bob', text: 'first DM', clientMessageId:'2' }, m=>m.type==='message_send_result'), {type:'message_send_result',clientMessageId:'2',ok:true});
     const firstDm = await delivered;
     assert.equal(firstDm.unread, 1);
     const bobEdit = waitFor(bobSocket, m => m.type === 'message_edited' && m.messageId === firstDm.message.id);

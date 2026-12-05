@@ -21,6 +21,7 @@ test('chat connects before relay configuration, and reconnect shows a distinct s
       renderMineCordOwnPresence: () => states.push(vm.runInContext('chatTransportState', box)),
       warmMineCordVoice: () => { warmCalls++; return new Promise(() => {}); }
     },
+    chatComposer: { result() {}, disconnected() {} },
     handle: value => handled.push(value),
     leaveServerVoice() {}, finishCall() {}, hideIncomingCall() {},
     callPeers: new Map(), console, setTimeout: callback => scheduled.push(callback)

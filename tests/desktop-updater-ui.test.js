@@ -90,3 +90,34 @@ test('updater renders cumulative progress safely, including unavailable sizes', 
   const rust = readFileSync(path.resolve(__dirname, '../src-tauri/src/lib.rs'), 'utf8');
   assert.match(rust, /let mut received = 0_u64;[\s\S]*received = received\.saturating_add\(chunk as u64\);[\s\S]*format!\("\{received\}, \{total\}"\)/);
 });
+
+test('the installer receives only the version that was offered when the user clicked', async () => {
+  const approvals = [];
+  let available = '1.1.0';
+  const ui = fixture(async (command, args) => {
+    if (command === 'updates_enabled') return true;
+    if (command === 'check_update') return { version: available };
+    if (command === 'install_update') {
+      approvals.push(args.expectedVersion);
+      if (args.expectedVersion !== available) throw 'The available update changed.';
+    }
+  });
+  await ui.check();
+  const install = ui.get('Install');
+  available = '1.1.1'; // Model a different native pending version after the UI rendered.
+  await install.events.get('click')();
+  assert.deepEqual(approvals, ['1.1.0']);
+  assert.equal(install.textContent, 'Retry update');
+  await install.events.get('click')();
+  assert.deepEqual(approvals, ['1.1.0']);
+  assert.equal(ui.get('Title').textContent, 'MINECORD 1.1.1 is ready');
+  await install.events.get('click')();
+  assert.deepEqual(approvals, ['1.1.0', '1.1.1']);
+
+  const rust = readFileSync(path.resolve(__dirname, '../src-tauri/src/lib.rs'), 'utf8');
+  const installer = rust.slice(rust.indexOf('async fn install_update('), rust.indexOf('#[cfg_attr(mobile, tauri::mobile_entry_point)]'));
+  assert.match(installer, /expected_version: Option<String>/);
+  const mismatch = installer.indexOf('if current.version != version');
+  assert.ok(mismatch >= 0 && mismatch < installer.indexOf('state.take()'));
+  assert.match(installer.slice(mismatch, installer.indexOf('state.take()')), /return Err/);
+});
