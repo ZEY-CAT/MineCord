@@ -6,7 +6,7 @@
   "platforms": ["windows"],
   "local": false,
   "remote": {
-    "urls": ["https://minecord-8vg2.onrender.com/app"]
+    "urls": ["https://minecord-8vg2.onrender.com"]
   },
   "permissions": [
     "allow-detect-minecraft-activity",

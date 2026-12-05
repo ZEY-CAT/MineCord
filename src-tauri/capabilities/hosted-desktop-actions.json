@@ -6,7 +6,7 @@
   "platforms": ["windows", "macOS", "linux"],
   "local": false,
   "remote": {
-    "urls": ["https://minecord-8vg2.onrender.com/app"]
+    "urls": ["https://minecord-8vg2.onrender.com"]
   },
   "permissions": [
     "allow-set-companion-overlay",

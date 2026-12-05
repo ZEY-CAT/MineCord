@@ -29,8 +29,29 @@ fn show_update_state(app: &tauri::AppHandle, function: &str, arguments: &str) {
     }
 }
 
+// Windows WebView2 IPC carries the HTTP Origin, not the document path.
+// Keep the capability exact-origin and verify the real WebView URL here.
+fn require_minecord_main(main: &tauri::WebviewWindow) -> Result<(), String> {
+    if main.label() != "main" {
+        return Err("This command is available only in the main MineCord window.".into());
+    }
+    #[cfg(not(mobile))]
+    if !main.url().is_ok_and(|url| {
+        url.origin().ascii_serialization() == "https://minecord-8vg2.onrender.com"
+            && url.path() == "/app" && url.username().is_empty() && url.password().is_none()
+    }) {
+        return Err("This command is available only on the MineCord app page.".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
-fn updates_enabled() -> bool {
+fn updates_enabled(main: tauri::WebviewWindow) -> Result<bool, String> {
+    require_minecord_main(&main)?;
+    Ok(signed_updates_configured())
+}
+
+fn signed_updates_configured() -> bool {
     !cfg!(target_os = "ios") && !cfg!(debug_assertions) && option_env!("MINECORD_UPDATER_ENABLED") == Some("1")
 }
 
@@ -68,16 +89,7 @@ async fn set_companion_overlay(
     visible: bool,
     size: Option<String>,
 ) -> Result<(), String> {
-    if main.label() != "main" {
-        return Err("The desktop pet can only be changed from the MineCord app.".into());
-    }
-    #[cfg(not(mobile))]
-    if !main.url().is_ok_and(|url| {
-        url.origin().ascii_serialization() == "https://minecord-8vg2.onrender.com"
-            && url.path() == "/app" && url.username().is_empty() && url.password().is_none()
-    }) {
-        return Err("The desktop pet request did not come from the MineCord app.".into());
-    }
+    require_minecord_main(&main)?;
     if !visible {
         #[cfg(windows)]
         companion_tray::disable(&app);
@@ -153,9 +165,11 @@ async fn set_companion_overlay(
 #[tauri::command]
 async fn check_update(
     app: tauri::AppHandle,
+    main: tauri::WebviewWindow,
     pending: State<'_, PendingUpdate>,
 ) -> Result<Option<UpdateInfo>, String> {
-    if !updates_enabled() {
+    require_minecord_main(&main)?;
+    if !signed_updates_configured() {
         return Ok(None);
     }
 
@@ -175,10 +189,12 @@ async fn check_update(
 #[tauri::command]
 async fn install_update(
     app: tauri::AppHandle,
+    main: tauri::WebviewWindow,
     pending: State<'_, PendingUpdate>,
     expected_version: Option<String>,
 ) -> Result<(), String> {
-    if !updates_enabled() {
+    require_minecord_main(&main)?;
+    if !signed_updates_configured() {
         return Err("Automatic updates are not configured for this build.".into());
     }
 

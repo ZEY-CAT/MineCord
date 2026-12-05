@@ -15,15 +15,34 @@ test('the hosted app declares every native command and explicitly grants only th
    assert.ok(capabilities.includes(capability.identifier));
    assert.deepEqual(capability.windows,['main']);
    assert.equal(capability.local,false);
-   assert.deepEqual(capability.remote.urls,['https://minecord-8vg2.onrender.com/app']);
+   assert.deepEqual(capability.remote.urls,['https://minecord-8vg2.onrender.com']);
    const scope=new URLPattern(capability.remote.urls[0]);
    assert.equal(scope.test('https://minecord-8vg2.onrender.com/app?oauth=success'),true);
-   assert.equal(scope.test('https://minecord-8vg2.onrender.com/companion.html'),false);
-   assert.equal(scope.test('https://minecord-8vg2.onrender.com/app-other'),false);
+   // WebView2 reports the HTTP Origin without the /app path.
+   assert.equal(scope.test(new URL('https://minecord-8vg2.onrender.com/app').origin),true);
+   assert.equal(scope.test('http://minecord-8vg2.onrender.com'),false);
+   assert.equal(scope.test('https://minecord-8vg2.onrender.com:444'),false);
    assert.equal(scope.test('https://untrusted.example/app'),false);
  }
  assert.deepEqual(desktop.platforms,['windows','macOS','linux']);
  assert.deepEqual(activity.platforms,['windows']);
  assert.deepEqual(declared.map(cmd=>'allow-'+cmd.replaceAll('_','-')).sort(),[...desktop.permissions,...activity.permissions].sort());
  assert.ok(desktop.permissions.includes('allow-set-companion-overlay'));
+});
+
+test('native commands re-check the real app path and main window, not just the IPC origin',()=>{
+ const desktop=read('src/lib.rs');
+ const activity=read('src/activity.rs');
+ for(const source of [desktop,activity]){
+   assert.match(source,/main\.label\(\) != "main"/);
+   assert.match(source,/main\.url\(\)\.is_ok_and/);
+   assert.match(source,/url\.path\(\) == "\/app"/);
+   assert.match(source,/url\.username\(\)\.is_empty\(\)/);
+   assert.match(source,/url\.password\(\)\.is_none\(\)/);
+ }
+ for(const command of ['set_companion_overlay','updates_enabled','check_update','install_update']){
+   const commandSource=desktop.slice(desktop.indexOf('fn '+command+'('));
+   assert.match(commandSource.split('\n}')[0],/require_minecord_main\(&main\)\?/);
+ }
+ assert.equal((activity.match(/require_hosted_main\(&main\)\?/g)||[]).length,2);
 });
