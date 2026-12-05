@@ -8,10 +8,10 @@
   section.className = 'settingsGroup';
   section.setAttribute('aria-labelledby', 'mcDirectPrivacyHeading');
   section.innerHTML = `<h3 id="mcDirectPrivacyHeading">Messaging privacy</h3>
-    <label class="row" style="align-items:flex-start"><input type="checkbox" id="mcDisableNonFriendDMs" checked disabled>
+    <label class="row" style="align-items:flex-start"><input type="checkbox" id="mcDisableNonFriendDMs" disabled>
       <span>Disable DMs from non-friends</span>
     </label>
-    <p class="muted">On by default. Turn this off to let someone sharing a server with you start a DM without a friend request. You can reply while you share a server. Turning this on again stops new shared-server DMs to you. Friend DMs are unaffected unless you block someone. The App Owner’s trusted-contact permissions are managed separately.</p>
+    <p class="muted">Off by default. Anyone who knows your exact MineCord username can start a DM. Turn this on to receive DMs only from accepted friends. Blocking someone stops DMs both ways.</p>
     <label class="row" style="align-items:flex-start"><input type="checkbox" id="mcDisableIncomingFriends" disabled>
       <span>Disable incoming friend requests</span>
     </label>
@@ -72,7 +72,7 @@
     const version = ++requestVersion;
     account = me.id;
     setBusy(true);
-    checkbox.checked = true;
+    checkbox.checked = false;
     disableFriends.checked = false;
     blockUsername.value = '';
     renderBlocks([]);
@@ -164,9 +164,9 @@
     void request('check', { username }).then(data => {
       if (!stillCurrent()) return;
       if (data.allowed === true && typeof data.username === 'string') openKnownDM(data.username);
-      else showAlert('You can message accepted friends or members of a shared server who allow DMs.', 'Direct messages');
-    }).catch(() => {
-      if (stillCurrent()) showAlert('Could not check this direct conversation. Try again.', 'Direct messages');
+      else showAlert('Check the exact MineCord username. Some accounts only accept DMs from friends.', 'Direct messages');
+    }).catch(error => {
+      if (stillCurrent()) showAlert(error.message || 'Could not check this direct conversation. Try again.', 'Direct messages');
     });
   };
 })();

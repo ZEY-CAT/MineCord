@@ -209,6 +209,13 @@ test('accepted friends can DM after friendship fallback migration, reconnects, a
     bob = await openSocket(origin, bobCookie);
     charlie = await openSocket(origin, charlieCookie);
     await befriend(origin, alice, bob, 'dm_alice', 'dm_bob');
+    for (const cookie of [aliceCookie, bobCookie]) {
+      const privacy = await fetch(origin + '/api/direct-messages/privacy', {
+        method: 'POST', headers: { Cookie: cookie, Origin: origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ allowSharedServerDMs: false })
+      });
+      assert.equal(privacy.status, 200);
+    }
     const baseline = waitFor(bob.socket, message => message.type === 'dm' && message.message.text === 'baseline DM');
     alice.socket.send(JSON.stringify({ type: 'dm', to: 'dm_bob', text: 'baseline DM' }));
     await baseline;
@@ -245,13 +252,13 @@ test('accepted friends can DM after friendship fallback migration, reconnects, a
 
     charlie = await openSocket(running.origin, charlieCookie);
     const rejected = await sendAndWait(charlie.socket, { type: 'dm', to: 'dm_alice', text: 'not a friend' }, message => message.type === 'error');
-    assert.match(rejected.message, /accepted friends only/);
+    assert.match(rejected.message, /not available/);
 
     const request = waitFor(alice.socket, message => message.type === 'friend_request' && message.from === 'dm_charlie');
     charlie.socket.send(JSON.stringify({ type: 'friend_request', to: 'dm_alice' }));
     await request;
     const pendingDm = await sendAndWait(charlie.socket, { type: 'dm', to: 'dm_alice', text: 'pending request' }, message => message.type === 'error');
-    assert.match(pendingDm.message, /accepted friends only/);
+    assert.match(pendingDm.message, /not available/);
 
     // Restart after the pending request so canonicalized a/b ordering cannot
     // accidentally make the recipient look like the requester.
@@ -268,7 +275,7 @@ test('accepted friends can DM after friendship fallback migration, reconnects, a
     alice.socket.send(JSON.stringify({ type: 'friend_reject', with: 'dm_charlie' }));
     await rejectedStatus;
     const rejectedDm = await sendAndWait(charlie.socket, { type: 'dm', to: 'dm_alice', text: 'rejected request' }, message => message.type === 'error');
-    assert.match(rejectedDm.message, /accepted friends only/);
+    assert.match(rejectedDm.message, /not available/);
 
     await closeSocket(bob.socket);
     bob = await openSocket(running.origin, bobCookie);
@@ -289,7 +296,7 @@ test('accepted friends can DM after friendship fallback migration, reconnects, a
     const bobHistoryAfterRemoval = await sendAndWait(bob.socket, { type: 'dm_history', username: 'dm_alice' }, message => message.type === 'dm_history');
     assert.equal(bobHistoryAfterRemoval.messages.length, 4);
     const blockedAfterRemoval = await sendAndWait(alice.socket, { type: 'dm', to: 'dm_bob', text: 'must be blocked' }, message => message.type === 'error');
-    assert.match(blockedAfterRemoval.message, /accepted friends only/);
+    assert.match(blockedAfterRemoval.message, /not available/);
   } finally {
     await closeSocket(alice?.socket);
     await closeSocket(bob?.socket);

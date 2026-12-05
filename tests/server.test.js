@@ -482,9 +482,10 @@ test('accounts, server permissions, DM history, unread state, and reconnects', {
     const deniedJoin = sendAndWait(bobSocket, { type: 'join_server', serverId }, message => message.type === 'error');
     const deniedPost = sendAndWait(bobSocket, { type: 'message', scope: channelScope, text: 'not allowed' }, message => message.type === 'error');
     await Promise.all([deniedHistory, deniedJoin, deniedPost]);
+    assert.equal((await httpJson(running.origin, '/api/direct-messages/privacy', { cookie: aliceCookie, method: 'POST', body: { allowSharedServerDMs: false } })).response.status, 200);
     for (const [packet, reason] of [
       [{type:'message',scope:channelScope,text:'denied'}, /permission/],
-      [{type:'dm',to:'alice',text:'denied'}, /accepted friends/],
+      [{type:'dm',to:'alice',text:'denied'}, /not available/],
       [{type:'group_dm_message',groupId:'fake',text:'denied'}, /not found/]
     ]) {
       const denied = await sendAndWait(bobSocket, {...packet,clientMessageId:'42'}, m => m.type === 'message_send_result');
@@ -2358,73 +2359,72 @@ test('channel mentions mark only the eligible target and never leak in history',
   }
 });
 
-test('shared server DMs are private, default off, allow replies, and honor blocks and revocation', { timeout: 40000 }, async () => {
+test('exact-username DMs default open without a shared server; blocks and explicit friend-only privacy persist', { timeout: 40000 }, async () => {
   const port = await availablePort();
   let running = await startServer(port);
   const origin = running.origin;
   const sockets = [];
   try {
-    const Alice = 'SharedDMAlice', Bob = 'SharedDMBob';
+    const Alice = 'OpenDMAlice', Bob = 'OpenDMBob', Other = 'OpenDMOther', Pending = 'OpenDMPending';
     const ac = await createAccount(origin, Alice);
     const bc = await createAccount(origin, Bob);
-    const outsiderCookie = await createAccount(origin, 'SharedDMOutsider');
-    const pendingCookie = await createAccount(origin, 'SharedDMPending', { onboard: false });
+    const oc = await createAccount(origin, Other);
+    const pc = await createAccount(origin, Pending, { onboard: false });
     const a = (await openSocket(origin, ac)).socket, b = (await openSocket(origin, bc)).socket;
-    const outsider = (await openSocket(origin, outsiderCookie)).socket;
-    sockets.push(a, b, outsider);
-    const post = (cookie, action, body) => httpJson(origin, '/api/direct-messages/' + action, { cookie, method: 'POST', body });
+    const outsider = (await openSocket(origin, oc)).socket;
+    sockets.push(a,b,outsider);
+    const post = (cookie, action, body) => httpJson(origin, '/api/direct-messages/' + action, { cookie, method:'POST', body });
     const privacy = cookie => httpJson(origin, '/api/direct-messages/privacy', { cookie });
     const check = async (cookie, username) => (await post(cookie, 'check', { username })).json;
-    const sendDM = (socket, to, text) => {
-      const clientMessageId = String(++sendDM.lastId);
-      return sendAndWait(socket, { type: 'dm', to, text, clientMessageId },
-        msg => msg.type === 'message_send_result' && msg.clientMessageId === clientMessageId);
+    let sendId=100;
+    const dm = (socket,to,text) => {
+      const clientMessageId=String(++sendId);
+      return sendAndWait(socket,{type:'dm',to,text,clientMessageId},m=>m.type==='message_send_result'&&m.clientMessageId===clientMessageId);
     };
-    sendDM.lastId = 100;
-    const server = (await sendAndWait(a, { type: 'create_server', name: 'Private DM Test' }, msg => msg.type === 'server_created')).server;
-    const invite = await httpJson(origin, '/api/invite/create', { cookie: ac, method: 'POST', body: { serverId: server.id } });
-    assert.equal(invite.response.status, 200);
-    const join = await httpJson(origin, '/api/invite/accept', { cookie: bc, method: 'POST', body: { code: invite.json.code } });
-    assert.equal(join.response.status, 200);
+    assert.deepEqual((await privacy(bc)).json, {allowSharedServerDMs:true,disableIncomingFriendRequests:false,blockedUsers:[]});
+    assert.equal((await post(bc,'privacy',{allowSharedServerDMs:'true'})).response.status,400);
+    assert.equal((await post(pc,'privacy',{allowSharedServerDMs:true})).response.status,403);
+    assert.equal(Object.hasOwn((await httpJson(origin,'/api/auth/me',{cookie:bc})).json.user,'allowSharedServerDMs'),false);
+    assert.deepEqual(await check(ac,'OpenDMB'),{allowed:false});
+    assert.deepEqual(await check(ac,Pending),{allowed:false});
+    assert.deepEqual(await check(ac, Bob.toLowerCase()),{allowed:true,username:Bob});
+    const id=(await httpJson(origin,'/api/auth/me',{cookie:bc})).json.user.id;
+    assert.deepEqual(await check(ac,id),{allowed:false});
+    assert.equal((await dm(a,id,'cannot address opaque IDs')).ok,false);
+    assert.equal((await dm(a,Pending,'pending onboarding')).ok,false);
+    const incoming=waitFor(b,m=>m.type==='dm'&&m.message?.text==='first message');
+    assert.equal((await dm(a,Bob,'first message')).ok,true);
+    assert.equal((await incoming).message.from,Alice);
+    assert.equal((await dm(b,Alice,'allowed reply')).ok,true);
+    const unrelatedHistory=await sendAndWait(outsider,{type:'dm_history',username:Bob},m=>m.type==='dm_history');
+    assert.deepEqual(unrelatedHistory.messages,[],'Opening a new DM does not read another pair’s conversation');
 
-    assert.deepEqual((await privacy(bc)).json, { allowSharedServerDMs: false, disableIncomingFriendRequests: false, blockedUsers: [] });
-    assert.deepEqual(await check(ac, Bob), { allowed: false });
-    assert.equal((await sendDM(a, Bob, 'not allowed')).ok, false);
-    assert.equal((await post(bc, 'privacy', { allowSharedServerDMs: 'true' })).response.status, 400);
-    assert.equal((await post(pendingCookie, 'privacy', { allowSharedServerDMs: true })).response.status, 403);
-    assert.equal((await post(bc, 'privacy', { allowSharedServerDMs: true })).response.status, 200);
-    assert.equal(Object.hasOwn((await httpJson(origin, '/api/auth/me', { cookie: bc })).json.user, 'allowSharedServerDMs'), false);
-    assert.deepEqual(await check(outsiderCookie, Bob), { allowed: false });
-    assert.deepEqual(await check(outsiderCookie, 'UnknownFixture'), { allowed: false });
-    assert.equal((await sendDM(outsider, Bob, 'not in shared server')).ok, false);
-    assert.deepEqual(await check(ac, Bob.toLowerCase()), { allowed: true, username: Bob });
-    assert.deepEqual(await check(bc, Alice), { allowed: false }, 'cannot initiate toward an opted-out peer');
-    const incoming = waitFor(b, msg => msg.type === 'dm' && msg.message?.text === 'first message');
-    assert.equal((await sendDM(a, Bob, 'first message')).ok, true);
-    assert.equal((await incoming).message.from, Alice);
-    assert.equal((await sendDM(b, Alice, 'allowed reply')).ok, true);
-
-    const blocked = await post(bc, 'block', { username: Alice, blocked: true });
-    assert.deepEqual(blocked.json.blockedUsers, [Alice]);
-    assert.deepEqual((await privacy(ac)).json.blockedUsers, []);
-    assert.equal((await sendDM(a, Bob, 'blocked inbound')).ok, false);
-    assert.equal((await sendDM(b, Alice, 'blocked outbound')).ok, false);
+    assert.deepEqual((await post(bc,'block',{username:Alice,blocked:true})).json.blockedUsers,[Alice]);
+    assert.deepEqual((await privacy(ac)).json.blockedUsers,[]);
+    assert.equal((await dm(a,Bob,'blocked inbound')).ok,false);
+    assert.equal((await dm(b,Alice,'blocked outgoing')).ok,false);
+    assert.equal((await post(bc,'privacy',{allowSharedServerDMs:false})).response.status,200);
     await Promise.all(sockets.splice(0).map(closeSocket));
     await stopServer(running.child);
-    running = await startServer(port);
-    assert.deepEqual((await privacy(bc)).json, { allowSharedServerDMs: true, disableIncomingFriendRequests: false, blockedUsers: [Alice] });
-    const a2 = (await openSocket(origin, ac)).socket, b2 = (await openSocket(origin, bc)).socket;
-    sockets.push(a2, b2);
-    const history = await sendAndWait(a2, { type: 'dm_history', username: Bob }, msg => msg.type === 'dm_history');
-    assert.deepEqual(history.messages.map(msg => msg.text), ['first message', 'allowed reply']);
-    assert.equal((await post(bc, 'block', { username: Alice, blocked: false })).response.status, 200);
-    assert.equal((await sendDM(a2, Bob, 'allowed after unblock')).ok, true);
-    assert.equal((await post(bc, 'privacy', { allowSharedServerDMs: false })).response.status, 200);
-    assert.equal((await sendDM(a2, Bob, 'revoked inbound')).ok, false);
-    assert.equal((await sendDM(b2, Alice, 'revoked reply')).ok, false);
-    assert.equal((await post(bc, 'privacy', { allowSharedServerDMs: true })).response.status, 200);
-    await sendAndWait(b2, { type: 'server_leave', serverId: server.id }, msg => msg.type === 'server_removed' && msg.serverId === server.id);
-    assert.equal((await sendDM(a2, Bob, 'left shared server')).ok, false);
+    running=await startServer(port);
+    assert.deepEqual((await privacy(bc)).json,{allowSharedServerDMs:false,disableIncomingFriendRequests:false,blockedUsers:[Alice]});
+    assert.equal((await privacy(oc)).json.allowSharedServerDMs,true,'an existing account without an explicit setting still defaults open after restart');
+    const a2=(await openSocket(origin,ac)).socket, b2=(await openSocket(origin,bc)).socket, o2=(await openSocket(origin,oc)).socket;
+    sockets.push(a2,b2,o2);
+    const history=await sendAndWait(a2,{type:'dm_history',username:Bob},m=>m.type==='dm_history');
+    assert.deepEqual(history.messages.map(m=>m.text),['first message','allowed reply']);
+    assert.equal((await post(bc,'block',{username:Alice,blocked:false})).response.status,200);
+    assert.equal((await dm(a2,Bob,'explicit friend-only denies existing nonfriend')).ok,false);
+    assert.equal((await dm(o2,Bob,'explicit friend-only denies stranger')).ok,false);
+    await sendAndWait(a2,{type:'friend_request',to:Bob},m=>m.type==='friend_status');
+    await sendAndWait(b2,{type:'friend_accept',with:Alice},m=>m.type==='friend_status');
+    assert.equal((await dm(a2,Bob,'friend still allowed')).ok,true);
+    assert.equal((await dm(a2,id,'existing friend may use legacy ID')).ok,true);
+    assert.equal((await post(bc,'privacy',{allowSharedServerDMs:true})).response.status,200);
+    assert.equal((await dm(o2,Bob,'allowed after re-enabling')).ok,true);
+    for(let n=0;n<12;n++)await dm(a2,'NonexistentDM'+n,'bounded probe');
+    assert.match((await dm(a2,Other,'limited new DM')).error,/Too many new direct messages/);
+    assert.equal((await dm(a2,Bob,'existing friend remains available')).ok,true);
   } finally {
     await Promise.all(sockets.map(closeSocket));
     await stopServer(running.child);
@@ -2451,7 +2451,7 @@ test('incoming friend request privacy is independent, private, and only affects 
 
     assert.equal((await set('true')).response.status, 400);
     assert.equal((await requestFriend(a, B)).status, 'pending');
-    assert.equal((await set(true)).json.allowSharedServerDMs, false);
+    assert.equal((await set(true)).json.allowSharedServerDMs, true);
     const otherProfile = (await httpJson(origin, '/api/auth/me', { cookie: b.cookie })).json.user;
     assert.equal(Object.hasOwn(otherProfile, 'disableIncomingFriendRequests'), false);
     const denied = await requestFriend(c, B.toLowerCase(), 'error');
