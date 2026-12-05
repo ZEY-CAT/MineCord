@@ -130,9 +130,12 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     }).then(async response => {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Pairing failed.');
-      await chrome.storage.local.set({ serverUrl, activityToken: result.token, activeTabs: [], activeFrames: {} });
-      await refreshActivity();
+      if (typeof result.token !== 'string' || !result.token) throw new Error('MineCord did not confirm pairing.');
+      await chrome.storage.local.set({ serverUrl, activityToken: result.token });
       respond({ ok: true });
+      // A transient activity request must not turn a redeemed, single-use
+      // pairing code into an apparent failure. The heartbeat will retry.
+      await refreshActivity().catch(error => console.error(error));
     }).catch(error => respond({ error: error.message }));
     return true;
   }

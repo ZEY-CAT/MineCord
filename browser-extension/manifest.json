@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "MineCord Eaglercraft Activity",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Shares only whether the configured Eaglercraft game page is open and running.",
   "permissions": ["storage", "tabs", "alarms"],
   "optional_host_permissions": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],

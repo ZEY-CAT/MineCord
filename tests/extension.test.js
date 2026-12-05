@@ -135,3 +135,69 @@ test('download archive is a valid ZIP containing the exact current extension sou
   assert.ok(files.has('options.css'));
   assert.match(files.get('popup.html').toString('utf8'), /Private game activity sharing/);
 });
+
+test('pairing popup defaults to MineCord and accepts the exact old copied label', async () => {
+  const popup = fs.readFileSync(path.join(extensionDir, 'popup.js'), 'utf8');
+  const triggers = {}, requests = [], messages = [];
+  const fields = Object.fromEntries(['server','code','status','pair','unpair','options'].map(id => [id, {
+    value: '', dataset: {}, focus() { this.focused = true; },
+    addEventListener(event, listener) { triggers[id + ':' + event] = listener; }
+  }]));
+  runInNewContext(popup, { URL, document: { getElementById: id => fields[id] }, chrome: {
+    runtime: { sendMessage(message, done) {
+      messages.push(message);
+      done(message.type === 'status' ? { paired: messages.some(m => m.type === 'pair') } : { ok: true });
+    } },
+    permissions: { request(details, done) { requests.push(details); done(true); } }
+  } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fields.server.value, 'https://minecord-8vg2.onrender.com');
+  fields.code.value = 'Please paste a valid code';
+  await triggers['pair:click']();
+  assert.equal(requests.length, 0);
+  assert.equal(fields.code.focused, true);
+  assert.match(fields.status.textContent, /32-character/);
+  const code = 'Abcdef123456789_FgHiJkLmNoPQrS-1';
+  assert.equal(code.length, 32);
+  fields.code.value = 'One-time code (expires in 5 minutes): ' + code;
+  await triggers['pair:click']();
+  assert.equal(requests[0].origins[0], 'https://minecord-8vg2.onrender.com/*');
+  const pair = messages.find(m => m.type === 'pair');
+  assert.equal(pair.code, code);
+  assert.equal(pair.serverUrl, 'https://minecord-8vg2.onrender.com');
+  assert.equal(fields.code.value, '');
+  assert.match(fields.status.textContent, /^Paired\./);
+});
+
+test('a successfully redeemed code stays paired even if the first activity request fails', async () => {
+  const storage = {};
+  let handleMessage;
+  const event = { addListener() {} };
+  const hit = [];
+  runInNewContext(serviceWorker, { URL, console: {error(){}}, fetch: async url => {
+    hit.push(url);
+    if (url.endsWith('/claim')) return { ok: true, json: async () => ({token:'test-activity-token'}) };
+    throw new Error('Simulated offline heartbeat');
+  }, chrome: {
+    runtime: {onInstalled:event,onStartup:event,onMessage:{addListener(handler){handleMessage=handler;}}},
+    alarms:{onAlarm:event}, tabs:{onRemoved:event,onUpdated:event,query:async()=>[]},
+    storage:{local:{get:async()=>storage,set:async object=>Object.assign(storage,object)}}
+  } });
+  const response = await new Promise(resolve => handleMessage({
+    type:'pair',serverUrl:'https://minecord-8vg2.onrender.com',code:'Abcdef123456789_FgHiJkLmNoPQrS-1'
+  },{},resolve));
+  assert.equal(response.ok,true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(hit.length,2);
+  const status = await new Promise(resolve=>handleMessage({type:'status'}, {}, resolve));
+  assert.equal(status.paired,true);
+  assert.equal('activityToken' in status,false);
+});
+
+test('MineCord Activity uses a separate read-only code and copies only the token', () => {
+  const app = fs.readFileSync(path.join(extensionDir,'../public/index.html'),'utf8');
+  assert.match(app,/id="pairingCodeValue" readonly/);
+  assert.match(app,/id="copyPairingCode">Copy pairing code/);
+  assert.match(app,/const code=field\.value;\s*try\{await navigator\.clipboard\.writeText\(code\)/);
+  assert.match(app,/Code expired\. Generate a fresh one to pair\./);
+});

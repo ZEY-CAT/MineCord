@@ -1,4 +1,12 @@
 const $ = id => document.getElementById(id);
+const DEFAULT_SERVER = 'https://minecord-8vg2.onrender.com';
+
+function parsePairingCode(value) {
+  const input = value.trim();
+  const legacy = /^One-time code \(expires in 5 minutes\):\s*([A-Za-z0-9_-]{32})$/i.exec(input);
+  const code = legacy?.[1] ?? input;
+  return /^[A-Za-z0-9_-]{32}$/.test(code) ? code : '';
+}
 
 function setStatus(message, state = 'info') {
   $('status').textContent = message;
@@ -37,12 +45,12 @@ function serverOrigin(value) {
 async function refreshStatus() {
   try {
     const state = await sendMessage({ type: 'status' });
-    if (state.serverUrl && !$('server').value) $('server').value = state.serverUrl;
+    if (!$('server').value.trim()) $('server').value = state.serverUrl || DEFAULT_SERVER;
     $('unpair').disabled = !state.paired;
     setStatus(
       state.paired
         ? 'Paired. Matching Eaglercraft tabs are detected automatically.'
-        : 'Not paired. Enter the MINECORD server URL and one-time Settings code.',
+        : 'Not paired. Paste a fresh code from MineCord Settings → Activity.',
       state.paired ? 'success' : 'info'
     );
   } catch (error) {
@@ -54,31 +62,38 @@ async function refreshStatus() {
 $('pair').addEventListener('click', async () => {
   let origin;
   try {
-    origin = serverOrigin($('server').value);
+    origin = serverOrigin($('server').value.trim() || DEFAULT_SERVER);
   } catch (error) {
     setStatus(error.message, 'error');
     return;
   }
-  const code = $('code').value.trim();
-  if (!/^[A-Za-z0-9_-]{20,100}$/.test(code)) {
-    setStatus('Enter the valid one-time pairing code generated in MINECORD Settings.', 'error');
+  const code = parsePairingCode($('code').value);
+  if (!code) {
+    setStatus('Paste the 32-character code from MineCord Settings → Activity → Generate pairing code.', 'error');
+    $('code').focus();
     return;
   }
 
-  setStatus('Requesting permission to contact this MINECORD server…');
-  if (!await requestOriginPermission(origin)) {
-    setStatus('Permission to contact the MINECORD server was not granted.', 'error');
-    return;
-  }
-
-  setStatus('Validating the one-time code with MINECORD…');
+  const pairButton = $('pair');
+  if (pairButton.disabled) return;
+  pairButton.disabled = true;
   try {
+    setStatus('Requesting permission to contact this MINECORD server…');
+    if (!await requestOriginPermission(origin)) {
+      setStatus('Permission to contact the MINECORD server was not granted.', 'error');
+      return;
+    }
+
+    setStatus('Validating the one-time code with MINECORD…');
     const result = await sendMessage({ type: 'pair', serverUrl: origin, code });
     if (result.error) throw new Error(result.error);
     $('code').value = '';
     await refreshStatus();
   } catch (error) {
-    setStatus(error.message || 'Pairing failed. Check the server URL and code.', 'error');
+    const message = error.message || 'Pairing failed. Check the server URL and code.';
+    setStatus(message === 'Invalid or expired pairing code.' ? 'This code expired or was already used. Generate a fresh code in MineCord and try again.' : message, 'error');
+  } finally {
+    pairButton.disabled = false;
   }
 });
 
