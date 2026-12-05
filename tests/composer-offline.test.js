@@ -5,16 +5,17 @@ const { createComposer } = require('../public/chat-composer');
 
 function setup() {
   const input = {value:'  draft  '}, status = {}, sent = [];
+  const button = {textContent: 'Send', setAttribute(name,value){ this[name] = value; }};
   let connected = false, timer, key = 'dm:friend';
   const composer = createComposer({
-    input,status,
+    input,status,button,
     target: () => ({key, packet:{type:'dm',to:'friend'}}),
     send: packet => connected && !!sent.push(packet),
     clock: {setTimeout(callback) { timer = callback; return 1; }, clearTimeout() {timer = null;}}
   });
   composer.syncTarget();
   const form = {onsubmit: composer.submit};
-  return {input,status,sent,composer, click: () => form.onsubmit({preventDefault(){}}),
+  return {input,status,button,sent,composer, click: () => form.onsubmit({preventDefault(){}}),
     connect: () => {connected = true;}, timeout:()=>timer?.(), switchTo:newKey=>{key = newKey; composer.syncTarget();},
     result: (ok,id=sent.at(-1).clientMessageId) => composer.result({type:'message_send_result',clientMessageId:id,ok,error:'Permission denied'})};
 }
@@ -78,4 +79,27 @@ test('late success removes only the sent draft while a different chat is open', 
   assert.equal(f.input.value, 'public draft');
   f.switchTo('dm:friend');
   assert.equal(f.input.value, '');
+});
+
+test('the button immediately marks a connected send as pending until its matching ack', () => {
+  const f = setup();
+  f.click();
+  assert.equal(f.button.textContent, 'Send');
+  f.connect();
+  f.click();
+  assert.equal(f.button.textContent, 'Sending…');
+  assert.equal(f.button['aria-disabled'], 'true');
+  assert.equal(f.input.value, '  draft  ');
+  f.click();
+  assert.equal(f.sent.length, 1);
+  f.result(true, '999');
+  assert.equal(f.button.textContent, 'Sending…');
+  f.result(true);
+  assert.equal(f.button.textContent, 'Send');
+  assert.equal(f.button['aria-disabled'], 'false');
+  f.input.value = 'second draft';
+  f.click();
+  f.timeout();
+  assert.equal(f.button.textContent, 'Send');
+  assert.equal(f.input.value, 'second draft');
 });

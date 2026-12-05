@@ -1,11 +1,18 @@
 'use strict';
 
 (function (root) {
-  function createComposer({ input, status, target, send, clock = root, timeoutMs = 8000 }) {
+  function createComposer({ input, status, button, target, send, clock = root, timeoutMs = 8000 }) {
     let pending = null;
     let sequence = 0;
     let selectedKey;
     const drafts = new Map();
+    const sendLabel = button?.textContent || 'Send';
+    function showPending() {
+      if (!button) return;
+      // Don't blur the submitter or the message input. submit() already rejects repeats.
+      button.setAttribute('aria-disabled', String(Boolean(pending)));
+      button.textContent = pending ? 'Sending…' : sendLabel;
+    }
     function remember(key, draft, notice) {
       if (key === null) return;
       if (draft || notice) drafts.set(key, {draft, notice});
@@ -28,6 +35,7 @@
       clock.clearTimeout(expected.timer);
       syncTarget();
       pending = null;
+      showPending();
       const notice = message?.ok === true ? '' : message?.error || uncertain;
       let draft = selectedKey === expected.key ? input.value : drafts.get(expected.key)?.draft || '';
       if (message?.ok === true && draft === expected.draft) draft = '';
@@ -65,6 +73,7 @@
         }
         status.textContent = 'Sending…';
         pending = { draft, key: destination.key, id: clientMessageId, timer: clock.setTimeout(() => finish(), timeoutMs) };
+        showPending();
       },
       result(packet) {
         if (packet?.type === 'message_send_result' && packet.clientMessageId === pending?.id) finish(packet);

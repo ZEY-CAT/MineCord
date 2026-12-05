@@ -109,3 +109,5 @@ html[data-mc-gamer-accent="true"]:not([data-mc-appearance="light"]) body {
   #nitroTopBtn { min-height: 44px; padding: 4px; }
   #nitroTopBtn .mcNitroLabel { display: none; }
 }
+
+#composerSend[aria-disabled="true"] { cursor: progress; }
