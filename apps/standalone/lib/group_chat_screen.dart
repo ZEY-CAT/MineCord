@@ -31,6 +31,7 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
         'group_dm_left',
         'group_dm_message',
         'group_dm_unread',
+        'chat_transport_reconnected',
       }.contains(event['type']))
         return;
       _eventRefresh ??= Timer(const Duration(milliseconds: 300), () {
@@ -292,12 +293,14 @@ class _ConversationState extends State<_Conversation> {
   void initState() {
     super.initState();
     _events = widget.chat.events.listen((event) {
-      if (event['type'] != 'group_dm_message' ||
-          event['groupId'] != widget.group.id)
+      if (event['type'] != 'chat_transport_reconnected' &&
+          (event['type'] != 'group_dm_message' ||
+              event['groupId'] != widget.group.id)) {
         return;
+      }
       _eventRefresh ??= Timer(const Duration(milliseconds: 300), () {
         _eventRefresh = null;
-        if (mounted) _refresh();
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) _refresh();
       });
     });
   }

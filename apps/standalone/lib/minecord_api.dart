@@ -656,6 +656,9 @@ final class HttpMineCordApi
       await ready.future.timeout(_timeout);
       if (_socket != socket) throw _unavailable;
       _socketReadyAt = DateTime.now();
+      if (background && !_events.isClosed) {
+        _events.add({'type': 'chat_transport_reconnected'});
+      }
     } on TimeoutException {
       _disconnect(retry: true);
       throw _unavailable;

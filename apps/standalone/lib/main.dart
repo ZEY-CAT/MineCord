@@ -179,6 +179,13 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     inbox?.acceptFrame(frame);
     messageAlerts?.acceptFrame(frame);
     final thread = selected;
+    if (frame['type'] == 'chat_transport_reconnected') {
+      // Fetch only history; leave the draft and pending sends untouched.
+      if (thread != null && !sending) {
+        unawaited(loadHistory(thread, quiet: true));
+      }
+      return;
+    }
     final own = label(account?['username']).toLowerCase();
     if (frame['type'] == 'dm') {
       final message = frame['message'];
