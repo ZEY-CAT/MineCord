@@ -5,6 +5,7 @@ import 'dart:io';
 import 'group_chat.dart';
 import 'messaging_privacy.dart';
 import 'minecord_presence.dart';
+import 'native_calls.dart';
 import 'native_oauth.dart';
 
 typedef MineCordRecord = Map<String, dynamic>;
@@ -39,7 +40,8 @@ final class MineCordException implements Exception {
 
 /// Native transport for the hosted MineCord service. No browser or WebView.
 /// The HttpOnly session is kept only in memory for this first client slice.
-final class HttpMineCordApi implements MineCordApi, MessagingPrivacyApi {
+final class HttpMineCordApi
+    implements MineCordApi, MessagingPrivacyApi, NativeCallTransport {
   HttpMineCordApi()
     : _origin = Uri.https('minecord-8vg2.onrender.com'),
       _loopback = false,
@@ -74,6 +76,22 @@ final class HttpMineCordApi implements MineCordApi, MessagingPrivacyApi {
   final HttpClient _http = HttpClient();
   final _events = StreamController<MineCordRecord>.broadcast();
   Stream<MineCordRecord> get events => _events.stream;
+
+  static const _callTypes = {
+    'incoming_call',
+    'call_member_joined',
+    'call_member_left',
+    'call_signal',
+    'call_declined',
+    'call_state_sync',
+    'call_cancelled',
+    'call_ended',
+    'call_transport_disconnected',
+  };
+
+  @override
+  Stream<CallFrame> get callFrames =>
+      events.where((frame) => _callTypes.contains(frame['type']));
   Future<void> _operations = Future.value();
   Cookie? _sessionCookie;
   WebSocket? _socket;
@@ -365,6 +383,106 @@ final class HttpMineCordApi implements MineCordApi, MessagingPrivacyApi {
     return _records(body['calls']);
   });
 
+  @override
+  Future<List<CallFrame>> callIceServers() => _enqueue(() async {
+    if (_sessionCookie == null) throw _signedOut;
+    final (status, response) = await _request('GET', '/api/rtc-config');
+    final servers = response['iceServers'];
+    if (status != HttpStatus.ok || servers is! List || servers.length > 32) {
+      throw const NativeCallException('Could not load call relay settings.');
+    }
+    final results = <CallFrame>[];
+    final validUrl = RegExp(
+      r'^(stuns?|turns?):[^\s@/#]{1,500}$',
+      caseSensitive: false,
+    );
+    for (final row in servers) {
+      if (row is! CallFrame) continue;
+      final raw = row['urls'];
+      final urls = switch (raw) {
+        String url => [url],
+        List urls when urls.length <= 20 => urls.whereType<String>().toList(),
+        _ => <String>[],
+      };
+      final username = row['username'];
+      final credential = row['credential'];
+      final authenticated =
+          username is String &&
+          username.isNotEmpty &&
+          username.length <= 512 &&
+          credential is String &&
+          credential.isNotEmpty &&
+          credential.length <= 512;
+      final safe = urls
+          .where(
+            (url) =>
+                validUrl.hasMatch(url) &&
+                (!url.toLowerCase().startsWith('turn') || authenticated),
+          )
+          .toList();
+      if (safe.isNotEmpty) {
+        results.add({
+          'urls': safe,
+          if (authenticated) 'username': username,
+          if (authenticated) 'credential': credential,
+        });
+      }
+    }
+    return List.unmodifiable(results);
+  });
+
+  @override
+  Future<CallFrame> startPrivateCall(String peer, NativeCallMedia media) =>
+      _callRequest(
+        {
+          'type': 'call_start',
+          'to': peer,
+          'callType': 'private',
+          'mediaType': media.name,
+        },
+        (frame) =>
+            frame['type'] == 'call_started' &&
+            frame['invited'] is List &&
+            (frame['invited'] as List).any(
+              (name) =>
+                  name is String && name.toLowerCase() == peer.toLowerCase(),
+            ),
+      );
+
+  @override
+  Future<CallFrame> acceptPrivateCall(String callId) => _callRequest({
+    'type': 'call_accept',
+    'callId': callId,
+  }, (frame) => frame['type'] == 'call_accepted' && frame['callId'] == callId);
+
+  Future<CallFrame> _callRequest(
+    CallFrame frame,
+    bool Function(CallFrame) matches,
+  ) => _enqueue(() async {
+    try {
+      return await _exchange(
+        frame,
+        matches,
+        timeoutMessage: 'The call was not confirmed.',
+      );
+    } on MineCordException catch (error) {
+      throw NativeCallException(error.message);
+    }
+  });
+
+  @override
+  Future<void> sendCallFrame(CallFrame frame) => _enqueue(() async {
+    // Hanging up a call on a dead socket must not reopen a session.
+    final socket = _socket;
+    if (_sessionCookie == null ||
+        socket == null ||
+        socket.readyState != WebSocket.open)
+      throw _unavailable;
+    final allowed = {'call_decline', 'call_end', 'call_media', 'call_signal'};
+    if (!allowed.contains(frame['type'])) throw _protocol;
+    socket.add(jsonEncode(frame));
+  });
+
   Future<void> markDirectRead(String peer) => _enqueue(() async {
     await _connect();
     final socket = _socket;
@@ -429,18 +547,19 @@ final class HttpMineCordApi implements MineCordApi, MessagingPrivacyApi {
           final response = jsonDecode(event);
           if (response is! MineCordRecord) return;
           if (!_events.isClosed &&
-              const {
-                'ready',
-                'dm',
-                'dm_unread',
-                'profile_ping',
-                'group_dm_created',
-                'group_dm_updated',
-                'group_dm_left',
-                'group_dm_message',
-                'group_dm_unread',
-                'message',
-              }.contains(response['type'])) {
+              (_callTypes.contains(response['type']) ||
+                  const {
+                    'ready',
+                    'dm',
+                    'dm_unread',
+                    'profile_ping',
+                    'group_dm_created',
+                    'group_dm_updated',
+                    'group_dm_left',
+                    'group_dm_message',
+                    'group_dm_unread',
+                    'message',
+                  }.contains(response['type']))) {
             _events.add(response);
           }
           final pending = _pending;
@@ -614,7 +733,12 @@ final class HttpMineCordApi implements MineCordApi, MessagingPrivacyApi {
         ),
       );
     }
-    if (socket != null) unawaited(socket.close());
+    if (socket != null) {
+      if (!_closed && !_events.isClosed) {
+        _events.add({'type': 'call_transport_disconnected'});
+      }
+      unawaited(socket.close());
+    }
   }
 
   @override

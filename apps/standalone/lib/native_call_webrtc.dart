@@ -1,0 +1,257 @@
+import 'dart:async';
+
+import 'package:flutter_webrtc/flutter_webrtc.dart';
+
+import 'native_calls.dart';
+
+/// The native plugin captures actual microphone/camera tracks and exchanges
+/// standard WebRTC descriptions and ICE candidates with MineCord's web client.
+class WebRtcCallPeer implements NativeCallPeer {
+  WebRtcCallPeer._(
+    this._pc,
+    this._local,
+    this.localVideo,
+    this.remoteVideo,
+    this._send,
+    this._connection,
+  );
+
+  final RTCPeerConnection _pc;
+  final MediaStream _local;
+  final RTCVideoRenderer? localVideo;
+  final RTCVideoRenderer? remoteVideo;
+  final void Function(CallFrame) _send;
+  final void Function(bool) _connection;
+  final _localIce = <CallFrame>[];
+  final _remoteIce = <RTCIceCandidate>[];
+  bool _closed = false;
+  bool _localSent = false;
+  bool _hasRemoteDescription = false;
+  bool _hasRemoteAudio = false;
+  bool _transportConnected = false;
+
+  static Future<NativeCallPeer> create(
+    NativeCallMedia kind,
+    List<CallFrame> ice,
+    void Function(CallFrame) onSignal,
+    void Function(bool) onConnection,
+    bool Function() isCurrent,
+  ) async {
+    MediaStream? local;
+    RTCPeerConnection? pc;
+    RTCVideoRenderer? localVideo;
+    RTCVideoRenderer? remoteVideo;
+    WebRtcCallPeer? peer;
+    final video = kind == NativeCallMedia.video;
+    try {
+      if (!isCurrent()) throw const NativeCallException('Call canceled.');
+      local = await navigator.mediaDevices.getUserMedia({
+        'audio': true,
+        'video': video ? {'facingMode': 'user'} : false,
+      });
+      if (!isCurrent()) throw const NativeCallException('Call canceled.');
+      if (local.getAudioTracks().isEmpty ||
+          (video && local.getVideoTracks().isEmpty)) {
+        throw const NativeCallException(
+          'Could not use the microphone or camera.',
+        );
+      }
+      pc = await createPeerConnection({
+        'iceServers': ice,
+        'sdpSemantics': 'unified-plan',
+      });
+      if (!isCurrent()) throw const NativeCallException('Call canceled.');
+      if (video) {
+        localVideo = RTCVideoRenderer();
+        remoteVideo = RTCVideoRenderer();
+        await localVideo.initialize();
+        await remoteVideo.initialize();
+        localVideo.srcObject = local;
+      }
+      if (!isCurrent()) throw const NativeCallException('Call canceled.');
+      final connection = peer = WebRtcCallPeer._(
+        pc,
+        local,
+        localVideo,
+        remoteVideo,
+        onSignal,
+        onConnection,
+      );
+      pc.onIceCandidate = connection._onLocalIce;
+      pc.onTrack = (event) {
+        if (connection._closed) return;
+        if (event.track.kind == 'audio') connection._hasRemoteAudio = true;
+        if (event.track.kind == 'video' && event.streams.isNotEmpty) {
+          remoteVideo?.srcObject = event.streams.first;
+        }
+        // Remote audio is playout on the peer connection, not a microphone loop.
+        connection._reportConnection();
+      };
+      pc.onConnectionState = (state) {
+        connection._transportConnected =
+            state == RTCPeerConnectionState.RTCPeerConnectionStateConnected;
+        connection._reportConnection();
+      };
+      for (final track in local.getTracks()) {
+        await pc.addTrack(track, local);
+        if (!isCurrent()) throw const NativeCallException('Call canceled.');
+      }
+      return connection;
+    } catch (_) {
+      if (peer != null) {
+        await peer.close();
+      } else {
+        if (local != null) await _disposeLocal(local);
+        if (pc != null) await _ignore(pc.dispose);
+        if (localVideo != null) await _ignore(localVideo.dispose);
+        if (remoteVideo != null) await _ignore(remoteVideo.dispose);
+      }
+      throw const NativeCallException(
+        'Could not use the microphone or camera. Check permissions and try again.',
+      );
+    }
+  }
+
+  void _reportConnection() {
+    if (!_closed) _connection(_transportConnected && _hasRemoteAudio);
+  }
+
+  void _onLocalIce(RTCIceCandidate candidate) {
+    if (_closed) return;
+    final value = <String, dynamic>{'candidate': candidate.toMap()};
+    if (!validNativeCallSignal(value)) return;
+    if (_localSent) {
+      _send(value);
+    } else if (_localIce.length < 128) {
+      _localIce.add(value);
+    }
+  }
+
+  Future<void> _publish(RTCSessionDescription description) async {
+    // The first trickled candidate can arrive before setLocalDescription
+    // completes. Send it only after the corresponding SDP.
+    _localSent = false;
+    await _pc.setLocalDescription(description);
+    if (_closed) return;
+    final local = await _pc.getLocalDescription();
+    if (_closed) return;
+    final signal = <String, dynamic>{'description': local?.toMap()};
+    if (!validNativeCallSignal(signal)) {
+      throw const NativeCallException(
+        'The device did not produce valid call media.',
+      );
+    }
+    _send(signal);
+    _localSent = true;
+    for (final candidate in _localIce) {
+      _send(candidate);
+    }
+    _localIce.clear();
+  }
+
+  @override
+  Future<void> offer({bool iceRestart = false}) async {
+    if (_closed ||
+        await _pc.getSignalingState() !=
+            RTCSignalingState.RTCSignalingStateStable)
+      return;
+    final description = await _pc.createOffer({'iceRestart': iceRestart});
+    if (!_closed) await _publish(description);
+  }
+
+  @override
+  Future<void> receive(CallFrame signal) async {
+    if (_closed || !validNativeCallSignal(signal)) return;
+    if (signal['description'] case final CallFrame value) {
+      final kind = value['type'] as String;
+      final state = await _pc.getSignalingState();
+      if (_closed) return;
+      // Initial offerer is deterministic on both peers. Discard duplicate
+      // answers; do not tear down a working connection on replay.
+      if ((kind == 'answer' &&
+              state != RTCSignalingState.RTCSignalingStateHaveLocalOffer) ||
+          (kind == 'offer' &&
+              state != RTCSignalingState.RTCSignalingStateStable))
+        return;
+      await _pc.setRemoteDescription(
+        RTCSessionDescription(value['sdp'] as String, kind),
+      );
+      if (_closed) return;
+      _hasRemoteDescription = true;
+      final pending = List<RTCIceCandidate>.of(_remoteIce);
+      _remoteIce.clear();
+      for (final candidate in pending) {
+        if (_closed) return;
+        await _pc.addCandidate(candidate);
+      }
+      if (kind == 'offer' && !_closed) {
+        final answer = await _pc.createAnswer();
+        if (!_closed) await _publish(answer);
+      }
+    } else if (signal['candidate'] case final CallFrame value) {
+      final candidate = RTCIceCandidate(
+        value['candidate'] as String,
+        value['sdpMid'] as String?,
+        value['sdpMLineIndex'] as int?,
+      );
+      if (_hasRemoteDescription) {
+        await _pc.addCandidate(candidate);
+      } else if (_remoteIce.length < 128) {
+        _remoteIce.add(candidate);
+      }
+    }
+  }
+
+  @override
+  void setMicrophoneEnabled(bool enabled) {
+    if (_closed) return;
+    for (final track in _local.getAudioTracks()) {
+      track.enabled = enabled;
+    }
+  }
+
+  @override
+  void setCameraEnabled(bool enabled) {
+    if (_closed) return;
+    for (final track in _local.getVideoTracks()) {
+      track.enabled = enabled;
+    }
+  }
+
+  static Future<void> _ignore(Future<void> Function() operation) async {
+    try {
+      await operation();
+    } catch (_) {}
+  }
+
+  static Future<void> _disposeLocal(MediaStream local) async {
+    // Turn off every track before awaiting asynchronous native release.
+    final tracks = local.getTracks();
+    for (final track in tracks) {
+      track.enabled = false;
+    }
+    await Future.wait(tracks.map((track) => _ignore(track.stop)));
+    await _ignore(local.dispose);
+  }
+
+  @override
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    _pc.onIceCandidate = null;
+    _pc.onConnectionState = null;
+    _pc.onTrack = null;
+    _localIce.clear();
+    _remoteIce.clear();
+    final stopping = _disposeLocal(_local);
+    if (localVideo != null) localVideo!.srcObject = null;
+    if (remoteVideo != null) remoteVideo!.srcObject = null;
+    await Future.wait([
+      stopping,
+      _ignore(_pc.close),
+      if (localVideo != null) _ignore(localVideo!.dispose),
+      if (remoteVideo != null) _ignore(remoteVideo!.dispose),
+    ]);
+    await _ignore(_pc.dispose);
+  }
+}

@@ -12,6 +12,9 @@ import 'minecord_api.dart';
 import 'minecord_presence.dart';
 import 'messaging_privacy.dart';
 import 'messaging_privacy_screen.dart';
+import 'native_call_panel.dart';
+import 'native_call_webrtc.dart';
+import 'native_calls.dart';
 import 'native_oauth.dart';
 import 'notifications.dart';
 import 'pet_screen.dart';
@@ -43,6 +46,8 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   ThemeMode mode = ThemeMode.system;
   NativeInboxController? inbox;
   AndroidMessageAlerts? messageAlerts;
+  NativeCallController? nativeCalls;
+  Map<String, String> acceptedCallPeers = {};
   bool requestingAlerts = false;
   static const browserChannel = MethodChannel('net.minecord/browser-auth');
   NativeOAuthHandoff<MineCordRecord>? browserAuth;
@@ -62,6 +67,11 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     if (defaultTargetPlatform == TargetPlatform.android) {
       WidgetsBinding.instance.addObserver(this);
       messageAlerts = AndroidMessageAlerts();
+      // Keep the existing preview binary's UI unchanged until an explicit
+      // tester build passes the on-device microphone/camera checks.
+      if (const bool.fromEnvironment('MINECORD_PREVIEW_NATIVE_CALLS')) {
+        nativeCalls = NativeCallController(client, WebRtcCallPeer.create);
+      }
     }
     final platform = defaultTargetPlatform;
     if (const {
@@ -247,6 +257,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     unawaited(events?.cancel() ?? Future<void>.value());
     if (messageAlerts != null) WidgetsBinding.instance.removeObserver(this);
     messageAlerts?.startSession(null);
+    nativeCalls?.dispose();
     if (browserAuth != null) {
       browserChannel.setMethodCallHandler(null);
       browserAuth?.cancelPending();
@@ -377,6 +388,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   Future<void> activateAccount(MineCordRecord result) async {
     password.clear();
     inbox?.startSession(label(result['username']));
+    nativeCalls?.setAccount(label(result['username']));
     messageAlerts?.startSession(label(result['username']));
     setState(() => account = result);
     refreshTimer?.cancel();
@@ -450,6 +462,14 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       setState(() {
         direct = nextDirect.toSet().toList();
         channels = nextChannels.toSet().toList();
+        acceptedCallPeers = {
+          for (final friend in friends)
+            if (friend['isFriend'] == true &&
+                label(friend['username']).isNotEmpty)
+              label(friend['username']).toLowerCase(): label(
+                friend['username'],
+              ),
+        };
       });
     } catch (_) {
       if (mounted && g == generation) {
@@ -467,6 +487,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     final g = ++generation;
     refreshTimer?.cancel();
     inbox?.startSession(null);
+    nativeCalls?.setAccount(null);
     messageAlerts?.startSession(null);
     setState(() {
       signingIn = true;
@@ -474,6 +495,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       selected = null;
       history = [];
       direct = [];
+      acceptedCallPeers = {};
       channels = [];
       drafts.clear();
       composer.clear();
@@ -760,6 +782,9 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                   ),
               ],
             ),
+            bottomNavigationBar: account != null && nativeCalls != null
+                ? NativeCallPanel(calls: nativeCalls!)
+                : null,
             body: account == null
                 ? signInView()
                 : wide
@@ -955,6 +980,9 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       return const Center(
         child: Text('Select a conversation to start chatting.'),
       );
+    final callPeer = thread.serverId == null
+        ? acceptedCallPeers[thread.id.toLowerCase()]
+        : null;
     return Column(
       children: [
         ListTile(
@@ -962,6 +990,36 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
             thread.serverId == null ? thread.name : '# ${thread.name}',
           ),
           subtitle: thread.serverId == null ? null : Text(thread.serverName),
+          trailing: callPeer == null || nativeCalls == null
+              ? null
+              : ListenableBuilder(
+                  listenable: nativeCalls!,
+                  builder: (context, _) => Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: 'Start voice call',
+                        onPressed: nativeCalls!.session != null
+                            ? null
+                            : () => nativeCalls!.start(
+                                callPeer,
+                                NativeCallMedia.audio,
+                              ),
+                        icon: const Icon(Icons.phone),
+                      ),
+                      IconButton(
+                        tooltip: 'Start video call',
+                        onPressed: nativeCalls!.session != null
+                            ? null
+                            : () => nativeCalls!.start(
+                                callPeer,
+                                NativeCallMedia.video,
+                              ),
+                        icon: const Icon(Icons.videocam),
+                      ),
+                    ],
+                  ),
+                ),
         ),
         if (loading) const LinearProgressIndicator(),
         notice,
