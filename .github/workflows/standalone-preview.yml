@@ -19,6 +19,24 @@ env:
   DART_SUPPRESS_ANALYTICS: 'true'
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.platforms.outputs.matrix }}
+    steps:
+      - id: platforms
+        shell: bash
+        env:
+          TAG_EVENT: ${{ startsWith(github.ref, 'refs/tags/standalone-preview-') }}
+        run: |
+          set -euo pipefail
+          matrix=$(jq -cn --arg tag "$TAG_EVENT" '{include: ([
+            {runner:"windows-2025", build:"windows", artifact:"build/windows/x64/runner/Release"},
+            {runner:"ubuntu-24.04", build:"linux", artifact:"build/linux/MineCord-linux-x64-preview.tar.gz"},
+            {runner:"macos-26", build:"macos", artifact:"build/macos/MineCord-macOS-universal-unsigned.zip"},
+            {runner:"ubuntu-24.04", build:"apk", artifact:(if $tag == "true" then "build/app/outputs/flutter-apk/app-release.apk" else "build/app/outputs/flutter-apk/app-debug.apk" end)}
+          ] + (if $tag == "true" then [] else [{runner:"macos-26", build:"ios", artifact:"build/ios/preview-dist/*"}] end))}')
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
   verify:
     if: ${{ !startsWith(github.ref, 'refs/tags/standalone-preview-') }}
     name: Analyze and test the standalone client
@@ -41,18 +59,11 @@ jobs:
       - run: flutter test --no-pub
   package:
     name: Compile unsigned ${{ matrix.build }} preview
-    needs: verify
-    if: ${{ !cancelled() && (needs.verify.result == 'success' || (needs.verify.result == 'skipped' && startsWith(github.ref, 'refs/tags/standalone-preview-'))) }}
+    needs: [plan, verify]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.verify.result == 'success' || (needs.verify.result == 'skipped' && startsWith(github.ref, 'refs/tags/standalone-preview-'))) }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - {runner: windows-2025, build: windows, artifact: 'build/windows/x64/runner/Release'}
-          - {runner: ubuntu-24.04, build: linux, artifact: 'build/linux/MineCord-linux-x64-preview.tar.gz'}
-          - {runner: macos-26, build: macos, artifact: 'build/macos/MineCord-macOS-universal-unsigned.zip'}
-          - {runner: ubuntu-24.04, build: apk, artifact: 'build/app/outputs/flutter-apk/app-debug.apk'}
-          - {runner: macos-26, build: ios, artifact: 'build/ios/preview-dist/*'}
-        exclude: ${{ fromJSON(startsWith(github.ref, 'refs/tags/standalone-preview-') && '[{"build":"ios"}]' || '[]') }}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -163,7 +174,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: minecord-standalone-preview-${{ matrix.build }}
-          path: apps/standalone/${{ matrix.build == 'apk' && startsWith(github.ref, 'refs/tags/standalone-preview-') && 'build/app/outputs/flutter-apk/app-release.apk' || matrix.artifact }}
+          path: apps/standalone/${{ matrix.artifact }}
           if-no-files-found: error
           retention-days: 7
   publish-preview:
