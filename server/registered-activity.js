@@ -1,6 +1,6 @@
 'use strict';
 
-const GAMES = new Set(['roblox','fortnite','rocket-league','stardew-valley','terraria','valorant','among-us']);
+const GAMES = new Set(['java','bedrock','roblox','fortnite','rocket-league','stardew-valley','terraria','valorant','among-us']);
 const TTL = 35_000;
 function validRegisteredGame(game) { return game === null || GAMES.has(game); }
 

@@ -32,3 +32,19 @@ test('heartbeats preserve start time; logout, timeout and reappearance work inde
  assert.equal(state.read('alice').startedAt,now);
  state.clear('alice');assert.equal(state.read('alice'),null);
 });
+
+test('standalone Windows sends only an edition and clears its own session', () => {
+ assert.equal(validRegisteredGame('java'), true);
+ assert.equal(validRegisteredGame('bedrock'), true);
+ let now = 1000;
+ const activity = createRegisteredActivity(() => now);
+ activity.set('alice', 'other-device', 'roblox');
+ now++;
+ activity.set('alice', 'one-pc', 'bedrock');
+ assert.equal(activity.read('alice').game, 'bedrock');
+ assert.doesNotMatch(JSON.stringify(activity.read('alice')), /one-pc|other-device/);
+ activity.set('alice', 'one-pc', null);
+ assert.equal(activity.read('alice').game, 'roblox');
+ now += 35_001;
+ assert.equal(activity.read('alice'), null);
+});

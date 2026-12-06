@@ -18,6 +18,7 @@ import 'native_calls.dart';
 import 'native_oauth.dart';
 import 'notifications.dart';
 import 'pet_screen.dart';
+import 'windows_game_sharing.dart';
 
 void main() => runApp(MineCordApp(api: HttpMineCordApi()));
 
@@ -49,6 +50,8 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   NativeCallController? nativeCalls;
   Map<String, String> acceptedCallPeers = {};
   bool requestingAlerts = false;
+  WindowsGameSharing? gameSharing;
+  bool changingGameSharing = false;
   static const browserChannel = MethodChannel('net.minecord/browser-auth');
   NativeOAuthHandoff<MineCordRecord>? browserAuth;
   bool browserAvailable = false, browserAwaiting = false;
@@ -74,6 +77,21 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       }
     }
     final platform = defaultTargetPlatform;
+    if (platform == TargetPlatform.windows) {
+      const channel = MethodChannel('net.minecord/minecraft-presence');
+      gameSharing = WindowsGameSharing(
+        detect: () => channel.invokeMethod<String>('detect'),
+        publish: client.presence.publishWindowsMinecraft,
+        onServerStop: () {
+          if (mounted && account != null) {
+            setState(
+              () => status =
+                  'Windows Minecraft detection was stopped by your sharing settings.',
+            );
+          }
+        },
+      );
+    }
     if (const {
       TargetPlatform.android,
       TargetPlatform.iOS,
@@ -190,12 +208,79 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     });
   }
 
+  Future<void> toggleWindowsGameSharing() async {
+    final detector = gameSharing;
+    final client = transport;
+    if (detector == null ||
+        client == null ||
+        changingGameSharing ||
+        account == null)
+      return;
+    final session = generation;
+    setState(() => changingGameSharing = true);
+    try {
+      if (detector.enabled) {
+        await detector.stop();
+        if (mounted && generation == session) {
+          setState(() => status = 'Windows Minecraft detection is off.');
+        }
+        return;
+      }
+      final supported = await client.presence.supportsWindowsMinecraft();
+      final sharing = supported && (await client.presence.load()).enabled;
+      if (!mounted || generation != session) return;
+      if (!supported || !sharing) {
+        setState(
+          () => status = !supported
+              ? 'This server does not support Windows Minecraft detection yet.'
+              : 'Turn on Share game activity in Rich Presence first.',
+        );
+        return;
+      }
+      final context = navigator.currentContext;
+      if (context == null || !context.mounted) return;
+      final consent = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Detect Minecraft on this PC?'),
+          content: const Text(
+            'For this sign-in, MineCord can detect Minecraft Java or Bedrock while it runs. Only the edition is shared with accepted friends. It is hidden while you are Offline. You can turn detection off at any time.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Turn on detection'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || generation != session || consent != true) return;
+      detector.enable();
+      setState(
+        () => status = 'Windows Minecraft detection is on for this sign-in.',
+      );
+    } catch (_) {
+      if (mounted && generation == session) {
+        setState(() => status = 'Could not check game sharing. Try again.');
+      }
+    } finally {
+      if (mounted && generation == session)
+        setState(() => changingGameSharing = false);
+    }
+  }
+
   void openAccountSettings(String section) {
     if (!mounted || account == null) return;
     final accountKey = ValueKey(
       label(account?['id'], label(account?['username'])),
     );
-    if (section == 'message-alerts') {
+    if (section == 'game-detection') {
+      unawaited(toggleWindowsGameSharing());
+    } else if (section == 'message-alerts') {
       unawaited(toggleMessageAlerts());
     } else if (section == 'privacy' && api is MessagingPrivacyApi) {
       unawaited(
@@ -231,7 +316,20 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
               body: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 640),
-                  child: MineCordPresencePanel(key: accountKey, api: presence),
+                  child: MineCordPresencePanel(
+                    key: accountKey,
+                    api: presence,
+                    onSharingDisabled: () {
+                      final detector = gameSharing;
+                      if (detector != null) {
+                        unawaited(
+                          detector.stop().whenComplete(() {
+                            if (mounted) setState(() {});
+                          }),
+                        );
+                      }
+                    },
+                  ),
                 ),
               ),
             ),
@@ -263,8 +361,13 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       browserAuth?.cancelPending();
       pendingBrowserUrl = null;
     }
+    final detector = gameSharing;
+    if (detector == null) {
+      api.close();
+    } else {
+      unawaited(detector.stop().whenComplete(api.close));
+    }
     inbox?.dispose();
-    api.close();
     username.dispose();
     password.dispose();
     composer.dispose();
@@ -503,11 +606,13 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       loadingDirectory = false;
       openingDirect = false;
       requestingAlerts = false;
+      changingGameSharing = false;
       sending = false;
       showingChat = false;
       status = null;
     });
     try {
+      await gameSharing?.stop();
       await api.logout();
     } catch (_) {
       if (mounted && g == generation) {
@@ -733,6 +838,16 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                     tooltip: 'Account settings',
                     icon: const Icon(Icons.settings_outlined),
                     itemBuilder: (_) => [
+                      if (gameSharing case final detector?)
+                        PopupMenuItem(
+                          value: 'game-detection',
+                          enabled: !changingGameSharing,
+                          child: Text(
+                            detector.enabled
+                                ? 'Turn off Windows Minecraft detection'
+                                : 'Detect Minecraft on this PC',
+                          ),
+                        ),
                       if (messageAlerts case final alerts?)
                         PopupMenuItem(
                           value: 'message-alerts',

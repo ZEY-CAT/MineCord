@@ -479,7 +479,7 @@ test('standalone OAuth isolates its return scheme and browser page from older ap
 
   const cap = await fetch(server.origin + '/api/auth/native/capabilities');
   assert.equal(cap.status, 200);
-  assert.deepEqual(await cap.json(), { standaloneBrowserSignIn: true });
+  assert.deepEqual(await cap.json(), { standaloneBrowserSignIn: true, standaloneMinecraftPresence: true });
   assert.match(cap.headers.get('cache-control'), /no-store/);
   const ignored = await fetch(server.origin + '/auth/microsoft?native=1&native_client=https://elsewhere.test', {redirect:'manual'});
   assert.equal(ignored.status, 400);

@@ -46,6 +46,30 @@ final class MineCordPresenceApi {
     );
   }
 
+  Future<bool> supportsWindowsMinecraft() async {
+    final (status, response) = await _request(
+      'GET',
+      '/api/auth/native/capabilities',
+    );
+    return status == 200 && response['standaloneMinecraftPresence'] == true;
+  }
+
+  Future<bool> publishWindowsMinecraft(String? game) async {
+    if (game != null && game != 'java' && game != 'bedrock') {
+      throw ArgumentError('Unsupported Minecraft edition.');
+    }
+    final (status, response) = await _request(
+      'POST',
+      '/api/activity/registered',
+      body: {'game': game},
+    );
+    if (status == 401 || status == 403) return false;
+    if (status != 200 || response['ok'] != true) {
+      throw StateError('Could not publish activity.');
+    }
+    return response['disabled'] != true;
+  }
+
   Future<void> setEnabled(bool enabled) async {
     final (status, response) = await _request(
       'POST',
@@ -98,8 +122,13 @@ final class MineCordPresenceState {
 }
 
 class MineCordPresencePanel extends StatefulWidget {
-  const MineCordPresencePanel({super.key, required this.api});
+  const MineCordPresencePanel({
+    super.key,
+    required this.api,
+    this.onSharingDisabled,
+  });
   final MineCordPresenceApi api;
+  final VoidCallback? onSharingDisabled;
 
   @override
   State<MineCordPresencePanel> createState() => _MineCordPresencePanelState();
@@ -176,6 +205,7 @@ class _MineCordPresencePanelState extends State<MineCordPresencePanel> {
     });
     try {
       await widget.api.setEnabled(enabled);
+      if (!enabled && mounted) widget.onSharingDisabled?.call();
       if (mounted) await _load();
     } catch (_) {
       if (!mounted) return;
@@ -254,7 +284,7 @@ class _MineCordPresencePanelState extends State<MineCordPresencePanel> {
               padding: EdgeInsets.symmetric(vertical: 8),
               child: Text(
                 'A manual platform status expires after one hour. '
-                'This app does not detect games automatically.',
+                'On Windows, use the separate detector option in Account settings.',
               ),
             ),
             DropdownButton<MineCordManualPlatform>(

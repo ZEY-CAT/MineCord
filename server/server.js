@@ -814,7 +814,7 @@ app.post('/api/activity/registered',requireAuth,(q,r)=>{
 });
 app.get('/api/activity/settings',requireAuth,(q,r)=>{r.set('Cache-Control','no-store').json({enabled:q.minecordUser.showGameActivity===true})});
 app.post('/api/activity/settings',requireAuth,(q,r)=>{if(!originAllowed(q))return r.status(403).json({error:'Request origin is not allowed.'});if(typeof q.body?.enabled!=='boolean')return r.status(400).json({error:'Activity setting must be boolean.'});const wasEnabled=q.minecordUser.showGameActivity===true;q.minecordUser.showGameActivity=q.body.enabled;if(!q.body.enabled||!wasEnabled){delete data.gameActivities[q.minecordUser.username];registeredActivity.clear(q.minecordUser.username);database.revokeActivityConnector(q.minecordUser.id)}save();broadcastActivity(q.minecordUser.username);r.json({enabled:q.body.enabled})});
-app.get('/api/auth/native/capabilities',(_q,r)=>r.set('Cache-Control','no-store').json({standaloneBrowserSignIn:true}));
+app.get('/api/auth/native/capabilities',(_q,r)=>r.set('Cache-Control','no-store').json({standaloneBrowserSignIn:true,standaloneMinecraftPresence:true}));
 function oauthStart(provider, req, res) {
   const native = req.query.native === '1';
   const nativeClient = req.query.native_client;

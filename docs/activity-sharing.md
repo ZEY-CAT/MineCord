@@ -15,3 +15,21 @@ Minecraft Java and Bedrock account linking verifies ownership; it does not grant
 ### Test a Windows build
 
 Install a build that includes Registered Games. Open Settings → Activity, enable Rich Presence, and select one title under Registered Games. Open that game and check with an accepted friend; the title should appear within a few checks and clear after closing the game. Verify that an unselected title remains private, and check that turning off Rich Presence clears the shared title immediately. An older Windows build shows an update notice rather than a working-looking control for unsupported detection.
+
+## Standalone Windows Minecraft detection preview
+
+In the standalone Windows app, enable account-wide **Share game activity** in
+Rich Presence, then choose **Detect Minecraft on this PC** and confirm. This
+second opt-in is for the current sign-in and does not enable detection on other
+devices. The desktop bridge returns only a recognized Minecraft edition (or
+nothing); paths, process lists, window titles, and player names are never sent.
+If registration is unclear or both editions appear to be open, it reports
+nothing. Only accepted friends can see activity, and Offline status hides it.
+Opt-out clears just this device session. If it loses contact with the server,
+the last report expires after 35 seconds.
+
+Verify real Windows detection with the official launcher and Bedrock app,
+a non-Minecraft Java process, the launcher alone, and unsigned/disguised
+windows before a stable release. Test with synthetic accounts: consent off and
+on, session independence, opt-out, logout, and automatic expiry. Passing a
+local classifier test is not a Windows hardware check.
