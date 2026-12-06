@@ -9,6 +9,9 @@ class MainFlutterWindow: NSWindow {
     self.setFrame(windowFrame, display: true)
 
     RegisterGeneratedPlugins(registry: flutterViewController)
+    MineCordBrowserAuthBridge.register(
+      with: flutterViewController.registrar(forPlugin: "MineCordBrowserAuthBridge")
+    )
 
     super.awakeFromNib()
   }
