@@ -8,7 +8,7 @@ release or an installed-device test.
 | --- | --- | --- |
 | Browser sign-in | Isolated backend callback, one-use exchange, session cookie, legacy scheme compatibility; platform handoff source on Android, Windows, iPhone/iPad and Mac | Complete sign-in and cancellation with each intended provider on installed builds, including Windows opt-in protocol registration and Apple signing |
 | Android DM alerts | Permission and lifecycle decisions and signed debug APK | Confirm a background DM, OS denial, privacy of alert content, and no alerts after sign-out on a real device; this is not offline push |
-| Native calls | Android opt-in APK compiles; loopback signaling, hardware consent and panel tests with simulated media | Exercise two-way real voice and video on separate networks; repeat with browser peers and verify relay. Other standalone platforms, group calls and screen sharing are not implemented by this slice |
+| Native calls | Earlier Android opt-in build compiled; earlier loopback signaling and consent tests used simulated media. Other native platforms now have opt-in private-call source only. | Exercise two-way real voice and video on separate networks, including browser peers, and verify relay. Native group calls and native screen sharing are not available. |
 | Windows game activity | Native classifier and opt-in publication tests; emits edition only | Verify genuine Java and Bedrock locally; retest opt-out, privacy settings and session expiry |
 | Existing Tauri Windows updater | Fixture signs a synthetic package and rejects tampering | Run signed install/consent/upgrade/restart on a disposable Windows host, separate from the stable feed |
 | Standalone Windows updater | A disposable MSIX signing and upgrade fixture is prepared; the preview ZIP does not update itself | Run the fixture on Windows, then verify an installed upgrade with a trusted identity and feed |
@@ -35,5 +35,7 @@ replacement and its update path are verified.
 - **Web/PWA:** Use in-place browser distribution or an explicit safe update
   restart after the new app shell is ready. Recheck Safari on iPhone/iPad.
 
-No public release or feed should be published until the supported install
-channels and the advertised functionality pass their real platform checks.
+Keep the stable release and update feeds gated on real platform checks. A
+separate, explicitly untested prerelease may package portable preview builds
+without presenting them as the stable release or serving updater feeds. See
+[build-only preview publishing](standalone-preview-build.md).

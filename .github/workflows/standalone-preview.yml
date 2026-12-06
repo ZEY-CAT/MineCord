@@ -128,7 +128,7 @@ jobs:
           ditto -c -k --keepParent --sequesterRsrc "$app" build/macos/MineCord-macOS-universal-unsigned.zip
           unzip -tq build/macos/MineCord-macOS-universal-unsigned.zip
       - if: matrix.build == 'apk'
-        run: flutter build apk --debug
+        run: flutter build apk ${{ startsWith(github.ref, 'refs/tags/standalone-preview-') && '--release' || '--debug' }}
       - name: Verify APK installation and first launch
         if: matrix.build == 'apk' && !startsWith(github.ref, 'refs/tags/standalone-preview-')
         timeout-minutes: 12
@@ -163,7 +163,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: minecord-standalone-preview-${{ matrix.build }}
-          path: apps/standalone/${{ matrix.artifact }}
+          path: apps/standalone/${{ matrix.build == 'apk' && startsWith(github.ref, 'refs/tags/standalone-preview-') && 'build/app/outputs/flutter-apk/app-release.apk' || matrix.artifact }}
           if-no-files-found: error
           retention-days: 7
   publish-preview:
@@ -187,7 +187,7 @@ jobs:
           (cd packages/minecord-standalone-preview-windows && zip -qr "$out/MineCord-Windows-x64-portable-preview.zip" .)
           cp -v packages/minecord-standalone-preview-linux/MineCord-linux-x64-preview.tar.gz assets/
           cp -v packages/minecord-standalone-preview-macos/MineCord-macOS-universal-unsigned.zip assets/
-          cp -v packages/minecord-standalone-preview-apk/app-debug.apk assets/MineCord-Android-debug-preview.apk
+          cp -v packages/minecord-standalone-preview-apk/app-release.apk assets/MineCord-Android-preview.apk
           (cd assets && sha256sum -- *.zip *.tar.gz *.apk > SHA256SUMS.txt)
       - name: Publish only as a prerelease, never as Latest
         shell: bash
@@ -204,7 +204,7 @@ jobs:
           - Windows: portable ZIP. Extract the whole folder before launching.
           - macOS: unsigned universal preview. Not a notarized installer.
           - Linux: x64 portable archive.
-          - Android: debug preview with a separate application ID, not a stable APK.
+          - Android: preview with a separate application ID from the stable app. It uses a temporary preview signing key; it may not install over an earlier preview. Keep any existing installation you rely on.
           - iPhone and iPad: use the free [MineCord web app](https://minecord-8vg2.onrender.com/app). This prerelease does not deploy the web app or publish a native iOS installer.
 
           Features that depend on server changes may not be available against the live server. Native screen sharing is not included. Use the web app for screen sharing.
