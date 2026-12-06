@@ -3,8 +3,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:crypto/crypto.dart';
 import 'package:minecord_standalone/minecord_api.dart';
 import 'package:minecord_standalone/messaging_privacy.dart';
+import 'package:minecord_standalone/native_oauth.dart';
 
 const _cookie = 'test_only_000000000000000000000000000000000';
 const _me = {
@@ -80,7 +82,23 @@ void main() {
     server.listen((request) async {
       final response = request.response;
       final path = request.uri.path;
-      if (path == '/elsewhere') {
+      if (path == '/api/auth/native/capabilities') {
+        await _json(response, {'standaloneBrowserSignIn': true});
+      } else if (path == '/api/auth/native/exchange') {
+        final data = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
+        expect(request.method, 'POST');
+        expect(request.headers.value('origin'), origin.origin);
+        expect(request.cookies, isEmpty);
+        expect(data.keys, unorderedEquals(['code', 'state', 'verifier']));
+        expect(data['code'], 'AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM');
+        expect(data['verifier'], 'AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI');
+        response.cookies.add(
+          Cookie('mc_session', _cookie)
+            ..httpOnly = true
+            ..path = '/',
+        );
+        await _json(response, {'user': _me});
+      } else if (path == '/elsewhere') {
         redirectTargetReached = true;
         await _json(response, {});
       } else if (path == '/api/auth/login') {
@@ -217,6 +235,39 @@ void main() {
     await Future.wait(sockets.map((socket) => socket.close()));
     await server.close(force: true);
   });
+
+  test(
+    'native callback exchanges through the same session transport as password login',
+    () async {
+      final client = api as HttpMineCordApi;
+      var seed = 0;
+      final flow = NativeOAuthHandoff<MineCordRecord>(
+        client: NativeOAuthClient.standalone,
+        openBrowser: (_) async {},
+        exchange: client.exchangeBrowserSignIn,
+        randomForTest: (length) => List.filled(length, ++seed),
+        sha256Digest: (bytes) => sha256.convert(bytes).bytes,
+      );
+      expect(await client.supportsBrowserSignIn(), true);
+      final start = await flow.begin(
+        NativeOAuthProvider.microsoft,
+        open: false,
+      );
+      final callback = Uri(
+        scheme: NativeOAuthClient.standalone.scheme,
+        host: 'oauth',
+        path: '/complete',
+        queryParameters: {
+          'state': start!.queryParameters['client_state']!,
+          'code': 'AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM',
+        },
+      );
+      final result = await flow.handleCallback(callback.toString());
+      expect(result.status, NativeOAuthCallbackStatus.signedIn);
+      expect(result.account, _me);
+      expect(await client.session(), _me);
+    },
+  );
 
   test(
     'group chat uses the existing socket with durable send and read replies',

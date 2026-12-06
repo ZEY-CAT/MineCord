@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.net.Uri
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -17,9 +18,43 @@ class MainActivity : FlutterActivity() {
     private var pendingPermission: MethodChannel.Result? = null
     private var channel: MethodChannel? = null
     private var inBackground = false
+    private var browserAuth: MethodChannel? = null
+
+    private fun openAuthorization(raw: String?): Boolean {
+        if (raw == null || raw.length > 2048) return false
+        val uri = Uri.parse(raw)
+        if (uri.scheme != "https" || uri.encodedAuthority != "minecord-8vg2.onrender.com" ||
+            uri.fragment != null || uri.encodedPath !in setOf("/auth/google", "/auth/microsoft", "/auth/github") ||
+            uri.getQueryParameters("native") != listOf("1") ||
+            uri.getQueryParameters("native_client") != listOf("standalone")) return false
+        return try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
+            true
+        } catch (_: android.content.ActivityNotFoundException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val uri = intent.data ?: return
+        val raw = uri.toString()
+        if (intent.action == Intent.ACTION_VIEW && raw.length <= 2048 &&
+            uri.scheme == "com.onrender.minecord-8vg2" && uri.encodedAuthority == "oauth" &&
+            uri.encodedPath in setOf("/complete", "/error") && uri.fragment == null) {
+            browserAuth?.invokeMethod("return", raw)
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        browserAuth = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "net.minecord/browser-auth")
+        browserAuth?.setMethodCallHandler { call, result ->
+            if (call.method == "open") result.success(openAuthorization(call.arguments as? String))
+            else result.notImplemented()
+        }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "net.minecord/alerts")
         channel?.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -45,6 +80,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        browserAuth?.setMethodCallHandler(null)
+        browserAuth = null
         pendingPermission?.success(false)
         pendingPermission = null
         channel?.setMethodCallHandler(null)

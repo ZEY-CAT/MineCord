@@ -4,6 +4,14 @@ import 'dart:math';
 
 enum NativeOAuthProvider { google, microsoft, github }
 
+enum NativeOAuthClient {
+  legacy('minecord'),
+  standalone('com.onrender.minecord-8vg2');
+
+  const NativeOAuthClient(this.scheme);
+  final String scheme;
+}
+
 enum NativeOAuthStartFailure { busy, preparing, openingBrowser }
 
 final class NativeOAuthStartException implements Exception {
@@ -74,6 +82,7 @@ final class NativeOAuthHandoff<T extends Object> {
     required NativeOAuthBrowser openBrowser,
     required NativeOAuthExchange<T> exchange,
     required NativeOAuthDigest sha256Digest,
+    this.client = NativeOAuthClient.legacy,
     NativeOAuthRandom? randomForTest,
     DateTime Function()? clockForTest,
   }) : _openBrowser = openBrowser,
@@ -85,7 +94,10 @@ final class NativeOAuthHandoff<T extends Object> {
   static const _origin = 'minecord-8vg2.onrender.com';
   static const _maxAge = Duration(minutes: 10);
   static final _secretShape = RegExp(r'^[A-Za-z0-9_-]{43}$');
-  static final _callbackShape = RegExp(r'^minecord://oauth/(complete|error)\?');
+  final NativeOAuthClient client;
+  late final RegExp _callbackShape = RegExp(
+    '^${RegExp.escape(client.scheme)}://oauth/(complete|error)\\?',
+  );
   final NativeOAuthBrowser _openBrowser;
   final NativeOAuthExchange<T> _exchange;
   final NativeOAuthDigest _sha256Digest;
@@ -142,7 +154,7 @@ final class NativeOAuthHandoff<T extends Object> {
     return true;
   }
 
-  Future<void> begin(NativeOAuthProvider provider) async {
+  Future<Uri?> begin(NativeOAuthProvider provider, {bool open = true}) async {
     if (hasPendingSignIn || _exchanging) {
       throw const NativeOAuthStartException(NativeOAuthStartFailure.busy);
     }
@@ -161,7 +173,7 @@ final class NativeOAuthHandoff<T extends Object> {
       challenge = _base64Url32(
         await _sha256Digest(List<int>.unmodifiable(ascii.encode(verifier))),
       );
-      if (!identical(_preparing, preparation)) return;
+      if (!identical(_preparing, preparation)) return null;
       attempt = _Pending(state, verifier, _clock());
       _pending = attempt;
     } catch (_) {
@@ -170,19 +182,20 @@ final class NativeOAuthHandoff<T extends Object> {
           NativeOAuthStartFailure.preparing,
         );
       }
-      return;
+      return null;
     } finally {
       if (identical(_preparing, preparation)) _preparing = null;
     }
 
+    final url = Uri.https(_origin, '/auth/${provider.name}', {
+      'native': '1',
+      if (client == NativeOAuthClient.standalone) 'native_client': 'standalone',
+      'client_state': attempt.state,
+      'code_challenge': challenge,
+    });
+    if (!open) return url;
     try {
-      await _openBrowser(
-        Uri.https(_origin, '/auth/${provider.name}', {
-          'native': '1',
-          'client_state': attempt.state,
-          'code_challenge': challenge,
-        }),
-      );
+      await _openBrowser(url);
     } catch (_) {
       if (identical(_pending, attempt)) {
         _pending = null;
@@ -192,6 +205,7 @@ final class NativeOAuthHandoff<T extends Object> {
       }
       // Do not show launch errors for an attempt already cancelled or accepted.
     }
+    return identical(_pending, attempt) ? url : null;
   }
 
   /// Only processes exact registered MineCord links. Malformed, unrelated,
@@ -209,7 +223,7 @@ final class NativeOAuthHandoff<T extends Object> {
     }
     final link = Uri.tryParse(rawLink);
     if (link == null ||
-        link.scheme != 'minecord' ||
+        link.scheme != client.scheme ||
         link.authority != 'oauth' ||
         link.hasFragment) {
       return ignored;

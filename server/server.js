@@ -814,8 +814,13 @@ app.post('/api/activity/registered',requireAuth,(q,r)=>{
 });
 app.get('/api/activity/settings',requireAuth,(q,r)=>{r.set('Cache-Control','no-store').json({enabled:q.minecordUser.showGameActivity===true})});
 app.post('/api/activity/settings',requireAuth,(q,r)=>{if(!originAllowed(q))return r.status(403).json({error:'Request origin is not allowed.'});if(typeof q.body?.enabled!=='boolean')return r.status(400).json({error:'Activity setting must be boolean.'});const wasEnabled=q.minecordUser.showGameActivity===true;q.minecordUser.showGameActivity=q.body.enabled;if(!q.body.enabled||!wasEnabled){delete data.gameActivities[q.minecordUser.username];registeredActivity.clear(q.minecordUser.username);database.revokeActivityConnector(q.minecordUser.id)}save();broadcastActivity(q.minecordUser.username);r.json({enabled:q.body.enabled})});
+app.get('/api/auth/native/capabilities',(_q,r)=>r.set('Cache-Control','no-store').json({standaloneBrowserSignIn:true}));
 function oauthStart(provider, req, res) {
   const native = req.query.native === '1';
+  const nativeClient = req.query.native_client;
+  if (nativeClient !== undefined && (!native || nativeClient !== 'standalone')) {
+    return res.status(400).send('The app sign-in client is not supported.');
+  }
   const clientState = typeof req.query.client_state === 'string' ? req.query.client_state : '';
   const codeChallenge = typeof req.query.code_challenge === 'string' ? req.query.code_challenge : '';
   if (native && (!/^[A-Za-z0-9_-]{43,128}$/.test(clientState)
@@ -830,7 +835,7 @@ function oauthStart(provider, req, res) {
   const origin = oauthOrigin(req), redirectUri = oauthRedirectUri(provider, origin);
   database.createOAuthState(state, {
     provider, returnTo, origin, redirectUri, createdAt,
-    ...(native ? { nativeAuth: { state: clientState, codeChallenge } } : {})
+    ...(native ? { nativeAuth: { state: clientState, codeChallenge, ...(nativeClient === 'standalone' ? {client: 'standalone'} : {}) } } : {})
   }, createdAt + 10 * 60 * 1000);
   oauthStateCookie.bindBrowserToOAuthState(res, provider, state, origin);
   res.redirect(accountLinks.buildAuthorizationUrl(provider, state, redirectUri));

@@ -262,11 +262,30 @@ function oauthCallback(context) {
       return res.redirect(`${target.pathname}${target.search}${target.hash}`);
     };
     const nativeAuth = state.nativeAuth && typeof state.nativeAuth === 'object' ? state.nativeAuth : null;
+    // Pick only from these fixed internal targets. Never use a supplied URI or
+    // hostname, and preserve the legacy URL for older installed clients.
+    const nativeTarget = nativeAuth?.client === 'standalone'
+      ? 'com.onrender.minecord-8vg2://oauth'
+      : 'minecord://oauth';
+    const returnToNative = target => {
+      if (nativeAuth?.client !== 'standalone') return res.redirect(target.toString());
+      // A manual tap also works in browsers that block automatic custom-scheme
+      // redirects. No scripts, external resources, browser session, or referrer.
+      const href = target.toString().replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+      return res.set({
+        'Cache-Control': 'no-store',
+        'Referrer-Policy': 'no-referrer',
+        'Content-Security-Policy': "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      }).type('html').send('<!doctype html><html lang="en"><meta charset="utf-8">' +
+        '<meta name="viewport" content="width=device-width, initial-scale=1"><title>Return to MineCord</title>' +
+        '<main><h1>Return to MineCord</h1><p>Continue in the installed app to finish this sign-in.</p>' +
+        '<p><a href="' + href + '">Open MineCord</a></p></main></html>');
+    };
     const redirectNativeError = reason => {
-      const target = new URL('minecord://oauth/error');
+      const target = new URL(nativeTarget + '/error');
       if (typeof nativeAuth?.state === 'string') target.searchParams.set('state', nativeAuth.state);
       target.searchParams.set('error', reason);
-      return res.redirect(target.toString());
+      return returnToNative(target);
     };
     const redirectError = (reason, message) => {
       if (nativeAuth) return redirectNativeError(reason);
@@ -349,10 +368,10 @@ function oauthCallback(context) {
           nativeAuth.codeChallenge,
           Date.now() + 60 * 1000
         );
-        const target = new URL('minecord://oauth/complete');
+        const target = new URL(nativeTarget + '/complete');
         target.searchParams.set('code', handoffCode);
         target.searchParams.set('state', nativeAuth.state);
-        return res.redirect(target.toString());
+        return returnToNative(target);
       }
       setSession(res, user);
       return res.redirect(returnTo);

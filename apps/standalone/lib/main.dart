@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'android_message_alerts.dart';
 
@@ -10,6 +12,7 @@ import 'minecord_api.dart';
 import 'minecord_presence.dart';
 import 'messaging_privacy.dart';
 import 'messaging_privacy_screen.dart';
+import 'native_oauth.dart';
 import 'notifications.dart';
 import 'pet_screen.dart';
 
@@ -41,6 +44,11 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   NativeInboxController? inbox;
   AndroidMessageAlerts? messageAlerts;
   bool requestingAlerts = false;
+  static const browserChannel = MethodChannel('net.minecord/browser-auth');
+  NativeOAuthHandoff<MineCordRecord>? browserAuth;
+  bool browserAvailable = false, browserAwaiting = false;
+  Uri? pendingBrowserUrl;
+  int browserAttempt = 0;
   StreamSubscription<MineCordRecord>? events;
   final navigator = GlobalKey<NavigatorState>();
   HttpMineCordApi? get transport =>
@@ -54,6 +62,28 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     if (defaultTargetPlatform == TargetPlatform.android) {
       WidgetsBinding.instance.addObserver(this);
       messageAlerts = AndroidMessageAlerts();
+      browserAuth = NativeOAuthHandoff<MineCordRecord>(
+        client: NativeOAuthClient.standalone,
+        openBrowser: (url) async {
+          final opened = await browserChannel.invokeMethod<bool>(
+            'open',
+            url.toString(),
+          );
+          if (opened != true) throw StateError('Could not open browser');
+        },
+        exchange: client.exchangeBrowserSignIn,
+        sha256Digest: (bytes) => sha256.convert(bytes).bytes,
+      );
+      browserChannel.setMethodCallHandler((call) async {
+        if (call.method == 'return' && call.arguments is String) {
+          await receiveBrowserSignIn(call.arguments as String);
+        }
+      });
+      unawaited(
+        client.supportsBrowserSignIn().then((supported) {
+          if (mounted) setState(() => browserAvailable = supported);
+        }),
+      );
     }
     inbox = NativeInboxController(loadMissedCalls: client.fetchMissedCalls);
     events = client.events.listen(onMineCordEvent);
@@ -194,6 +224,11 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     unawaited(events?.cancel() ?? Future<void>.value());
     if (messageAlerts != null) WidgetsBinding.instance.removeObserver(this);
     messageAlerts?.startSession(null);
+    if (browserAuth != null) {
+      browserChannel.setMethodCallHandler(null);
+      browserAuth?.cancelPending();
+      pendingBrowserUrl = null;
+    }
     inbox?.dispose();
     api.close();
     username.dispose();
@@ -205,8 +240,134 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   static String label(Object? value, [String fallback = '']) =>
       value is String && value.isNotEmpty ? value : fallback;
 
+  static const browserProviders = [
+    PopupMenuItem(
+      value: NativeOAuthProvider.google,
+      child: Text('Continue with Google'),
+    ),
+    PopupMenuItem(
+      value: NativeOAuthProvider.microsoft,
+      child: Text('Continue with Microsoft'),
+    ),
+    PopupMenuItem(
+      value: NativeOAuthProvider.github,
+      child: Text('Continue with GitHub'),
+    ),
+  ];
+
+  Future<void> startBrowserSignIn(
+    NativeOAuthProvider provider, {
+    bool open = true,
+  }) async {
+    final flow = browserAuth;
+    if (flow == null ||
+        !browserAvailable ||
+        signingIn ||
+        browserAwaiting ||
+        account != null)
+      return;
+    final attempt = ++browserAttempt;
+    setState(() {
+      browserAwaiting = true;
+      pendingBrowserUrl = null;
+      status = open
+          ? 'Finish signing in in your browser, then return to MineCord.'
+          : 'Preparing your browser sign-in link…';
+    });
+    try {
+      final url = await flow.begin(provider, open: open);
+      if (!mounted ||
+          !browserAwaiting ||
+          attempt != browserAttempt ||
+          url == null) {
+        return;
+      }
+      if (!open) await Clipboard.setData(ClipboardData(text: url.toString()));
+      if (!mounted || !browserAwaiting || attempt != browserAttempt) return;
+      setState(() {
+        pendingBrowserUrl = url;
+        if (!open)
+          status =
+              'Sign-in link copied. Open it in your browser on this device.';
+      });
+    } on NativeOAuthStartException catch (error) {
+      if (!mounted || !browserAwaiting || attempt != browserAttempt) return;
+      setState(() {
+        status = error.toString();
+        browserAwaiting = false;
+        pendingBrowserUrl = null;
+      });
+    } on PlatformException {
+      if (!mounted || !browserAwaiting || attempt != browserAttempt) return;
+      flow.cancelPending();
+      setState(() {
+        status =
+            'Could not copy the sign-in link. Try opening the browser instead.';
+        browserAwaiting = false;
+        pendingBrowserUrl = null;
+      });
+    }
+  }
+
+  void cancelBrowserSignIn() {
+    if (browserAuth?.cancelPending() != true) return;
+    browserAttempt++;
+    setState(() {
+      browserAwaiting = false;
+      pendingBrowserUrl = null;
+      status = null;
+    });
+  }
+
+  Future<void> receiveBrowserSignIn(String link) async {
+    if (!mounted || !browserAwaiting || account != null || signingIn) return;
+    final flow = browserAuth;
+    if (flow == null) return;
+    final attempt = browserAttempt;
+    final result = await flow.handleCallback(link);
+    if (!mounted ||
+        attempt != browserAttempt ||
+        !browserAwaiting ||
+        result.status == NativeOAuthCallbackStatus.ignored)
+      return;
+    setState(() {
+      browserAwaiting = false;
+      pendingBrowserUrl = null;
+      status = switch (result.status) {
+        NativeOAuthCallbackStatus.signedIn => null,
+        NativeOAuthCallbackStatus.cancelled => 'Browser sign-in was cancelled.',
+        NativeOAuthCallbackStatus.accountBanned =>
+          'This account cannot sign in.',
+        NativeOAuthCallbackStatus.expired =>
+          'The return link expired. Start sign-in again.',
+        _ => 'Could not finish browser sign-in. Try again.',
+      };
+    });
+    if (result.account case final signedIn?) {
+      generation++;
+      await activateAccount(signedIn);
+    }
+  }
+
+  Future<void> activateAccount(MineCordRecord result) async {
+    password.clear();
+    inbox?.startSession(label(result['username']));
+    messageAlerts?.startSession(label(result['username']));
+    setState(() => account = result);
+    refreshTimer?.cancel();
+    refreshTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      if (selected != null && !loading && !sending) {
+        unawaited(loadHistory(selected!, quiet: true));
+      }
+    });
+    await loadDirectory();
+  }
+
   Future<void> signIn() async {
-    if (signingIn || username.text.trim().isEmpty || password.text.isEmpty) {
+    if (signingIn ||
+        browserAwaiting ||
+        username.text.trim().isEmpty ||
+        password.text.isEmpty) {
       return;
     }
     final g = ++generation;
@@ -217,17 +378,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     try {
       final result = await api.login(username.text.trim(), password.text);
       if (!mounted || generation != g) return;
-      password.clear();
-      inbox?.startSession(label(result['username']));
-      messageAlerts?.startSession(label(result['username']));
-      setState(() => account = result);
-      refreshTimer?.cancel();
-      refreshTimer = Timer.periodic(const Duration(seconds: 8), (_) {
-        if (selected != null && !loading && !sending) {
-          unawaited(loadHistory(selected!, quiet: true));
-        }
-      });
-      await loadDirectory();
+      await activateAccount(result);
     } catch (_) {
       if (mounted && generation == g) {
         setState(
@@ -624,7 +775,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
               const SizedBox(height: 20),
               TextField(
                 controller: username,
-                enabled: !signingIn,
+                enabled: !signingIn && !browserAwaiting,
                 autofillHints: const [AutofillHints.username],
                 textInputAction: TextInputAction.next,
                 decoration: const InputDecoration(
@@ -635,7 +786,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
               const SizedBox(height: 12),
               TextField(
                 controller: password,
-                enabled: !signingIn,
+                enabled: !signingIn && !browserAwaiting,
                 obscureText: true,
                 autocorrect: false,
                 enableSuggestions: false,
@@ -648,9 +799,50 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
               ),
               const SizedBox(height: 14),
               FilledButton(
-                onPressed: signingIn ? null : signIn,
+                onPressed: signingIn || browserAwaiting ? null : signIn,
                 child: Text(signingIn ? 'Signing in…' : 'Sign in'),
               ),
+              if (browserAvailable && !browserAwaiting)
+                PopupMenuButton<NativeOAuthProvider>(
+                  enabled: !signingIn,
+                  tooltip: 'Sign in from browser',
+                  onSelected: startBrowserSignIn,
+                  child: const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Center(child: Text('Sign in from browser')),
+                  ),
+                  itemBuilder: (_) => browserProviders,
+                ),
+              if (browserAvailable && !browserAwaiting)
+                PopupMenuButton<NativeOAuthProvider>(
+                  enabled: !signingIn,
+                  tooltip: 'Copy sign-in link',
+                  onSelected: (provider) =>
+                      startBrowserSignIn(provider, open: false),
+                  child: const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: Center(child: Text('Copy sign-in link')),
+                  ),
+                  itemBuilder: (_) => browserProviders,
+                ),
+              if (browserAwaiting) ...[
+                if (pendingBrowserUrl case final url?)
+                  TextButton(
+                    onPressed: () async {
+                      await Clipboard.setData(
+                        ClipboardData(text: url.toString()),
+                      );
+                      if (mounted && browserAwaiting) {
+                        setState(() => status = 'Sign-in link copied.');
+                      }
+                    },
+                    child: const Text('Copy sign-in link'),
+                  ),
+                TextButton(
+                  onPressed: cancelBrowserSignIn,
+                  child: const Text('Cancel browser sign-in'),
+                ),
+              ],
               notice,
             ],
           ),

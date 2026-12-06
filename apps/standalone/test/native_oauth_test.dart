@@ -11,8 +11,9 @@ const _code = 'AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM';
 const _complete = 'minecord://oauth/complete?state=$_state&code=$_code';
 
 class _Fixture {
-  _Fixture() {
+  _Fixture({NativeOAuthClient client = NativeOAuthClient.legacy}) {
     flow = NativeOAuthHandoff<String>(
+      client: client,
       randomForTest: (size) => List.filled(size, ++seed),
       clockForTest: () => time,
       sha256Digest: (bytes) async {
@@ -51,6 +52,30 @@ class _Fixture {
 }
 
 void main() {
+  test('standalone copy mode does not open; ignores legacy return', () async {
+    final fixture = _Fixture(client: NativeOAuthClient.standalone);
+    final start = await fixture.flow.begin(
+      NativeOAuthProvider.google,
+      open: false,
+    );
+    expect(start?.queryParameters['native_client'], 'standalone');
+    expect(fixture.launches, isEmpty);
+    expect(start?.queryParameters.containsValue(_verifier), false);
+    expect(
+      (await fixture.flow.handleCallback(_complete)).status,
+      NativeOAuthCallbackStatus.ignored,
+    );
+    final uri = _complete.replaceFirst(
+      'minecord:',
+      'com.onrender.minecord-8vg2:',
+    );
+    expect(
+      (await fixture.flow.handleCallback(uri)).status,
+      NativeOAuthCallbackStatus.signedIn,
+    );
+    expect(fixture.exchanges, hasLength(1));
+  });
+
   test(
     'launches only fixed HTTPS sign-in and sends S256, not the verifier',
     () async {

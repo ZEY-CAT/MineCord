@@ -5,6 +5,7 @@ import 'dart:io';
 import 'group_chat.dart';
 import 'messaging_privacy.dart';
 import 'minecord_presence.dart';
+import 'native_oauth.dart';
 
 typedef MineCordRecord = Map<String, dynamic>;
 
@@ -217,6 +218,47 @@ final class HttpMineCordApi implements MineCordApi, MessagingPrivacyApi {
           rethrow;
         }
       });
+
+  Future<bool> supportsBrowserSignIn() async {
+    try {
+      final (status, result) = await _request(
+        'GET',
+        '/api/auth/native/capabilities',
+      );
+      return status == HttpStatus.ok &&
+          result['standaloneBrowserSignIn'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<MineCordRecord> exchangeBrowserSignIn(
+    NativeOAuthExchangeRequest request,
+  ) => _enqueue(() async {
+    if (_sessionCookie != null) throw NativeOAuthExchangeFailure.failed;
+    try {
+      final (status, result) = await _request(
+        'POST',
+        NativeOAuthExchangeRequest.path,
+        body: request.toJson(),
+        acceptSession: true,
+      );
+      if (status == HttpStatus.unauthorized) {
+        throw NativeOAuthExchangeFailure.expired;
+      }
+      if (status == HttpStatus.forbidden &&
+          result['code'] == 'account_banned') {
+        throw NativeOAuthExchangeFailure.banned;
+      }
+      if (status != HttpStatus.ok) throw NativeOAuthExchangeFailure.failed;
+      final user = _record(result['user']);
+      if (user['username'] is! String) throw _protocol;
+      return user;
+    } catch (_) {
+      _sessionCookie = null;
+      rethrow;
+    }
+  });
 
   @override
   Future<MineCordRecord?> session() => _enqueue(() async {
