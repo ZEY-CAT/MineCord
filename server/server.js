@@ -1196,7 +1196,7 @@ if(m.type==='call_leave'){
  c.participants.delete(username);
  delete c.mediaState[username];
  toCallSockets(c,{type:'call_member_left',callId:c.id,user:username,participants:[...c.participants]});
- if(!c.participants.size||(!c.ringing.size&&c.participants.size<2))endCall(c,username,'left',ws);
+ if(!c.participants.size)endCall(c,username,'left',ws);
  else broadcastPresence();
  return;
 }
