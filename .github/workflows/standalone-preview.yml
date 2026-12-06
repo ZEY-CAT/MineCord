@@ -125,6 +125,10 @@ jobs:
           unzip -tq build/macos/MineCord-macOS-universal-unsigned.zip
       - if: matrix.build == 'apk'
         run: flutter build apk --debug
+      - name: Verify APK installation and first launch
+        if: matrix.build == 'apk'
+        timeout-minutes: 12
+        run: bash tool/boot-preview-emulator.sh
       - if: matrix.build == 'ios'
         run: flutter build ios --release --no-codesign
       - name: Package unsigned iPhone and iPad signing input

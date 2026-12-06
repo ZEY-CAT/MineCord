@@ -62,3 +62,14 @@ turns the feature off.
 The preview uses the existing connected session. It cannot receive after the
 OS suspends or kills the process, or when its connection drops; it is not
 background push. A physical Android test is still required.
+
+### Android preview build gate
+
+The standalone Android preview job installs its exact debug APK in a fresh
+Android 14 emulator and checks that the actual MineCord sign-in screen renders
+before uploading the package. This does not use Render accounts or send
+messages, and it does not verify notification delivery. To test alerts, use an
+isolated fixture backend with synthetic accounts and cover Android permission
+denial, foreground versus background, duplicate delivery, reconnect, and
+sign-out. A real-device run can then confirm platform behaviors the emulator
+does not reproduce.
