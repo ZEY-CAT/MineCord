@@ -62,6 +62,14 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     if (defaultTargetPlatform == TargetPlatform.android) {
       WidgetsBinding.instance.addObserver(this);
       messageAlerts = AndroidMessageAlerts();
+    }
+    final platform = defaultTargetPlatform;
+    if (const {
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+    }.contains(platform)) {
       browserAuth = NativeOAuthHandoff<MineCordRecord>(
         client: NativeOAuthClient.standalone,
         openBrowser: (url) async {
@@ -76,17 +84,32 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       );
       browserChannel.setMethodCallHandler((call) async {
         if (call.method == 'return' && call.arguments is String) {
-          await receiveBrowserSignIn(call.arguments as String);
+          return receiveBrowserSignIn(call.arguments as String);
         }
+        return false;
       });
-      unawaited(
-        client.supportsBrowserSignIn().then((supported) {
-          if (mounted) setState(() => browserAvailable = supported);
-        }),
-      );
+      unawaited(checkBrowserSupport(client, platform));
     }
     inbox = NativeInboxController(loadMissedCalls: client.fetchMissedCalls);
     events = client.events.listen(onMineCordEvent);
+  }
+
+  Future<void> checkBrowserSupport(
+    HttpMineCordApi client,
+    TargetPlatform platform,
+  ) async {
+    if (platform == TargetPlatform.windows) {
+      try {
+        final installed = await browserChannel.invokeMethod<bool>('isReady');
+        if (installed != true) return;
+      } on MissingPluginException {
+        return;
+      } on PlatformException {
+        return;
+      }
+    }
+    final supported = await client.supportsBrowserSignIn();
+    if (mounted) setState(() => browserAvailable = supported);
   }
 
   void onMineCordEvent(MineCordRecord frame) {
@@ -319,17 +342,18 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> receiveBrowserSignIn(String link) async {
-    if (!mounted || !browserAwaiting || account != null || signingIn) return;
+  Future<bool> receiveBrowserSignIn(String link) async {
+    if (!mounted || !browserAwaiting || account != null || signingIn)
+      return false;
     final flow = browserAuth;
-    if (flow == null) return;
+    if (flow == null) return false;
     final attempt = browserAttempt;
     final result = await flow.handleCallback(link);
     if (!mounted ||
         attempt != browserAttempt ||
         !browserAwaiting ||
         result.status == NativeOAuthCallbackStatus.ignored)
-      return;
+      return false;
     setState(() {
       browserAwaiting = false;
       pendingBrowserUrl = null;
@@ -345,8 +369,9 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     });
     if (result.account case final signedIn?) {
       generation++;
-      await activateAccount(signedIn);
+      unawaited(activateAccount(signedIn));
     }
+    return true;
   }
 
   Future<void> activateAccount(MineCordRecord result) async {

@@ -1,11 +1,11 @@
 # Installed MineCord browser sign-in
 
-The Android standalone app can use Google, Microsoft or GitHub through the
-default browser. It only shows the two browser options when the MineCord service
-reports compatibility. The existing hosted service is not changed by an app
+The Android, iPhone, iPad and Mac standalone apps use the default browser for
+Google, Microsoft or GitHub sign-in. They only show the browser options when the
+MineCord service reports compatibility. The existing hosted service is not changed by an app
 build, and password sign-in remains available. The copy option copies the
 authorization start link, not the app return link or the code verifier. Open
-it on the same device while MineCord remains running.
+it on the same device while MineCord remains running. Do not share the link.
 
 ## End-to-end check
 
@@ -23,6 +23,5 @@ not start that request, replayed after completion, or sent after the browser
 attempt is cleared must not sign in. The handoff is bound to an in-memory PKCE
 verifier; closing the app means starting again.
 
-No real account is required by the automated transport tests. Physical/browser
-callback behavior, iOS/macOS/Windows packaging, and real provider sign-in
-require separate verification before a stable release.
+No real account is required by the automated transport tests. Physical/browser callback behavior, iOS/macOS packaging, and real provider
+sign-in require separate verification before a stable release.
