@@ -1,0 +1,52 @@
+name: Standalone Windows MSIX updater smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      approval:
+        description: Type RUN DISPOSABLE UPDATER TEST to approve the isolated OS install
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  msix-fixture:
+    if: inputs.approval == 'RUN DISPOSABLE UPDATER TEST'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      FLUTTER_VERSION: '3.44.0'
+      FLUTTER_COMMIT: '559ffa3f75e7402d65a8def9c28389a9b2e6fe42'
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      DART_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Install the pinned Flutter SDK
+        shell: pwsh
+        run: |
+          $flutter = Join-Path $env:RUNNER_TEMP 'flutter'
+          git clone --quiet --branch $env:FLUTTER_VERSION --depth 1 https://github.com/flutter/flutter.git $flutter
+          if ($LASTEXITCODE -ne 0 -or (git -C $flutter rev-parse HEAD) -cne $env:FLUTTER_COMMIT) {
+            throw 'Flutter SDK does not match the pinned commit.'
+          }
+          Join-Path $flutter 'bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Build Windows standalone preview
+        shell: pwsh
+        working-directory: apps/standalone
+        run: |
+          flutter pub get --enforce-lockfile
+          if ($LASTEXITCODE -ne 0) { throw 'Flutter dependency resolution failed.' }
+          flutter build windows --release
+          if ($LASTEXITCODE -ne 0) { throw 'Flutter Windows build failed.' }
+      - name: Exercise temporary MSIX signing, package identity and registration
+        shell: pwsh
+        env:
+          MINECORD_FIXTURE_APPROVAL: ${{ inputs.approval }}
+        run: ./apps/standalone/tool/windows-updates/test-msix-update.ps1 -Approval $env:MINECORD_FIXTURE_APPROVAL
