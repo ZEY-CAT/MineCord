@@ -14,5 +14,11 @@ class MainFlutterWindow: NSWindow {
     )
 
     super.awakeFromNib()
+    #if canImport(Sparkle)
+    // Wait for AppKit to finish connecting the application menu from MainMenu.xib.
+    DispatchQueue.main.async {
+      (NSApp.delegate as? AppDelegate)?.installSignedUpdater()
+    }
+    #endif
   }
 }

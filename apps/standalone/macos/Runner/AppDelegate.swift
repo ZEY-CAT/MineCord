@@ -1,8 +1,64 @@
 import Cocoa
 import FlutterMacOS
+#if canImport(Sparkle)
+import Sparkle
+#endif
 
 @main
 class AppDelegate: FlutterAppDelegate {
+  #if canImport(Sparkle)
+  private var signedUpdater: SPUStandardUpdaterController?
+
+  func installSignedUpdater() {
+    // Only the explicitly prepared direct-distribution archive can start this
+    // updater. Never use an environment variable, account setting, or URL
+    // supplied by Flutter for the appcast or trust key.
+    let info = Bundle.main.infoDictionary ?? [:]
+    guard signedUpdater == nil, info["MineCordSignedUpdatesEnabled"] as? Bool == true,
+          info["SURequireSignedFeed"] as? Bool == true,
+          info["SUVerifyUpdateBeforeExtraction"] as? Bool == true,
+          (info["SUSignedFeedFailureExpirationInterval"] as? Int) == 0,
+          info["SUEnableInstallerLauncherService"] as? Bool == true,
+          let rawKey = info["SUPublicEDKey"] as? String,
+          let key = Data(base64Encoded: rawKey), key.count == 32,
+          key.base64EncodedString() == rawKey, key.contains(where: { $0 != 0 }),
+          let rawFeed = info["SUFeedURL"] as? String,
+          let feed = URLComponents(string: rawFeed), feed.scheme == "https",
+          let host = feed.host, !host.isEmpty, feed.user == nil, feed.password == nil,
+          feed.port == nil, feed.query == nil, feed.fragment == nil,
+          feed.path.hasSuffix(".xml"),
+          let appMenu = NSApp.mainMenu?.item(at: 0)?.submenu else {
+      return
+    }
+
+    let controller = SPUStandardUpdaterController(
+      startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil
+    )
+    signedUpdater = controller
+    let check = NSMenuItem(
+      title: "Check for Updates…",
+      action: #selector(SPUStandardUpdaterController.checkForUpdates(_:)), keyEquivalent: ""
+    )
+    check.target = controller
+    appMenu.insertItem(check, at: min(1, appMenu.items.count))
+    let automatic = NSMenuItem(
+      title: "Automatically Install Updates",
+      action: #selector(toggleAutomaticUpdates(_:)), keyEquivalent: ""
+    )
+    automatic.target = self
+    automatic.state = controller.updater.automaticallyDownloadsUpdates ? .on : .off
+    appMenu.insertItem(automatic, at: min(2, appMenu.items.count))
+  }
+
+  @objc private func toggleAutomaticUpdates(_ sender: NSMenuItem) {
+    guard let updater = signedUpdater?.updater else { return }
+    let enabled = !updater.automaticallyDownloadsUpdates
+    if enabled { updater.automaticallyChecksForUpdates = true }
+    updater.automaticallyDownloadsUpdates = enabled
+    sender.state = updater.automaticallyDownloadsUpdates ? .on : .off
+  }
+  #endif
+
   override func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
     return true
   }
