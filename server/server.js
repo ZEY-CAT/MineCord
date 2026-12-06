@@ -1158,7 +1158,7 @@ if(m.type==='call_start'){
  const requested=[...new Set((Array.isArray(m.to)?m.to:[m.to]).map(value=>canonicalUsername(value)).filter(Boolean))];
  const targets=requested.filter(name=>name!==username&&data.users[name]&&onlineUsers.has(name)&&!roles.needsGuidelines(data.users[name],APP_OWNER_USER_ID)&&isAcceptedFriend(username,name)).slice(0,MAX_CALL_PARTICIPANTS-1);
  if(!targets.length)return send(ws,{type:'error',message:'Call recipients must be online accepted friends who have agreed to the community rules.'});
- const call={id:id('call'),type:m.callType==='group'?'group':'private',mediaType:callMediaType(m.mediaType),participants:new Set([username]),ringing:new Set(targets),mediaState:{[username]:{audio:true,video:false}},startedBy:username,startedAt:Date.now()};
+ const call={id:id('call'),type:m.callType==='group'?'group':'private',privateOnly:m.callType!=='group'&&m.privateOnly===true,mediaType:callMediaType(m.mediaType),participants:new Set([username]),ringing:new Set(targets),mediaState:{[username]:{audio:true,video:false}},startedBy:username,startedAt:Date.now()};
  calls.set(call.id,call);
  socketSetFor(socketCalls,ws).add(call.id);
  scheduleCallTimeout(call);
@@ -1169,6 +1169,8 @@ if(m.type==='call_start'){
 if(m.type==='call_accept'){
  const c=calls.get(clean(m.callId,100));
  if(!c||!c.ringing.has(username))return send(ws,{type:'error',message:'This call is no longer awaiting your response.'});
+ if(m.privateOnly===true&&c.type!=='private')return send(ws,{type:'error',message:'This invitation is no longer a private call.'});
+ if(m.privateOnly===true)c.privateOnly=true;
  c.ringing.delete(username);
  c.participants.add(username);
  socketSetFor(socketCalls,ws).add(c.id);
@@ -1209,6 +1211,7 @@ if(m.type==='call_end'){
 if(m.type==='call_invite'){
  const c=calls.get(clean(m.callId,100));
  if(!c||!socketCalls.get(ws)?.has(c.id)||!c.participants.has(username))return send(ws,{type:'error',message:'Join the call before inviting people.'});
+ if(c.privateOnly)return send(ws,{type:'error',message:'Start a separate group call to invite more people.'});
  const onlineUsers=new Set(clients.values());
  const requested=[...new Set((Array.isArray(m.to)?m.to:[m.to]).map(value=>canonicalUsername(value)).filter(Boolean))];
  if(!requested.length)return send(ws,{type:'error',message:'Choose at least one friend to invite.'});

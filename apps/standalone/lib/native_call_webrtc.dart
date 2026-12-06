@@ -1,8 +1,93 @@
-import 'dart:async';
-
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import 'native_calls.dart';
+
+/// One explicitly acquired camera/microphone stream, shared by all group peers.
+class WebRtcGroupCapture implements NativeCallGroupCapture {
+  WebRtcGroupCapture._(this._local, this._ice, this.localVideo);
+
+  final MediaStream _local;
+  final List<CallFrame> _ice;
+  final RTCVideoRenderer? localVideo;
+  bool _closed = false;
+
+  static Future<NativeCallGroupCapture> create(
+    NativeCallMedia kind,
+    List<CallFrame> ice,
+    bool Function() isCurrent,
+  ) async {
+    MediaStream? stream;
+    RTCVideoRenderer? renderer;
+    final video = kind == NativeCallMedia.video;
+    try {
+      if (!isCurrent()) throw const NativeCallException('Call canceled.');
+      stream = await navigator.mediaDevices.getUserMedia({
+        'audio': true,
+        'video': video ? {'facingMode': 'user'} : false,
+      });
+      if (!isCurrent() ||
+          stream.getAudioTracks().isEmpty ||
+          (video && stream.getVideoTracks().isEmpty)) {
+        throw const NativeCallException('Call media could not be acquired.');
+      }
+      if (video) {
+        renderer = RTCVideoRenderer();
+        await renderer.initialize();
+        if (!isCurrent()) throw const NativeCallException('Call canceled.');
+        renderer.srcObject = stream;
+      }
+      return WebRtcGroupCapture._(stream, ice, renderer);
+    } catch (_) {
+      if (stream != null) await WebRtcCallPeer._disposeLocal(stream);
+      if (renderer != null) await WebRtcCallPeer._ignore(renderer.dispose);
+      throw const NativeCallException(
+        'Could not use the microphone or camera. Check permissions and try again.',
+      );
+    }
+  }
+
+  @override
+  Future<NativeCallPeer> connectPeer(
+    void Function(CallFrame) onSignal,
+    void Function(bool) onConnection,
+    bool Function() isCurrent,
+  ) => WebRtcCallPeer._open(
+    localVideo == null ? NativeCallMedia.audio : NativeCallMedia.video,
+    _ice,
+    onSignal,
+    onConnection,
+    () => !_closed && isCurrent(),
+    shared: _local,
+  );
+
+  @override
+  void setMicrophoneEnabled(bool enabled) {
+    if (_closed) return;
+    for (final track in _local.getAudioTracks()) {
+      track.enabled = enabled;
+    }
+  }
+
+  @override
+  void setCameraEnabled(bool enabled) {
+    if (_closed) return;
+    for (final track in _local.getVideoTracks()) {
+      track.enabled = enabled;
+    }
+  }
+
+  @override
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    final stop = WebRtcCallPeer._disposeLocal(_local);
+    if (localVideo != null) {
+      localVideo!.srcObject = null;
+      await WebRtcCallPeer._ignore(localVideo!.dispose);
+    }
+    await stop;
+  }
+}
 
 /// The native plugin captures actual microphone/camera tracks and exchanges
 /// standard WebRTC descriptions and ICE candidates with MineCord's web client.
@@ -14,10 +99,12 @@ class WebRtcCallPeer implements NativeCallPeer {
     this.remoteVideo,
     this._send,
     this._connection,
+    this._ownsLocal,
   );
 
   final RTCPeerConnection _pc;
   final MediaStream _local;
+  final bool _ownsLocal;
   final RTCVideoRenderer? localVideo;
   final RTCVideoRenderer? remoteVideo;
   final void Function(CallFrame) _send;
@@ -36,7 +123,16 @@ class WebRtcCallPeer implements NativeCallPeer {
     void Function(CallFrame) onSignal,
     void Function(bool) onConnection,
     bool Function() isCurrent,
-  ) async {
+  ) => _open(kind, ice, onSignal, onConnection, isCurrent);
+
+  static Future<NativeCallPeer> _open(
+    NativeCallMedia kind,
+    List<CallFrame> ice,
+    void Function(CallFrame) onSignal,
+    void Function(bool) onConnection,
+    bool Function() isCurrent, {
+    MediaStream? shared,
+  }) async {
     MediaStream? local;
     RTCPeerConnection? pc;
     RTCVideoRenderer? localVideo;
@@ -45,10 +141,12 @@ class WebRtcCallPeer implements NativeCallPeer {
     final video = kind == NativeCallMedia.video;
     try {
       if (!isCurrent()) throw const NativeCallException('Call canceled.');
-      local = await navigator.mediaDevices.getUserMedia({
-        'audio': true,
-        'video': video ? {'facingMode': 'user'} : false,
-      });
+      local =
+          shared ??
+          await navigator.mediaDevices.getUserMedia({
+            'audio': true,
+            'video': video ? {'facingMode': 'user'} : false,
+          });
       if (!isCurrent()) throw const NativeCallException('Call canceled.');
       if (local.getAudioTracks().isEmpty ||
           (video && local.getVideoTracks().isEmpty)) {
@@ -62,11 +160,13 @@ class WebRtcCallPeer implements NativeCallPeer {
       });
       if (!isCurrent()) throw const NativeCallException('Call canceled.');
       if (video) {
-        localVideo = RTCVideoRenderer();
         remoteVideo = RTCVideoRenderer();
-        await localVideo.initialize();
+        if (shared == null) {
+          localVideo = RTCVideoRenderer();
+          await localVideo.initialize();
+          localVideo.srcObject = local;
+        }
         await remoteVideo.initialize();
-        localVideo.srcObject = local;
       }
       if (!isCurrent()) throw const NativeCallException('Call canceled.');
       final connection = peer = WebRtcCallPeer._(
@@ -76,6 +176,7 @@ class WebRtcCallPeer implements NativeCallPeer {
         remoteVideo,
         onSignal,
         onConnection,
+        shared == null,
       );
       pc.onIceCandidate = connection._onLocalIce;
       pc.onTrack = (event) {
@@ -101,7 +202,7 @@ class WebRtcCallPeer implements NativeCallPeer {
       if (peer != null) {
         await peer.close();
       } else {
-        if (local != null) await _disposeLocal(local);
+        if (shared == null && local != null) await _disposeLocal(local);
         if (pc != null) await _ignore(pc.dispose);
         if (localVideo != null) await _ignore(localVideo.dispose);
         if (remoteVideo != null) await _ignore(remoteVideo.dispose);
@@ -204,7 +305,7 @@ class WebRtcCallPeer implements NativeCallPeer {
 
   @override
   void setMicrophoneEnabled(bool enabled) {
-    if (_closed) return;
+    if (_closed || !_ownsLocal) return;
     for (final track in _local.getAudioTracks()) {
       track.enabled = enabled;
     }
@@ -212,7 +313,7 @@ class WebRtcCallPeer implements NativeCallPeer {
 
   @override
   void setCameraEnabled(bool enabled) {
-    if (_closed) return;
+    if (_closed || !_ownsLocal) return;
     for (final track in _local.getVideoTracks()) {
       track.enabled = enabled;
     }
@@ -243,7 +344,7 @@ class WebRtcCallPeer implements NativeCallPeer {
     _pc.onTrack = null;
     _localIce.clear();
     _remoteIce.clear();
-    final stopping = _disposeLocal(_local);
+    final stopping = _ownsLocal ? _disposeLocal(_local) : Future<void>.value();
     if (localVideo != null) localVideo!.srcObject = null;
     if (remoteVideo != null) remoteVideo!.srcObject = null;
     await Future.wait([

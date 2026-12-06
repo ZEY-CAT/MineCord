@@ -25,6 +25,39 @@ abstract interface class NativeCallTransport {
   Future<void> sendCallFrame(CallFrame frame);
 }
 
+abstract interface class NativeGroupCallTransport {
+  bool get groupCallsSupported;
+  Future<CallFrame> startGroupCall(List<String> peers, NativeCallMedia media);
+  Future<CallFrame> acceptGroupCall(String callId);
+}
+
+typedef NativeGroupCaptureFactory =
+    Future<NativeCallGroupCapture> Function(
+      NativeCallMedia kind,
+      List<CallFrame> ice,
+      bool Function() isCurrent,
+    );
+
+abstract interface class NativeCallGroupCapture {
+  Future<NativeCallPeer> connectPeer(
+    void Function(CallFrame signal) onSignal,
+    void Function(bool connected) onConnection,
+    bool Function() isCurrent,
+  );
+  void setMicrophoneEnabled(bool enabled);
+  void setCameraEnabled(bool enabled);
+  Future<void> close();
+}
+
+class _GroupCallLink {
+  _GroupCallLink(this.name);
+  final String name;
+  NativeCallPeer? peer;
+  bool connected = false;
+  Future<void> operations = Future.value();
+  final pending = <CallFrame>[];
+}
+
 /// Each user action creates its own media session. The factory must release
 /// any media it acquired if creation fails or is canceled.
 typedef NativeCallMediaFactory =
@@ -55,8 +88,21 @@ class NativeCallSession {
     required this.kind,
     required this.phase,
     this.id,
+    this.group = false,
+    this.invitees = const [],
   });
   final String peer;
+  final bool group;
+  final List<String> invitees;
+  NativeCallGroupCapture? groupCapture;
+  final _groupLinks = <String, _GroupCallLink>{};
+  final _groupEarly = <CallFrame>[];
+  Map<String, NativeCallPeer> get groupPeers => {
+    for (final link in _groupLinks.values)
+      if (link.peer != null) link.name: link.peer!,
+  };
+  int get groupConnectedCount =>
+      _groupLinks.values.where((link) => link.connected).length;
   final NativeCallMedia kind;
   NativeCallPhase phase;
   String? id;
@@ -71,12 +117,24 @@ class NativeCallSession {
 }
 
 class NativeCallController extends ChangeNotifier {
-  NativeCallController(this.transport, this.createMedia) {
+  NativeCallController(
+    this.transport,
+    this.createMedia, {
+    this.createGroupMedia,
+  }) {
     _subscription = transport.callFrames.listen(_frame);
   }
 
   final NativeCallTransport transport;
   final NativeCallMediaFactory createMedia;
+  final NativeGroupCaptureFactory? createGroupMedia;
+  NativeGroupCallTransport? get _groups => transport is NativeGroupCallTransport
+      ? transport as NativeGroupCallTransport
+      : null;
+  bool get canUseGroups =>
+      _account != null &&
+      createGroupMedia != null &&
+      _groups?.groupCallsSupported == true;
   late final StreamSubscription<CallFrame> _subscription;
   NativeCallSession? _session;
   NativeCallSession? get session => _session;
@@ -120,12 +178,38 @@ class NativeCallController extends ChangeNotifier {
     await _join(s, incoming: false);
   }
 
+  Future<void> startGroup(List<String> peers, NativeCallMedia kind) async {
+    if (_disposed || _session != null || !canUseGroups) return;
+    final account = _account!.toLowerCase();
+    final names = <String, String>{
+      for (final name in peers)
+        if (_isName(name) && name.toLowerCase() != account)
+          name.toLowerCase(): name,
+    }.values.toList(growable: false);
+    if (names.length < 2 || names.length > 9) return;
+    notice = null;
+    final s = NativeCallSession(
+      peer: names.first,
+      kind: kind,
+      phase: NativeCallPhase.preparing,
+      group: true,
+      invitees: names,
+    );
+    _session = s;
+    notifyListeners();
+    await _joinGroup(s, incoming: false);
+  }
+
   Future<void> accept() async {
     final s = _session;
     if (s == null || s.phase != NativeCallPhase.incoming) return;
     s.phase = NativeCallPhase.preparing;
     notifyListeners();
-    await _join(s, incoming: true);
+    if (s.group) {
+      await _joinGroup(s, incoming: true);
+    } else {
+      await _join(s, incoming: true);
+    }
   }
 
   Future<void> _join(NativeCallSession s, {required bool incoming}) async {
@@ -201,6 +285,228 @@ class NativeCallController extends ChangeNotifier {
     }
   }
 
+  Future<void> _joinGroup(NativeCallSession s, {required bool incoming}) async {
+    final account = _account;
+    try {
+      if (!canUseGroups) {
+        throw const NativeCallException(
+          'Group calls are not available on this connection.',
+        );
+      }
+      final ice = await transport.callIceServers();
+      if (!_current(s)) return;
+      if (!canUseGroups) {
+        throw const NativeCallException(
+          'Group calls are not available on this connection.',
+        );
+      }
+      final capture = await createGroupMedia!(
+        s.kind,
+        ice,
+        () => _current(s) && canUseGroups,
+      );
+      if (!_current(s)) {
+        unawaited(capture.close().catchError((Object _) {}));
+        return;
+      }
+      s.groupCapture = capture;
+      s.camera = s.kind == NativeCallMedia.video;
+      final response = incoming
+          ? await _groups!.acceptGroupCall(s.id!)
+          : await _groups!.startGroupCall(s.invitees, s.kind);
+      final id = response['callId'];
+      if (!_current(s)) {
+        if (_account == account && _isId(id) && (!incoming || id == s.id)) {
+          _sendBestEffort({'type': 'call_leave', 'callId': id});
+        }
+        return;
+      }
+      if (!_isId(id) ||
+          (incoming && id != s.id) ||
+          response['typeName'] != 'group') {
+        throw const NativeCallException(
+          'MineCord did not confirm this group call.',
+        );
+      }
+      s.id = id as String;
+      s.admitted = true;
+      s.phase = incoming ? NativeCallPhase.connecting : NativeCallPhase.ringing;
+      _schedule(
+        s,
+        incoming ? null : response['expiresInMs'],
+        fallback: Duration(seconds: incoming ? 35 : 45),
+      );
+      if (!_syncGroupMembers(s, response['participants'])) {
+        throw const NativeCallException(
+          'MineCord did not confirm the group membership.',
+        );
+      }
+      _sendMedia(s);
+      // A successful accept response establishes the baseline. Apply frames
+      // received while admission was pending only to this same call ID.
+      final early = List<CallFrame>.of(s._groupEarly);
+      s._groupEarly.clear();
+      for (final frame in early) {
+        if (!_current(s)) break;
+        _groupFrame(s, frame);
+      }
+      if (_current(s)) notifyListeners();
+    } on NativeCallException catch (error) {
+      if (_current(s)) _clear(s, noticeText: error.message, notifyServer: true);
+    } catch (_) {
+      if (_current(s))
+        _clear(
+          s,
+          noticeText:
+              'The group call could not start. Check your connection and try again.',
+          notifyServer: true,
+        );
+    }
+  }
+
+  bool _syncGroupMembers(NativeCallSession s, Object? value) {
+    if (value is! List ||
+        value.isEmpty ||
+        value.length > 25 ||
+        !value.every(_isName) ||
+        !value.contains(_account))
+      return false;
+    final names = value.cast<String>().toSet()..remove(_account);
+    for (final name in s._groupLinks.keys.toList()) {
+      if (!names.contains(name)) _removeGroupLink(s, name);
+    }
+    if (names.isNotEmpty && s.phase == NativeCallPhase.ringing) {
+      s.phase = NativeCallPhase.connecting;
+      _schedule(s, null, fallback: const Duration(seconds: 35));
+    }
+    for (final name in names) {
+      if (s._groupLinks.containsKey(name)) continue;
+      final link = _GroupCallLink(name);
+      s._groupLinks[name] = link;
+      unawaited(_openGroupLink(s, link));
+    }
+    return true;
+  }
+
+  bool _linkCurrent(NativeCallSession s, _GroupCallLink link) =>
+      _current(s) && s.admitted && identical(s._groupLinks[link.name], link);
+
+  Future<void> _openGroupLink(NativeCallSession s, _GroupCallLink link) async {
+    try {
+      final device = await s.groupCapture!.connectPeer(
+        (signal) {
+          if (_linkCurrent(s, link)) _sendSignal(s, signal, target: link.name);
+        },
+        (connected) {
+          if (!_linkCurrent(s, link) || link.connected == connected) return;
+          link.connected = connected;
+          _refreshGroupConnection(s);
+        },
+        () => _linkCurrent(s, link),
+      );
+      if (!_linkCurrent(s, link)) {
+        unawaited(_release(device));
+        return;
+      }
+      link.peer = device;
+      if (_account!.compareTo(link.name) < 0) {
+        _queueGroup(s, link, () => device.offer());
+      }
+      for (final signal in link.pending) {
+        _receiveGroup(s, link, signal);
+      }
+      link.pending.clear();
+      notifyListeners();
+    } catch (_) {
+      if (_linkCurrent(s, link)) {
+        _removeGroupLink(s, link.name);
+        _refreshGroupConnection(s);
+      }
+    }
+  }
+
+  void _queueGroup(
+    NativeCallSession s,
+    _GroupCallLink link,
+    Future<void> Function() operation,
+  ) {
+    link.operations = link.operations.then((_) async {
+      if (!_linkCurrent(s, link)) return;
+      try {
+        await operation();
+      } catch (_) {
+        if (_linkCurrent(s, link)) {
+          _removeGroupLink(s, link.name);
+          _refreshGroupConnection(s);
+        }
+      }
+    });
+  }
+
+  void _receiveGroup(
+    NativeCallSession s,
+    _GroupCallLink link,
+    CallFrame signal,
+  ) {
+    final device = link.peer;
+    if (device == null) {
+      if (link.pending.length < 128) link.pending.add(signal);
+    } else if (signal['renegotiate'] == true) {
+      if (_account!.compareTo(link.name) < 0)
+        _queueGroup(s, link, () => device.offer());
+    } else {
+      _queueGroup(s, link, () => device.receive(signal));
+    }
+  }
+
+  void _removeGroupLink(NativeCallSession s, String name) {
+    final link = s._groupLinks.remove(name);
+    link?.pending.clear();
+    final device = link?.peer;
+    if (device != null) unawaited(_release(device));
+  }
+
+  void _refreshGroupConnection(NativeCallSession s) {
+    final count = s.groupConnectedCount;
+    if (count > 0 && s.phase != NativeCallPhase.connected) {
+      s.phase = NativeCallPhase.connected;
+      s.timer?.cancel();
+    } else if (count == 0 && s.phase == NativeCallPhase.connected) {
+      s.phase = NativeCallPhase.connecting;
+      _schedule(s, null, fallback: const Duration(seconds: 35));
+    }
+    notifyListeners();
+  }
+
+  void _groupFrame(NativeCallSession s, CallFrame frame) {
+    if (frame['callId'] != s.id) return;
+    final type = frame['type'];
+    if (!s.admitted) {
+      if (s.phase == NativeCallPhase.preparing && s._groupEarly.length < 256) {
+        s._groupEarly.add(frame);
+      }
+      return;
+    }
+    if (type == 'call_member_joined' && frame['typeName'] == 'group') {
+      if (_syncGroupMembers(s, frame['participants'])) {
+        _sendMedia(s);
+        _refreshGroupConnection(s);
+      }
+    } else if (type == 'call_member_left') {
+      final name = frame['user'];
+      if (name is String && s._groupLinks.containsKey(name)) {
+        _removeGroupLink(s, name);
+        _refreshGroupConnection(s);
+      }
+    } else if (type == 'call_signal') {
+      final link = s._groupLinks[frame['from']];
+      if (link == null) return;
+      if (frame['data'] case final CallFrame signal) {
+        if (validNativeCallSignal(signal)) _receiveGroup(s, link, signal);
+      }
+    }
+  }
+
   static Duration _duration(Object? ms, Duration fallback) =>
       ms is int && ms >= 100 && ms <= 120000
       ? Duration(milliseconds: ms)
@@ -236,25 +542,34 @@ class NativeCallController extends ChangeNotifier {
     if (_disposed || _account == null) return;
     final type = frame['type'];
     final s = _session;
+    if (type == 'ready') {
+      notifyListeners();
+      return;
+    }
     final id = frame['callId'];
     if (type == 'incoming_call') {
       final peer = frame['from'];
       final kind = NativeCallMedia.parse(frame['mediaType']);
       final peers = frame['participants'];
+      final group = frame['typeName'] == 'group';
       if (s != null ||
           !_isId(id) ||
           !_isName(peer) ||
           kind == null ||
           frame['recipientPresence'] == 'offline' ||
-          frame['typeName'] != 'private' ||
+          (group ? !canUseGroups : frame['typeName'] != 'private') ||
           peers is! List ||
-          peers.length != 1 ||
-          peers.single != peer ||
+          !peers.contains(peer) ||
+          peers.contains(_account) ||
+          (group
+              ? (peers.length > 24 || !peers.every(_isName))
+              : peers.length != 1) ||
           (peer as String).toLowerCase() == _account!.toLowerCase())
         return;
       notice = null;
       final invite = NativeCallSession(
         id: id as String,
+        group: group,
         peer: peer,
         kind: kind,
         phase: NativeCallPhase.incoming,
@@ -268,14 +583,41 @@ class NativeCallController extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    if (s == null) return;
     if (type == 'call_transport_disconnected') {
-      _clear(s, noticeText: 'Disconnected from MineCord.');
+      if (s != null) {
+        _clear(s, noticeText: 'Disconnected from MineCord.');
+      } else {
+        notifyListeners();
+      }
+      return;
+    }
+    if (s == null) return;
+    if (s.group && s.id == null && s.phase == NativeCallPhase.preparing) {
+      if (_isId(id) &&
+          s._groupEarly.length < 256 &&
+          const {
+            'call_member_joined',
+            'call_member_left',
+            'call_signal',
+          }.contains(type)) {
+        s._groupEarly.add(frame);
+      }
       return;
     }
     if (s.id == null || id != s.id) return;
+    if (s.group &&
+        !const {
+          'call_cancelled',
+          'call_ended',
+          'call_left',
+          'call_state_sync',
+        }.contains(type)) {
+      _groupFrame(s, frame);
+      return;
+    }
     switch (type) {
       case 'call_cancelled':
+      case 'call_left':
       case 'call_ended':
         _clear(
           s,
@@ -365,13 +707,13 @@ class NativeCallController extends ChangeNotifier {
     _queue(s, () => s.device!.receive(signal));
   }
 
-  void _sendSignal(NativeCallSession s, CallFrame signal) {
+  void _sendSignal(NativeCallSession s, CallFrame signal, {String? target}) {
     unawaited(
       transport
           .sendCallFrame({
             'type': 'call_signal',
             'callId': s.id,
-            'to': s.peer,
+            'to': target ?? s.peer,
             'data': signal,
           })
           .catchError((Object _) {
@@ -390,9 +732,13 @@ class NativeCallController extends ChangeNotifier {
 
   void toggleMicrophone() {
     final s = _session;
-    if (s == null || s.device == null || !s.admitted) return;
+    if (s == null ||
+        (s.device == null && s.groupCapture == null) ||
+        !s.admitted)
+      return;
     s.microphone = !s.microphone;
-    s.device!.setMicrophoneEnabled(s.microphone);
+    s.device?.setMicrophoneEnabled(s.microphone);
+    s.groupCapture?.setMicrophoneEnabled(s.microphone);
     _sendMedia(s);
     notifyListeners();
   }
@@ -400,12 +746,13 @@ class NativeCallController extends ChangeNotifier {
   void toggleCamera() {
     final s = _session;
     if (s == null ||
-        s.device == null ||
+        (s.device == null && s.groupCapture == null) ||
         !s.admitted ||
         s.kind != NativeCallMedia.video)
       return;
     s.camera = !s.camera;
-    s.device!.setCameraEnabled(s.camera);
+    s.device?.setCameraEnabled(s.camera);
+    s.groupCapture?.setCameraEnabled(s.camera);
     _sendMedia(s);
     notifyListeners();
   }
@@ -439,12 +786,21 @@ class NativeCallController extends ChangeNotifier {
     _session = null;
     s.timer?.cancel();
     s.early.clear();
+    s._groupEarly.clear();
+    final capture = s.groupCapture;
+    s.groupCapture = null;
+    if (capture != null) unawaited(capture.close().catchError((Object _) {}));
+    for (final name in s._groupLinks.keys.toList()) {
+      _removeGroupLink(s, name);
+    }
     final media = s.device;
     s.device = null;
     if (media != null) unawaited(_release(media));
     if (notifyServer && s.id != null) {
       _sendBestEffort({
-        'type': s.admitted ? 'call_end' : 'call_decline',
+        'type': s.admitted
+            ? (s.group ? 'call_leave' : 'call_end')
+            : 'call_decline',
         'callId': s.id,
       });
     }

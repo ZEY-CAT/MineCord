@@ -100,7 +100,7 @@ jobs:
         run: Join-Path $env:RUNNER_TEMP 'flutter/bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - run: flutter pub get --enforce-lockfile
       - if: matrix.build == 'windows' || matrix.build == 'linux' || matrix.build == 'macos'
-        run: flutter build "${{ matrix.build }}" --release
+        run: flutter build "${{ matrix.build }}" --release ${{ startsWith(github.ref, 'refs/tags/standalone-preview-') && '--dart-define=MINECORD_PREVIEW_NATIVE_CALLS=true' || '' }}
       - name: Archive the executable Linux preview
         if: matrix.build == 'linux'
         run: |
@@ -128,7 +128,7 @@ jobs:
           ditto -c -k --keepParent --sequesterRsrc "$app" build/macos/MineCord-macOS-universal-unsigned.zip
           unzip -tq build/macos/MineCord-macOS-universal-unsigned.zip
       - if: matrix.build == 'apk'
-        run: flutter build apk ${{ startsWith(github.ref, 'refs/tags/standalone-preview-') && '--release' || '--debug' }}
+        run: flutter build apk ${{ startsWith(github.ref, 'refs/tags/standalone-preview-') && '--release --dart-define=MINECORD_PREVIEW_NATIVE_CALLS=true' || '--debug' }}
       - name: Verify APK installation and first launch
         if: matrix.build == 'apk' && !startsWith(github.ref, 'refs/tags/standalone-preview-')
         timeout-minutes: 12
@@ -207,7 +207,7 @@ jobs:
           - Android: preview with a separate application ID from the stable app. It uses a temporary preview signing key; it may not install over an earlier preview. Keep any existing installation you rely on.
           - iPhone and iPad: use the free [MineCord web app](https://minecord-8vg2.onrender.com/app). This prerelease does not deploy the web app or publish a native iOS installer.
 
-          Features that depend on server changes may not be available against the live server. Native screen sharing is not included. Use the web app for screen sharing.
+          Calling is experimental. Native group calls only appear when the signed-in backend advertises support; this release does not update the live backend. Native screen sharing is not included. Use the web app for screen sharing.
           EOF
           gh release create "$TAG" assets/* --verify-tag --draft --prerelease --latest=false --title "MineCord standalone preview (${TAG#standalone-preview-})" --notes-file notes.md
           gh release edit "$TAG" --draft=false --prerelease --latest=false

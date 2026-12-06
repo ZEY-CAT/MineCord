@@ -96,13 +96,20 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
             platform == TargetPlatform.macOS ||
             platform == TargetPlatform.windows ||
             platform == TargetPlatform.linux)) {
-      nativeCalls = NativeCallController(client, WebRtcCallPeer.create);
+      nativeCalls = NativeCallController(
+        client,
+        WebRtcCallPeer.create,
+        createGroupMedia: WebRtcGroupCapture.create,
+      );
     }
     if (platform == TargetPlatform.iOS &&
         const bool.fromEnvironment('MINECORD_IOS_TEST_UPDATE_NOTICES')) {
-      WidgetsBinding.instance.addObserver(this);
       iosTestUpdates = const IosTestUpdates();
       unawaited(checkIosTestUpdate());
+    }
+    if (platform == TargetPlatform.iOS &&
+        (iosTestUpdates != null || nativeCalls != null)) {
+      WidgetsBinding.instance.addObserver(this);
     }
     if (platform == TargetPlatform.windows) {
       const channel = MethodChannel('net.minecord/minecraft-presence');
@@ -214,6 +221,10 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     messageAlerts?.setBackground(state == AppLifecycleState.paused);
+    if (defaultTargetPlatform == TargetPlatform.iOS &&
+        state == AppLifecycleState.paused) {
+      nativeCalls?.end();
+    }
     if (state == AppLifecycleState.resumed) {
       unawaited(checkAndroidUpdate());
       unawaited(checkIosTestUpdate());
@@ -561,7 +572,9 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   void dispose() {
     refreshTimer?.cancel();
     unawaited(events?.cancel() ?? Future<void>.value());
-    if (messageAlerts != null || iosTestUpdates != null) {
+    if (messageAlerts != null ||
+        iosTestUpdates != null ||
+        (defaultTargetPlatform == TargetPlatform.iOS && nativeCalls != null)) {
       WidgetsBinding.instance.removeObserver(this);
     }
     messageAlerts?.startSession(null);
@@ -1248,6 +1261,70 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     ),
   );
 
+  Future<void> chooseGroupCall(BuildContext context) async {
+    final calls = nativeCalls;
+    if (calls == null || !calls.canUseGroups || calls.session != null) return;
+    final g = generation;
+    final friends = acceptedCallPeers.values.toList()..sort();
+    final chosen = <String>{};
+    final media = await showDialog<NativeCallMedia>(
+      context: context,
+      builder: (dialog) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Start a group call'),
+          content: SizedBox(
+            width: 340,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 280),
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  const Text(
+                    'Choose 2–9 friends. Friends must be online to ring.',
+                  ),
+                  for (final friend in friends)
+                    CheckboxListTile(
+                      title: Text(friend),
+                      value: chosen.contains(friend),
+                      onChanged: chosen.contains(friend) || chosen.length < 9
+                          ? (checked) => setDialogState(() {
+                              if (checked == true) {
+                                chosen.add(friend);
+                              } else {
+                                chosen.remove(friend);
+                              }
+                            })
+                          : null,
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('Cancel'),
+            ),
+            TextButton(
+              onPressed: chosen.length < 2
+                  ? null
+                  : () => Navigator.pop(dialog, NativeCallMedia.audio),
+              child: const Text('Start voice call'),
+            ),
+            TextButton(
+              onPressed: chosen.length < 2
+                  ? null
+                  : () => Navigator.pop(dialog, NativeCallMedia.video),
+              child: const Text('Start video call'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || g != generation || media == null) return;
+    await calls.startGroup(chosen.toList(growable: false), media);
+  }
+
   Widget directory() => Column(
     children: [
       if (loadingDirectory) const LinearProgressIndicator(),
@@ -1289,6 +1366,20 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                     ),
                   );
                 },
+              ),
+            if (nativeCalls case final calls?)
+              ListenableBuilder(
+                listenable: calls,
+                builder: (context, _) => !calls.canUseGroups
+                    ? const SizedBox.shrink()
+                    : ListTile(
+                        leading: const Icon(Icons.group_add_outlined),
+                        title: const Text('Start a group call'),
+                        enabled:
+                            calls.session == null &&
+                            acceptedCallPeers.length >= 2,
+                        onTap: () => chooseGroupCall(context),
+                      ),
               ),
             const Divider(),
             const ListTile(title: Text('Servers & text channels')),

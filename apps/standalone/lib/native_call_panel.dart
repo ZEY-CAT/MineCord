@@ -40,6 +40,7 @@ class NativeCallPanel extends StatelessWidget {
         NativeCallPhase.connected => 'Connected',
       };
       final peer = active.device;
+      final capture = active.groupCapture;
       final incoming = active.phase == NativeCallPhase.incoming;
       return Material(
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
@@ -51,7 +52,9 @@ class NativeCallPanel extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  '$kind with ${active.peer} · $phase',
+                  active.group && !incoming
+                      ? 'Group ${kind.toLowerCase()} · $phase · ${active.groupConnectedCount} connected'
+                      : '${active.group ? 'Group ${kind.toLowerCase()}' : kind} with ${active.peer} · $phase',
                   textAlign: TextAlign.center,
                 ),
                 if (peer is WebRtcCallPeer && peer.remoteVideo != null)
@@ -63,6 +66,41 @@ class NativeCallPanel extends StatelessWidget {
                         if (active.camera && peer.localVideo != null)
                           Expanded(
                             child: RTCVideoView(peer.localVideo!, mirror: true),
+                          ),
+                      ],
+                    ),
+                  ),
+                if (active.group && active.kind == NativeCallMedia.video)
+                  SizedBox(
+                    height: 96,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      children: [
+                        for (final entry in active.groupPeers.entries)
+                          if (entry.value case WebRtcCallPeer(
+                            :final remoteVideo?,
+                          ))
+                            SizedBox(
+                              width: 144,
+                              child: Column(
+                                children: [
+                                  Expanded(child: RTCVideoView(remoteVideo)),
+                                  Text(
+                                    entry.key,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                              ),
+                            ),
+                        if (active.camera &&
+                            capture is WebRtcGroupCapture &&
+                            capture.localVideo != null)
+                          SizedBox(
+                            width: 144,
+                            child: RTCVideoView(
+                              capture.localVideo!,
+                              mirror: true,
+                            ),
                           ),
                       ],
                     ),
@@ -100,7 +138,13 @@ class NativeCallPanel extends StatelessWidget {
                       ),
                     TextButton(
                       onPressed: calls.end,
-                      child: Text(incoming ? 'Decline' : 'End call'),
+                      child: Text(
+                        incoming
+                            ? 'Decline'
+                            : active.group
+                            ? 'Leave call'
+                            : 'End call',
+                      ),
                     ),
                   ],
                 ),

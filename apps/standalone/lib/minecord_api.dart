@@ -41,7 +41,11 @@ final class MineCordException implements Exception {
 /// Native transport for the hosted MineCord service. No browser or WebView.
 /// The HttpOnly session is kept only in memory for this first client slice.
 final class HttpMineCordApi
-    implements MineCordApi, MessagingPrivacyApi, NativeCallTransport {
+    implements
+        MineCordApi,
+        MessagingPrivacyApi,
+        NativeCallTransport,
+        NativeGroupCallTransport {
   HttpMineCordApi()
     : _origin = Uri.https('minecord-8vg2.onrender.com'),
       _loopback = false,
@@ -78,7 +82,9 @@ final class HttpMineCordApi
   Stream<MineCordRecord> get events => _events.stream;
 
   static const _callTypes = {
+    'ready',
     'incoming_call',
+    'call_left',
     'call_member_joined',
     'call_member_left',
     'call_signal',
@@ -105,6 +111,11 @@ final class HttpMineCordApi
     Duration(seconds: 20),
     Duration(seconds: 40),
   ];
+  bool _callLeaveSupported = false;
+
+  @override
+  bool get groupCallsSupported =>
+      _socket?.readyState == WebSocket.open && _callLeaveSupported;
   Completer<MineCordRecord>? _pending;
   bool Function(MineCordRecord)? _accept;
   bool _acceptUntaggedErrors = false;
@@ -448,6 +459,7 @@ final class HttpMineCordApi
           'type': 'call_start',
           'to': peer,
           'callType': 'private',
+          'privateOnly': true,
           'mediaType': media.name,
         },
         (frame) =>
@@ -463,13 +475,52 @@ final class HttpMineCordApi
   Future<CallFrame> acceptPrivateCall(String callId) => _callRequest({
     'type': 'call_accept',
     'callId': callId,
+    'privateOnly': true,
   }, (frame) => frame['type'] == 'call_accepted' && frame['callId'] == callId);
+
+  @override
+  Future<CallFrame> startGroupCall(List<String> peers, NativeCallMedia media) =>
+      _callRequest(
+        {
+          'type': 'call_start',
+          'to': peers,
+          'callType': 'group',
+          'mediaType': media.name,
+        },
+        (frame) =>
+            frame['type'] == 'call_started' &&
+            frame['typeName'] == 'group' &&
+            frame['invited'] is List &&
+            (frame['invited'] as List).isNotEmpty &&
+            (frame['invited'] as List).every(peers.contains),
+        groupOnly: true,
+      );
+
+  @override
+  Future<CallFrame> acceptGroupCall(String callId) => _callRequest(
+    {'type': 'call_accept', 'callId': callId},
+    (frame) =>
+        frame['type'] == 'call_accepted' &&
+        frame['typeName'] == 'group' &&
+        frame['callId'] == callId,
+    groupOnly: true,
+  );
 
   Future<CallFrame> _callRequest(
     CallFrame frame,
-    bool Function(CallFrame) matches,
-  ) => _enqueue(() async {
+    bool Function(CallFrame) matches, {
+    bool groupOnly = false,
+  }) => _enqueue(() async {
     try {
+      if (groupOnly) {
+        // Do not reconnect to accept an invitation from a previous socket, or
+        // send a scoped group operation to an older deployment.
+        if (!groupCallsSupported) {
+          throw const NativeCallException(
+            'Group calls are not available on this connection.',
+          );
+        }
+      }
       return await _exchange(
         frame,
         matches,
@@ -488,7 +539,13 @@ final class HttpMineCordApi
         socket == null ||
         socket.readyState != WebSocket.open)
       throw _unavailable;
-    final allowed = {'call_decline', 'call_end', 'call_media', 'call_signal'};
+    final allowed = {
+      'call_decline',
+      'call_end',
+      'call_media',
+      'call_signal',
+      if (groupCallsSupported) 'call_leave',
+    };
     if (!allowed.contains(frame['type'])) throw _protocol;
     socket.add(jsonEncode(frame));
   });
@@ -557,6 +614,9 @@ final class HttpMineCordApi
         try {
           final response = jsonDecode(event);
           if (response is! MineCordRecord) return;
+          if (response['type'] == 'ready') {
+            _callLeaveSupported = response['callLeaveSupported'] == true;
+          }
           if (!_events.isClosed &&
               (_callTypes.contains(response['type']) ||
                   const {
@@ -771,6 +831,7 @@ final class HttpMineCordApi
             DateTime.now().difference(readyAt) > const Duration(minutes: 1))) {
       _reconnectAttempt = 0;
     }
+    _callLeaveSupported = false;
     final pending = _pending;
     // Set state synchronously before closing so stale socket callbacks are ignored.
     _pending = null;
