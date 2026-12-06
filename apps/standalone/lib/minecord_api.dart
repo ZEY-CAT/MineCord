@@ -95,6 +95,16 @@ final class HttpMineCordApi
   Future<void> _operations = Future.value();
   Cookie? _sessionCookie;
   WebSocket? _socket;
+  Timer? _reconnectTimer;
+  int _reconnectAttempt = 0;
+  DateTime? _socketReadyAt;
+  static const _reconnectDelays = <Duration>[
+    Duration(seconds: 2),
+    Duration(seconds: 5),
+    Duration(seconds: 10),
+    Duration(seconds: 20),
+    Duration(seconds: 40),
+  ];
   Completer<MineCordRecord>? _pending;
   bool Function(MineCordRecord)? _accept;
   bool _acceptUntaggedErrors = false;
@@ -490,9 +500,10 @@ final class HttpMineCordApi
     socket.add(jsonEncode({'type': 'dm_read', 'username': peer}));
   });
 
-  Future<void> _connect() async {
+  Future<void> _connect({bool background = false}) async {
     if (_socket?.readyState == WebSocket.open) return;
-    _disconnect();
+    if (!background) _reconnectAttempt = 0;
+    _disconnect(keepRetryBudget: background);
     final session = _sessionCookie;
     if (session == null) throw _signedOut;
     final target = _origin.replace(path: '/');
@@ -575,16 +586,18 @@ final class HttpMineCordApi
         }
       },
       onDone: () {
-        if (_socket == socket) _disconnect();
+        if (_socket == socket) _disconnect(retry: true);
       },
       onError: (Object _) {
-        if (_socket == socket) _disconnect();
+        if (_socket == socket) _disconnect(retry: true);
       },
     );
     try {
       await ready.future.timeout(_timeout);
+      if (_socket != socket) throw _unavailable;
+      _socketReadyAt = DateTime.now();
     } on TimeoutException {
-      _disconnect();
+      _disconnect(retry: true);
       throw _unavailable;
     } finally {
       if (_pending == ready) {
@@ -615,7 +628,7 @@ final class HttpMineCordApi
     } on TimeoutException {
       // History replies are not tagged with unique request IDs. Never let
       // a delayed reply on this socket satisfy the next request.
-      _disconnect();
+      _disconnect(retry: true);
       throw MineCordException(timeoutMessage);
     } finally {
       if (_pending == pending) {
@@ -718,9 +731,46 @@ final class HttpMineCordApi
     }, text),
   );
 
-  void _disconnect() {
+  void _scheduleReconnect() {
+    final expectedSession = _sessionCookie;
+    if (_closed ||
+        expectedSession == null ||
+        _reconnectTimer != null ||
+        _reconnectAttempt >= _reconnectDelays.length) {
+      return;
+    }
+    final delay = _reconnectDelays[_reconnectAttempt++];
+    _reconnectTimer = Timer(delay, () {
+      _reconnectTimer = null;
+      unawaited(
+        _enqueue(() async {
+          if (!identical(_sessionCookie, expectedSession)) return;
+          try {
+            // Only re-open the authenticated event connection. Never retry a
+            // send, refresh a failed request, or rejoin a call or conversation.
+            await _connect(background: true);
+          } on MineCordException {
+            if (identical(_sessionCookie, expectedSession)) {
+              _scheduleReconnect();
+            }
+          }
+        }).catchError((Object _) {}),
+      );
+    });
+  }
+
+  void _disconnect({bool retry = false, bool keepRetryBudget = false}) {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
     final socket = _socket;
+    final readyAt = _socketReadyAt;
+    _socketReadyAt = null;
     _socket = null;
+    if ((!retry && !keepRetryBudget) ||
+        (readyAt != null &&
+            DateTime.now().difference(readyAt) > const Duration(minutes: 1))) {
+      _reconnectAttempt = 0;
+    }
     final pending = _pending;
     // Set state synchronously before closing so stale socket callbacks are ignored.
     _pending = null;
@@ -739,6 +789,7 @@ final class HttpMineCordApi
       }
       unawaited(socket.close());
     }
+    if (retry) _scheduleReconnect();
   }
 
   @override
