@@ -9,6 +9,7 @@ import 'android_message_alerts.dart';
 import 'android_updates.dart';
 
 import 'group_chat_screen.dart';
+import 'ios_test_updates.dart';
 import 'minecord_api.dart';
 import 'minecord_presence.dart';
 import 'messaging_privacy.dart';
@@ -52,6 +53,9 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   bool updateEnabled = false, updateBusy = false, updateVerified = false;
   AndroidUpdate? androidUpdate;
   DateTime? lastUpdateCheck;
+  IosTestUpdates? iosTestUpdates;
+  IosTestUpdate? iosTestUpdate;
+  bool iosUpdateBusy = false;
   NativeCallController? nativeCalls;
   Map<String, String> acceptedCallPeers = {};
   bool requestingAlerts = false;
@@ -90,6 +94,12 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       }
     }
     final platform = defaultTargetPlatform;
+    if (platform == TargetPlatform.iOS &&
+        const bool.fromEnvironment('MINECORD_IOS_TEST_UPDATE_NOTICES')) {
+      WidgetsBinding.instance.addObserver(this);
+      iosTestUpdates = const IosTestUpdates();
+      unawaited(checkIosTestUpdate());
+    }
     if (platform == TargetPlatform.windows) {
       const channel = MethodChannel('net.minecord/minecraft-presence');
       gameSharing = WindowsGameSharing(
@@ -200,7 +210,59 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     messageAlerts?.setBackground(state == AppLifecycleState.paused);
-    if (state == AppLifecycleState.resumed) unawaited(checkAndroidUpdate());
+    if (state == AppLifecycleState.resumed) {
+      unawaited(checkAndroidUpdate());
+      unawaited(checkIosTestUpdate());
+    }
+  }
+
+  Future<void> checkIosTestUpdate({bool manual = false}) async {
+    final updater = iosTestUpdates;
+    if (updater == null || iosUpdateBusy || !mounted) return;
+    setState(() => iosUpdateBusy = true);
+    try {
+      final next = await updater.check(manual: manual);
+      if (!mounted) return;
+      setState(() {
+        if (next != null) iosTestUpdate = next;
+        if (manual && next == null)
+          status = 'No newer iPhone or iPad test build was found.';
+      });
+    } catch (_) {
+      if (manual && mounted)
+        setState(() => status = 'Could not check iPhone and iPad test builds.');
+    } finally {
+      if (mounted) setState(() => iosUpdateBusy = false);
+    }
+  }
+
+  Future<void> showIosTestUpdate() async {
+    final updater = iosTestUpdates;
+    if (updater == null || iosUpdateBusy) return;
+    if (iosTestUpdate == null) await checkIosTestUpdate(manual: true);
+    final next = iosTestUpdate;
+    final ctx = navigator.currentContext;
+    if (!mounted || next == null || ctx == null || !ctx.mounted) return;
+    final open = await showDialog<bool>(
+      context: ctx,
+      builder: (context) => AlertDialog(
+        title: const Text('iPhone and iPad test build available'),
+        content: const Text(
+          'Open the GitHub preview to get the new IPA. To install it, use your usual signing and sideloading tool.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Later'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Open GitHub preview'),
+          ),
+        ],
+      ),
+    );
+    if (open == true && mounted) await updater.open(next);
   }
 
   Future<void> checkAndroidUpdate({bool manual = false}) async {
@@ -495,7 +557,9 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   void dispose() {
     refreshTimer?.cancel();
     unawaited(events?.cancel() ?? Future<void>.value());
-    if (messageAlerts != null) WidgetsBinding.instance.removeObserver(this);
+    if (messageAlerts != null || iosTestUpdates != null) {
+      WidgetsBinding.instance.removeObserver(this);
+    }
     messageAlerts?.startSession(null);
     nativeCalls?.dispose();
     if (browserAuth != null) {
@@ -970,6 +1034,17 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                     : 'MineCord',
               ),
               actions: [
+                if (iosTestUpdates != null)
+                  IconButton(
+                    tooltip: iosTestUpdate == null
+                        ? 'Test build updates'
+                        : 'New test build',
+                    onPressed: iosUpdateBusy ? null : showIosTestUpdate,
+                    icon: Badge(
+                      isLabelVisible: iosTestUpdate != null,
+                      child: const Icon(Icons.system_update_outlined),
+                    ),
+                  ),
                 if (updateEnabled)
                   IconButton(
                     tooltip: androidUpdate == null

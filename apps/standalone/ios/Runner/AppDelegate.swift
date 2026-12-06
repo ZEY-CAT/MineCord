@@ -15,6 +15,9 @@ import UIKit
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "MineCordBrowserAuthBridge") {
       MineCordBrowserAuthBridge.register(with: registrar)
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "MineCordIosTestUpdateBridge") {
+      MineCordIosTestUpdateBridge.register(with: registrar)
+    }
   }
 }
 
@@ -88,5 +91,43 @@ final class MineCordBrowserAuthBridge: NSObject, FlutterPlugin, FlutterSceneLife
     // attempt and performs PKCE. Never save the URL or log its query.
     channel.invokeMethod("return", arguments: raw)
     return true
+  }
+}
+
+// The App Store is not used by the free tester build. This only displays a
+// public GitHub page; it never downloads, signs or installs an IPA.
+final class MineCordIosTestUpdateBridge: NSObject, FlutterPlugin {
+  private static let lastCheckKey = "MineCordPersonalTestUpdateCheck"
+  private static let oneDay: TimeInterval = 24 * 60 * 60
+
+  static func register(with registrar: FlutterPluginRegistrar) {
+    let bridge = MineCordIosTestUpdateBridge()
+    let channel = FlutterMethodChannel(name: "net.minecord/ios-test-updates", binaryMessenger: registrar.messenger())
+    registrar.addMethodCallDelegate(bridge, channel: channel)
+  }
+
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    switch call.method {
+    case "claimCheck":
+      guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String,
+            let build = Int(version), build > 0 else { result(nil); return }
+      let now = Date().timeIntervalSince1970
+      let elapsed = now - UserDefaults.standard.double(forKey: Self.lastCheckKey)
+      if (call.arguments as? Bool) != true && elapsed >= 0 && elapsed < Self.oneDay {
+        result(nil)
+        return
+      }
+      UserDefaults.standard.set(now, forKey: Self.lastCheckKey)
+      result(build)
+    case "openRelease":
+      guard let build = call.arguments as? Int, (1...999_999_999).contains(build),
+            let url = URL(string: "https://github.com/ZEY-CAT/MineCord/releases/tag/ios-test-\(build)") else {
+        result(nil)
+        return
+      }
+      UIApplication.shared.open(url, options: [:]) { _ in result(nil) }
+    default:
+      result(FlutterMethodNotImplemented)
+    }
   }
 }

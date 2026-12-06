@@ -18,3 +18,22 @@ Keep all of these checks isolated from production user data. Never copy real
 signing keys, account information, environment files, or a database into the
 repository or test artifacts. Do not replace old installations before the
 replacement and its update path are verified.
+
+## Update routes for the public release
+
+- **iPhone/iPad:** Free web app. Any free native tester IPA remains separate
+  and only offers a notice; it cannot install a new version.
+- **Android:** Protected stable APK with a signed catalog and user-confirmed
+  Android installer. See [Android update verification](standalone-android-updates.md).
+- **Windows:** Standalone App Installer package, not the portable ZIP or the
+  existing Tauri updater. Use a trusted publisher and confirm N→N+1 on Windows.
+- **macOS:** Opt-in signed Sparkle distribution for macOS 12+ must be signed,
+  notarized and tested on Intel and Apple Silicon. Keep unsigned preview
+  separate. See [the Apple update gates](standalone-apple-updates.md).
+- **Linux:** Signed APT channel for Ubuntu 24.04 x86-64, with an opt-in
+  app-only update timer; the portable archive does not update itself.
+- **Web/PWA:** Use in-place browser distribution or an explicit safe update
+  restart after the new app shell is ready. Recheck Safari on iPhone/iPad.
+
+No public release or feed should be published until the supported install
+channels and the advertised functionality pass their real platform checks.

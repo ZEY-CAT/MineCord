@@ -47,3 +47,20 @@ The supported no-paid test path is **Xcode → Personal Team → select and run 
 The existing CI artifact can be checked against its SHA-256 sidecar and inspected as a device ARM64 signing input, but an **unsigned IPA cannot be installed as a regular app or self-update**. The draft must never ask the installed application to download or install an executable. Apple's [developer account overview](https://developer.apple.com/help/account/basics/about-your-developer-account) says free Personal Team provisioning profiles expire after seven days and app testing may require rebuilding and reinstalling. App Store distribution and TestFlight using the standard Apple workflow require eligible program membership. Do not enroll, add a payment method, or change distribution settings for Zayn.
 
 If an approved App Store listing is created later, direct users to that verified listing; **Settings → Apps → App Store → App Updates** is the OS setting and updates are on by default for Store downloads, per [Apple Support](https://support.apple.com/en-us/102629). There is nothing to implement as a separate iOS executable updater for that channel. Validate Store N to N+1 behavior on real iPhone and iPad before claiming it works for MineCord. Other distribution channels have separate regional, signing, and eligibility requirements and are not a free Personal Team substitute.
+
+## Optional free test IPA notices
+
+The public iPhone/iPad product is the MineCord web app, not a native IPA. A
+separate personal tester build may enable notice-only updates with
+`--dart-define=MINECORD_IOS_TEST_UPDATE_NOTICES=true` and an integer
+`--build-number`. The app checks the official GitHub repository for a public
+prerelease tagged `ios-test-<build-number>` with an uploaded
+`MineCord-standalone-device-UNSIGNED.ipa`. Publish that only as a separately
+authorized tester asset, never as the main Apple download. The build number
+must match the actual IPA and increase.
+
+The checker runs at most daily when the app opens or returns to foreground;
+testers can also check manually. It can open the GitHub prerelease page, but
+it does not download, sign or install an IPA. A new build still needs the
+tester's normal signing and sideloading procedure. No Apple enrollment or
+paid Store setup is part of this route.
