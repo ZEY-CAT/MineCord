@@ -11,6 +11,7 @@ add_executable(${BINARY_NAME} WIN32
   "desktop_companion.cpp"
   "flutter_window.cpp"
   "main.cpp"
+  "minecraft_presence.cpp"
   "system_tray.cpp"
   "utils.cpp"
   "win32_window.cpp"
@@ -36,7 +37,7 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # Add dependency libraries and include directories. Add any application-specific
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
-target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" "shell32.lib" "advapi32.lib" "gdi32.lib" "shlwapi.lib")
+target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" "shell32.lib" "advapi32.lib" "gdi32.lib" "shlwapi.lib" "ole32.lib" "uuid.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.

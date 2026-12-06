@@ -8,6 +8,7 @@
 
 #include "browser_auth.h"
 #include "desktop_companion.h"
+#include "minecraft_presence.h"
 #include "system_tray.h"
 #include "win32_window.h"
 
@@ -28,6 +29,7 @@ class FlutterWindow : public Win32Window {
  private:
   DesktopCompanion companion_;
   SystemTray system_tray_;
+  std::unique_ptr<minecraft_presence::MinecraftPresence> minecraft_presence_;
   std::unique_ptr<browser_auth::BrowserAuth> browser_auth_;
 
   // The project to run.

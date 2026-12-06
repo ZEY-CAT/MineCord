@@ -29,6 +29,8 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  minecraft_presence_ = std::make_unique<minecraft_presence::MinecraftPresence>(
+      flutter_controller_->engine()->messenger());
   browser_auth_ = std::make_unique<browser_auth::BrowserAuth>(
       flutter_controller_->engine()->messenger(), GetHandle());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
@@ -47,6 +49,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  minecraft_presence_.reset();
   browser_auth_.reset();
   system_tray_.Shutdown();
   companion_.Shutdown();
