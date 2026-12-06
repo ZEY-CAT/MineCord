@@ -11,7 +11,7 @@ release or an installed-device test.
 | Native calls | Android opt-in APK compiles; loopback signaling, hardware consent and panel tests with simulated media | Exercise two-way real voice and video on separate networks; repeat with browser peers and verify relay. Other standalone platforms, group calls and screen sharing are not implemented by this slice |
 | Windows game activity | Native classifier and opt-in publication tests; emits edition only | Verify genuine Java and Bedrock locally; retest opt-out, privacy settings and session expiry |
 | Existing Tauri Windows updater | Fixture signs a synthetic package and rejects tampering | Run signed install/consent/upgrade/restart on a disposable Windows host, separate from the stable feed |
-| Standalone Windows updater | The preview ZIP does not update itself | Verify an installed, signed upgrade between two versions using a distinct trusted identity and feed |
+| Standalone Windows updater | A disposable MSIX signing and upgrade fixture is prepared; the preview ZIP does not update itself | Run the fixture on Windows, then verify an installed upgrade with a trusted identity and feed |
 | Platform packaging | Earlier standalone previews, plus local Android debug builds for the new code | Build this exact candidate on Windows, Linux and Apple runners; verify supported real devices. Unsigned iPhone/iPad output is signing input, not a distributable install |
 
 Keep all of these checks isolated from production user data. Never copy real
