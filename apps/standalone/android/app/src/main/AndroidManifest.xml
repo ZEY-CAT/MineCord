@@ -10,7 +10,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application
         android:usesCleartextTraffic="false"
-        android:label="MineCord Preview"
+        android:label="${minecordAppName}"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'android_message_alerts.dart';
+import 'android_updates.dart';
 
 import 'group_chat_screen.dart';
 import 'minecord_api.dart';
@@ -47,6 +48,10 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   ThemeMode mode = ThemeMode.system;
   NativeInboxController? inbox;
   AndroidMessageAlerts? messageAlerts;
+  AndroidUpdates? androidUpdates;
+  bool updateEnabled = false, updateBusy = false, updateVerified = false;
+  AndroidUpdate? androidUpdate;
+  DateTime? lastUpdateCheck;
   NativeCallController? nativeCalls;
   Map<String, String> acceptedCallPeers = {};
   bool requestingAlerts = false;
@@ -70,6 +75,14 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     if (defaultTargetPlatform == TargetPlatform.android) {
       WidgetsBinding.instance.addObserver(this);
       messageAlerts = AndroidMessageAlerts();
+      final updater = androidUpdates = const AndroidUpdates();
+      unawaited(
+        updater.available().then((available) {
+          if (!mounted || !available) return;
+          setState(() => updateEnabled = true);
+          unawaited(checkAndroidUpdate());
+        }),
+      );
       // Keep the existing preview binary's UI unchanged until an explicit
       // tester build passes the on-device microphone/camera checks.
       if (const bool.fromEnvironment('MINECORD_PREVIEW_NATIVE_CALLS')) {
@@ -187,6 +200,135 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     messageAlerts?.setBackground(state == AppLifecycleState.paused);
+    if (state == AppLifecycleState.resumed) unawaited(checkAndroidUpdate());
+  }
+
+  Future<void> checkAndroidUpdate({bool manual = false}) async {
+    final updater = androidUpdates;
+    if (!updateEnabled || updateBusy || updater == null) return;
+    final now = DateTime.now();
+    if (!manual &&
+        lastUpdateCheck != null &&
+        now.difference(lastUpdateCheck!) < const Duration(hours: 8))
+      return;
+    lastUpdateCheck = now;
+    setState(() => updateBusy = true);
+    try {
+      final next = await updater.check();
+      if (!mounted) return;
+      setState(() {
+        if (next?.build != androidUpdate?.build) updateVerified = false;
+        androidUpdate = next;
+        if (manual)
+          status = next == null
+              ? 'MineCord is up to date.'
+              : 'MineCord ${next.version} is available.';
+      });
+    } catch (_) {
+      if (mounted && manual)
+        setState(() => status = 'Could not verify the update feed.');
+    } finally {
+      if (mounted) setState(() => updateBusy = false);
+    }
+  }
+
+  Future<void> showAndroidUpdate() async {
+    final updater = androidUpdates;
+    if (updater == null || updateBusy) return;
+    if (androidUpdate == null) await checkAndroidUpdate(manual: true);
+    final next = androidUpdate;
+    final context = navigator.currentContext;
+    if (!mounted || next == null || context == null || !context.mounted) return;
+    final allowed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('MineCord ${next.version}'),
+        content: Text(
+          updateVerified
+              ? 'The update is verified. Android will ask before installing it.'
+              : 'Download this signed update? MineCord will not install it automatically.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Later'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(updateVerified ? 'Open Android installer' : 'Download'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted ||
+        allowed != true ||
+        updateBusy ||
+        androidUpdate?.build != next.build)
+      return;
+    if (updateVerified &&
+        (nativeCalls?.session != null ||
+            sending ||
+            composer.text.trim().isNotEmpty ||
+            drafts.values.any((text) => text.trim().isNotEmpty))) {
+      setState(
+        () =>
+            status = 'Finish your call or save your drafts before installing.',
+      );
+      return;
+    }
+    setState(() => updateBusy = true);
+    try {
+      if (!updateVerified) {
+        final verified = await updater.download(next);
+        if (!mounted) return;
+        setState(() {
+          updateVerified = verified;
+          status = verified
+              ? 'Update verified. Tap Updates to open the Android installer.'
+              : 'The download could not be verified. Nothing was installed.';
+        });
+      } else {
+        final result = await updater.install(next);
+        if (!mounted) return;
+        if (result == 'permission') {
+          final ctx = navigator.currentContext;
+          if (ctx == null || !ctx.mounted) return;
+          final open = await showDialog<bool>(
+            context: ctx,
+            builder: (context) => AlertDialog(
+              title: const Text('Allow installation from MineCord?'),
+              content: const Text(
+                'Android requires permission to install directly downloaded apps. You can change it in Android settings, then come back and try again.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('Open Android settings'),
+                ),
+              ],
+            ),
+          );
+          if (mounted && open == true) await updater.openPermissionSettings();
+        } else if (result != 'opened') {
+          setState(
+            () => status =
+                'Could not open the Android installer. MineCord has not been updated.',
+          );
+        }
+      }
+    } catch (_) {
+      if (mounted)
+        setState(
+          () => status =
+              'The update could not be completed. Nothing was installed.',
+        );
+    } finally {
+      if (mounted) setState(() => updateBusy = false);
+    }
   }
 
   Future<void> toggleMessageAlerts() async {
@@ -828,6 +970,17 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                     : 'MineCord',
               ),
               actions: [
+                if (updateEnabled)
+                  IconButton(
+                    tooltip: androidUpdate == null
+                        ? 'Updates'
+                        : 'Update available',
+                    onPressed: updateBusy ? null : showAndroidUpdate,
+                    icon: Badge(
+                      isLabelVisible: androidUpdate != null,
+                      child: const Icon(Icons.system_update_outlined),
+                    ),
+                  ),
                 if (account != null && inbox != null)
                   NativeInboxButton(
                     controller: inbox!,

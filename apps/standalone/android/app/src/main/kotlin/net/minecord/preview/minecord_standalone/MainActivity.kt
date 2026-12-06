@@ -19,6 +19,7 @@ class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var inBackground = false
     private var browserAuth: MethodChannel? = null
+    private var releaseUpdates: AndroidReleaseUpdates? = null
 
     private fun openAuthorization(raw: String?): Boolean {
         if (raw == null || raw.length > 2048) return false
@@ -50,6 +51,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        releaseUpdates = AndroidReleaseUpdates(this, flutterEngine.dartExecutor.binaryMessenger)
         browserAuth = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "net.minecord/browser-auth")
         browserAuth?.setMethodCallHandler { call, result ->
             if (call.method == "open") result.success(openAuthorization(call.arguments as? String))
@@ -80,6 +82,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        releaseUpdates?.dispose()
+        releaseUpdates = null
         browserAuth?.setMethodCallHandler(null)
         browserAuth = null
         pendingPermission?.success(false)
