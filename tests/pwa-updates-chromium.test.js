@@ -205,11 +205,28 @@ test('Chromium verifies update staging, active call/draft protection, and offlin
   assert.equal(await page.js('fetch("/api/private").then(r => r.text())'), 'fixture-private-response-never-cache');
   const saved = await page.js('caches.keys().then(keys => Promise.all(keys.map(k => caches.open(k).then(c => c.keys().then(ks => ks.map(x => x.url)))))).then(x => x.flat())');
   assert.equal(saved.some(url => url.includes('/api/') || url.includes('?')), false);
+
+  // A draft or call can appear after the initial restart click and before
+  // activation completes. Recheck immediately before the actual reload.
+  site.state.version = 'C';
+  await page.js(check);
+  await poll(() => page.js('document.querySelector(".minecord-pwa-update")?.hidden === false'),
+    'third update should be waiting');
+  await page.js(startUpdate + '; document.querySelector("#draft").value = "typed during activation"');
+  await poll(() => page.js('document.querySelector(".minecord-pwa-update p").textContent.includes("your drafts")'),
+    'the restart must recheck for work that started during activation');
+  assert.equal(await page.js('document.querySelector("#release").textContent'), 'B');
+  assert.equal(await page.js('document.querySelector("#draft").value'), 'typed during activation');
+  await page.js('document.querySelector("#draft").value = ""');
+  await page.js(startUpdate);
+  await poll(() => page.js('document.querySelector("#release")?.textContent === "C" && window.currentScriptRelease === "C"'),
+    'the restart may proceed once the late draft was deliberately cleared');
+
   await page.command('Network.emulateNetworkConditions', {
     offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1
   });
   await page.navigate('/app?offline=1');
-  await poll(() => page.js('document.querySelector("#release")?.textContent === "B" && window.currentScriptRelease === "B"'),
-    'shell B should survive an offline navigation without mixing versions');
+  await poll(() => page.js('document.querySelector("#release")?.textContent === "C" && window.currentScriptRelease === "C"'),
+    'shell C should survive an offline navigation without mixing versions');
   assert.equal(await page.js('fetch("/api/private").then(() => true, () => false)'), false);
 });
