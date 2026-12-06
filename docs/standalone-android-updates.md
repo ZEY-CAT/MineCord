@@ -38,3 +38,27 @@ same app ID and signing certificate, allow/deny installer permission,
 cancelled install leaving N intact, valid update preserving data, and altered
 catalog/APK or older versions rejected. The Play Store should manage its own
 updates if a Play flavor is added; do not ship this sideload permission there.
+
+## Independent read-only release preflight
+
+After signing the approved stable APK and its catalog, a separate release
+verification environment can inspect the exact pair without using a signing
+key. Independently pin the same catalog public key embedded in the stable app
+and the approved APK signer SHA-256 fingerprint, and supply the version and
+previous version code from the protected release record:
+
+```sh
+node scripts/verify-android-standalone-update.js \
+  /private/staged/MineCord-Android.apk \
+  /private/staged/MineCord-Android-update.json \
+  "$TRUSTED_ANDROID_BUILD_TOOLS" "$APPROVED_VERSION" "$PREVIOUS_VERSION_CODE"
+```
+
+The verifier requires those pins in
+`MINECORD_ANDROID_UPDATE_PUBLIC_KEY_B64` and
+`MINECORD_ANDROID_APK_SIGNER_SHA256`. It checks the catalog RSA signature, exact
+asset size/SHA-256, package ID, build version, native APK signature/signer,
+strictly increasing version code and a non-debuggable APK. It does not read a
+private key, perform a device upgrade, upload an artifact or enable updates.
+Only a successful on-device update and the required protected release approvals
+permit switching the stable feed.
