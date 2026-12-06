@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+cd /usr/lib/minecord
+exec ./minecord_standalone "$@"

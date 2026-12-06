@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=MineCord
+Comment=Minecraft community chat client
+Exec=minecord-desktop
+Icon=net.minecord.MineCord
+Terminal=false
+Categories=Network;Chat;

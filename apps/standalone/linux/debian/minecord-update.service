@@ -1,0 +1,10 @@
+[Unit]
+Description=Install signed updates for the existing MineCord desktop package
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/minecord/apt-auto-update
+TimeoutStartSec=15min
+Environment=DEBIAN_FRONTEND=noninteractive
