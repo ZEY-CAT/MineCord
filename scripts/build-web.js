@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { writeManifest } = require('./build-pwa-shell');
 
 const root = path.resolve(__dirname, '..');
 const sourceDir = path.join(root, 'public');
@@ -35,6 +36,8 @@ const countFiles = directory => fs.readdirSync(directory, { withFileTypes: true 
 
 fs.mkdirSync(outputDir, { recursive: true });
 fs.cpSync(sourceDir, outputDir, { recursive: true, force: true });
+// Hash the packaged bytes after build-time icon/edition transformations.
+writeManifest(outputDir);
 if (fs.readFileSync(path.join(outputDir, 'index.html'), 'utf8') !== html) {
   throw new Error('Frontend output verification failed: built index.html differs from source.');
 }

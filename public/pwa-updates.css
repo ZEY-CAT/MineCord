@@ -1,0 +1,25 @@
+.minecord-pwa-update[hidden] {
+  display: none;
+}
+.minecord-pwa-update {
+  position: fixed;
+  z-index: 30;
+  inset-inline-end: max(12px, env(safe-area-inset-right));
+  inset-block-end: calc(76px + env(safe-area-inset-bottom));
+  inline-size: min(380px, calc(100vw - 24px));
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid var(--line, #59675f);
+  border-radius: 12px;
+  color: var(--text, #f0f6f0);
+  background: var(--surface, #18211b);
+  box-shadow: 0 4px 20px #0005;
+}
+.minecord-pwa-update p {
+  margin: 0 0 9px;
+}
+.minecord-pwa-update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

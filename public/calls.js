@@ -1522,6 +1522,7 @@
       } : null,
       incomingCall: incomingCall ? { callId: incomingCall.callId, from: incomingCall.from, mediaType: incomingCall.mediaType, type: incomingCall.typeName } : null,
       queued: incomingQueue.length,
+      startingCall: Boolean(callUi.inviteBusy || callUi.acquiring || callUi.displayBusy),
       voiceRoom,
       muted,
       deafened,

@@ -169,9 +169,4 @@
     };
   }
 
-  if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && location.hostname !== 'localhost') {
-    window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(error => {
-      console.warn('MineCord offline support could not start:', error.message);
-    }), { once: true });
-  }
 })();

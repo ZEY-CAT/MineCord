@@ -70,6 +70,12 @@
         if (packet?.type === 'message_send_result' && packet.clientMessageId === pending?.id) finish(packet);
       },
       disconnected() { finish(); },
+      hasUnfinishedWork() {
+        // Includes pending sends and drafts in non-selected conversations.
+        syncTarget();
+        return pending !== null || input.value.length > 0 ||
+          [...drafts].some(([key, item]) => key !== selectedKey && item.draft.length > 0);
+      },
       syncTarget
     };
   }
