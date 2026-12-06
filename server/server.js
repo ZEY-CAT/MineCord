@@ -511,7 +511,7 @@ app.get('/api/rtc-config',requireAuth,async(q,r)=>{
  try{
   const config=await meteredTurn.configForUser(q.minecordUser.id);
   voiceRelayObservation={available:config.turn?.configured===true,checkedAt:Date.now()};
-  return r.json(config);
+  return r.json({...config,callLeave:true});
  }catch(error){
   voiceRelayObservation={available:false,checkedAt:Date.now()};
   console.error('TURN configuration request failed:',error.message);
@@ -761,7 +761,7 @@ function decorateMessages(messages){return messages.map(message=>{
  const author=data.users[message.from];
  return {...message,role:author?.role||roles.ROLES.MEMBER,...(author?.isBot?{botName:author.displayName.replace(/ \(BOT\)$/,'')}: {})};
 })}
-function sendReady(ws,username){const pending=pendingFriendRequestsFor(username),dmPeers=dmPeersFor(username),friends=acceptedFriendsFor(username);send(ws,{type:'ready',maxCallParticipants:MAX_CALL_PARTICIPANTS,me:pub(data.users[username]),servers:data.servers.filter(server=>serverHasMember(server,username)).map(serverForMemberView),online:onlineFor(username),members:visibleProfilesFor(username),friends,activities:Object.fromEntries([username,...friends].map(name=>[name,activityPresenceFor(name,username)]).filter(([,activity])=>activity)),pendingInvites:Object.entries(data.invites).filter(([,inv])=>inviteIsUsable(inv)&&inv.target===username).map(([code,inv])=>{const s=data.servers.find(x=>x.id===inv.serverId);return{code,serverId:inv.serverId,serverName:s?.name||'Server',from:inv.createdBy,expires:inv.expires}}),dmPeers,dmUnread:dmUnreadSummary(username),pendingFriendRequests:pending.incoming,sentFriendRequests:pending.outgoing,dmLastMessages:Object.fromEntries(dmPeers.map(peer=>{const messages=data.messages[`dm:${pair(username,peer)}`]||[];return[peer,messages[messages.length-1]||null]})),groupDms:groupDmsFor(username),groupUnread:groupUnreadSummary(username),groupLastMessages:groupLastMessages(username),serverMemberProfiles:serverMemberProfiles(username)})}
+function sendReady(ws,username){const pending=pendingFriendRequestsFor(username),dmPeers=dmPeersFor(username),friends=acceptedFriendsFor(username);send(ws,{type:'ready',callLeaveSupported:true,maxCallParticipants:MAX_CALL_PARTICIPANTS,me:pub(data.users[username]),servers:data.servers.filter(server=>serverHasMember(server,username)).map(serverForMemberView),online:onlineFor(username),members:visibleProfilesFor(username),friends,activities:Object.fromEntries([username,...friends].map(name=>[name,activityPresenceFor(name,username)]).filter(([,activity])=>activity)),pendingInvites:Object.entries(data.invites).filter(([,inv])=>inviteIsUsable(inv)&&inv.target===username).map(([code,inv])=>{const s=data.servers.find(x=>x.id===inv.serverId);return{code,serverId:inv.serverId,serverName:s?.name||'Server',from:inv.createdBy,expires:inv.expires}}),dmPeers,dmUnread:dmUnreadSummary(username),pendingFriendRequests:pending.incoming,sentFriendRequests:pending.outgoing,dmLastMessages:Object.fromEntries(dmPeers.map(peer=>{const messages=data.messages[`dm:${pair(username,peer)}`]||[];return[peer,messages[messages.length-1]||null]})),groupDms:groupDmsFor(username),groupUnread:groupUnreadSummary(username),groupLastMessages:groupLastMessages(username),serverMemberProfiles:serverMemberProfiles(username)})}
 function broadcastActivity(username){for(const [client,viewer] of clients)if(canViewActivity(viewer,username))send(client,{type:'activity_update',username,activity:activityPresenceFor(username,viewer)})}
 function updateActivity(username,game,active,details={}){if(!data.gameActivities[username])data.gameActivities[username]={};if(!active){delete data.gameActivities[username][game];if(!Object.keys(data.gameActivities[username]).length)delete data.gameActivities[username]}else{const previous=data.gameActivities[username][game],now=Date.now();data.gameActivities[username][game]={startedAt:previous?.startedAt||now,lastSeenAt:now,source:game,playerName:details.playerName||null,serverName:details.serverName||null}}save();broadcastActivity(username)}
 const GAME_NAMES={java:'Minecraft Java',bedrock:'Minecraft Bedrock',eaglercraft:'Eaglercraft'};
@@ -1185,6 +1185,19 @@ if(m.type==='call_decline'){
  toCallSockets(c,{type:'call_declined',callId:c.id,user:username,reason:'declined'});
  if(!c.ringing.size)clearCallTimer(c);
  if(c.participants.size<2&&!c.ringing.size)endCall(c,username,'declined',ws);
+ return;
+}
+if(m.type==='call_leave'){
+ const c=calls.get(clean(m.callId,100)),memberships=socketCalls.get(ws);
+ if(!c||c.type!=='group'||!c.participants.has(username)||!memberships?.delete(c.id))return;
+ if(!memberships.size)socketCalls.delete(ws);
+ send(ws,{type:'call_left',callId:c.id});
+ if(otherSocketInCall(username,c.id,ws))return;
+ c.participants.delete(username);
+ delete c.mediaState[username];
+ toCallSockets(c,{type:'call_member_left',callId:c.id,user:username,participants:[...c.participants]});
+ if(!c.participants.size||(!c.ringing.size&&c.participants.size<2))endCall(c,username,'left',ws);
+ else broadcastPresence();
  return;
 }
 if(m.type==='call_end'){

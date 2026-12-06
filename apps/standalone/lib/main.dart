@@ -87,13 +87,17 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
           unawaited(checkAndroidUpdate());
         }),
       );
-      // Keep the existing preview binary's UI unchanged until an explicit
-      // tester build passes the on-device microphone/camera checks.
-      if (const bool.fromEnvironment('MINECORD_PREVIEW_NATIVE_CALLS')) {
-        nativeCalls = NativeCallController(client, WebRtcCallPeer.create);
-      }
     }
     final platform = defaultTargetPlatform;
+    // Keep native calling opt-in until device permissions and media are verified.
+    if (const bool.fromEnvironment('MINECORD_PREVIEW_NATIVE_CALLS') &&
+        (platform == TargetPlatform.android ||
+            platform == TargetPlatform.iOS ||
+            platform == TargetPlatform.macOS ||
+            platform == TargetPlatform.windows ||
+            platform == TargetPlatform.linux)) {
+      nativeCalls = NativeCallController(client, WebRtcCallPeer.create);
+    }
     if (platform == TargetPlatform.iOS &&
         const bool.fromEnvironment('MINECORD_IOS_TEST_UPDATE_NOTICES')) {
       WidgetsBinding.instance.addObserver(this);

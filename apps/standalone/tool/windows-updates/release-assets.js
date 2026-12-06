@@ -84,7 +84,7 @@ function makeReleaseAssets({ version, pubspec, publisher, previous, firstRelease
         BackgroundColor="transparent"/>
     </Application>
   </Applications>
-  <Capabilities><rescap:Capability Name="runFullTrust"/></Capabilities>
+  <Capabilities><rescap:Capability Name="runFullTrust"/><DeviceCapability Name="microphone"/><DeviceCapability Name="webcam"/></Capabilities>
 </Package>
 `;
   const appInstaller = `<?xml version="1.0" encoding="UTF-8"?>
