@@ -29,6 +29,8 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  browser_auth_ = std::make_unique<browser_auth::BrowserAuth>(
+      flutter_controller_->engine()->messenger(), GetHandle());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -45,6 +47,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  browser_auth_.reset();
   system_tray_.Shutdown();
   companion_.Shutdown();
   if (flutter_controller_) {
@@ -58,6 +61,10 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_COPYDATA && browser_auth_ &&
+      browser_auth_->HandleCopyData(reinterpret_cast<const COPYDATASTRUCT*>(lparam))) {
+    return TRUE;
+  }
   if (system_tray_.HandleMessage(message, wparam, lparam) ||
       (message == WM_CLOSE && system_tray_.HideOnClose())) {
     return 0;
