@@ -392,3 +392,21 @@ test('call ICE refresh deduplicates and renews before expiry without losing tran
   await refresh();
   assert.equal(requests, 2);
 });
+
+test('browser uses scoped leave only for groups after the authenticated ready advertises it', () => {
+  const start = calls.indexOf('  function sendCallDeparture(');
+  const end = calls.indexOf('  function finishCall(', start);
+  assert.ok(start >= 0 && end > start);
+  const sent = [];
+  const context = {callLeaveSupported: false, send: frame => sent.push({...frame})};
+  const depart = vm.runInNewContext(calls.slice(start, end) + '\nsendCallDeparture', context);
+  depart({id: 'older', type: 'group'});
+  context.callLeaveSupported = true;
+  depart({id: 'group', type: 'group'});
+  depart({id: 'private', type: 'private'});
+  assert.deepEqual(sent, [
+    {type: 'call_end', callId: 'older'},
+    {type: 'call_leave', callId: 'group'},
+    {type: 'call_end', callId: 'private'},
+  ]);
+});

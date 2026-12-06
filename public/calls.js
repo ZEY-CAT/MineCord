@@ -7,9 +7,10 @@
     const value = Number(window.maxCallParticipants);
     return Number.isInteger(value) && value >= 2 && value <= 25 ? value : 10;
   })();
+  let callLeaveSupported = false;
   const callMessageTypes = new Set([
     'incoming_call', 'call_started', 'call_accepted', 'call_member_joined', 'call_declined',
-    'call_member_left', 'call_ended', 'call_cancelled', 'call_state_sync', 'call_signal',
+    'call_member_left', 'call_left', 'call_ended', 'call_cancelled', 'call_state_sync', 'call_signal',
     'call_media', 'call_member_invited', 'call_invite_sent'
   ]);
   const callUi = {
@@ -565,11 +566,14 @@
   }
 
   function failCall(message) {
-    const callId = activeCall?.id;
-    if (callId) send({ type: 'call_end', callId });
-    finishCall(false);
+    finishCall(true);
     callUi.notice = { message, kind: 'error' };
     renderCallBar();
+  }
+
+  function sendCallDeparture(call) {
+    const type = call.type === 'group' && callLeaveSupported ? 'call_leave' : 'call_end';
+    send({ type, callId: call.id });
   }
 
   function finishCall(notify = true) {
@@ -577,7 +581,7 @@
     callUi.displayStream?.getTracks().forEach(track => track.stop());
     callUi.displayStream = null;
     callUi.displayBusy = false;
-    if (notify && activeCall) send({ type: 'call_end', callId: activeCall.id });
+    if (notify && activeCall) sendCallDeparture(activeCall);
     for (const user of [...callPeers.keys()]) closeCallPeer(user);
     activeCall = null;
     callUi.cameraEnabled = false;
@@ -773,7 +777,7 @@
       share.setAttribute('aria-pressed', String(Boolean(callUi.displayStream)));
     }
     if (addPeople) {
-      const visible = Boolean(activeCall && !onlyNotice);
+      const visible = Boolean(activeCall && !activeCall.privateOnly && !onlyNotice);
       addPeople.hidden = !visible;
       addPeople.title = 'Add people to call';
       addPeople.setAttribute('aria-label', addPeople.title);
@@ -781,8 +785,11 @@
     if (deviceWrap) deviceWrap.hidden = !activeCall || Boolean(onlyNotice);
     if (end) {
       end.classList.add('callEnd');
-      end.innerHTML = `${icon('hangup')}<span class="callControlLabel">${onlyNotice ? 'Close' : activeCall ? 'End call' : 'Leave voice'}</span>`;
-      end.title = onlyNotice ? 'Close call notice' : activeCall ? 'End call' : 'Leave voice';
+      const label = onlyNotice ? 'Close'
+        : activeCall?.type === 'group' ? (callLeaveSupported ? 'Leave call' : 'End call for everyone')
+        : activeCall ? 'End call' : 'Leave voice';
+      end.innerHTML = `${icon('hangup')}<span class="callControlLabel">${label}</span>`;
+      end.title = onlyNotice ? 'Close call notice' : label;
       end.setAttribute('aria-label', end.title);
     }
   }
@@ -1011,6 +1018,7 @@
   }
 
   function openCallInviteModal(mode = activeCall ? 'active' : 'new') {
+    if (mode === 'active' && activeCall?.privateOnly) return;
     if (mode === 'active' && !activeCall) {
       showAlert('Join a call before adding people.', 'No Active Call');
       return;
@@ -1036,7 +1044,7 @@
   }
 
   function submitCallInvite() {
-    if (callUi.inviteBusy) return;
+    if (callUi.inviteBusy || (callUi.inviteMode === 'active' && activeCall?.privateOnly)) return;
     const selected = [...callUi.inviteSelected];
     if (!selected.length) {
       callInviteStatus('Choose at least one friend first.');
@@ -1194,6 +1202,7 @@
         invited: new Set(message.invited || []),
         declined: new Set(),
         type: message.typeName === 'group' ? 'group' : 'private',
+        privateOnly: message.privateOnly === true,
         mediaType: message.mediaType === 'video' ? 'video' : 'audio'
       };
       callUi.mediaState = { ...(message.mediaState || {}) };
@@ -1212,6 +1221,7 @@
         invited: new Set(message.invited || []),
         declined: new Set(),
         type: message.typeName === 'group' ? 'group' : 'private',
+        privateOnly: message.privateOnly === true,
         mediaType: message.mediaType === 'video' ? 'video' : 'audio'
       };
       callUi.mediaState = { ...(message.mediaState || {}) };
@@ -1228,6 +1238,7 @@
       callUi.declinedReasons.delete(message.user);
       callUi.inviteSelected.delete(message.user);
       if (message.typeName) activeCall.type = message.typeName;
+      if (message.privateOnly === true) activeCall.privateOnly = true;
       if (message.mediaType) activeCall.mediaType = message.mediaType;
       if (message.mediaState) callUi.mediaState = { ...callUi.mediaState, ...message.mediaState };
       if (!callUi.acquiring) {
@@ -1264,8 +1275,13 @@
       if (!activeCall || message.callId !== activeCall.id) return true;
       activeCall.participants.delete(message.user);
       activeCall.invited?.delete(message.user);
+      delete callUi.mediaState[message.user];
       closeCallPeer(message.user);
       renderCallBar();
+      return true;
+    }
+    if (message.type === 'call_left') {
+      if (activeCall?.id === message.callId) finishCall(false);
       return true;
     }
     if (message.type === 'call_ended') {
@@ -1495,6 +1511,7 @@
     const previousHandle = handle;
     handle = function (message) {
       if (message?.type === 'ready') {
+        callLeaveSupported = message.callLeaveSupported === true;
         const limit = Number(message.maxCallParticipants);
         if (Number.isInteger(limit) && limit >= 2 && limit <= 25) callParticipantLimit = limit;
       }

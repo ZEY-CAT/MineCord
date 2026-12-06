@@ -544,3 +544,108 @@ test('app visibility aggregates across tabs and is visible only to accepted frie
     await removeTestDirectory(directory);
   }
 });
+
+test('group departure is socket-scoped and keeps the remaining media path open', { timeout: 60000 }, async () => {
+  const directory = mkdtempSync(path.join(os.tmpdir(), 'minecord-group-leave-'));
+  const databaseFile = path.join(directory, 'minecord.sqlite');
+  const sockets = [];
+  let running;
+  try {
+    initializeDatabase(databaseFile);
+    running = await startServer(await availablePort(), databaseFile, { CALL_RING_TIMEOUT_MS: '30000' });
+    const { origin } = running;
+    const names = ['leave_alice', 'leave_bob', 'leave_carol'];
+    const [aliceCookie, bobCookie, carolCookie] = await Promise.all(names.map(name => createAccount(origin, name)));
+    async function connect(cookie) {
+      const {socket, ready} = await openSocket(origin, cookie);
+      sockets.push(socket);
+      assert.equal(ready.callLeaveSupported, true);
+      return socket;
+    }
+    const [alice, bob, carol, aliceOther] = await Promise.all([
+      connect(aliceCookie), connect(bobCookie), connect(carolCookie), connect(aliceCookie)
+    ]);
+    const config = await fetch(`${origin}/api/rtc-config`, {headers: {Cookie: aliceCookie}});
+    assert.equal(config.status, 200);
+    assert.equal(config.headers.get('cache-control'), 'no-store');
+    assert.equal((await config.json()).callLeave, true);
+    await befriend(origin, alice, bob, names[0], names[1]);
+    await befriend(origin, alice, carol, names[0], names[2]);
+
+    const ringBob = waitFor(bob, frame => frame.type === 'incoming_call');
+    const ringCarol = waitFor(carol, frame => frame.type === 'incoming_call');
+    const {callId} = await sendAndWait(alice, {
+      type: 'call_start', to: names.slice(1), callType: 'group', mediaType: 'video'
+    }, frame => frame.type === 'call_started');
+    await Promise.all([ringBob, ringCarol]);
+    await sendAndWait(bob, {type: 'call_accept', callId}, frame => frame.type === 'call_accepted');
+    const accepted = await sendAndWait(carol, {type: 'call_accept', callId}, frame => frame.type === 'call_accepted');
+    assert.deepEqual([...accepted.participants].sort(), names);
+
+    const forbidden = [];
+    const monitorForbidden = data => {
+      const frame = JSON.parse(data);
+      if (frame.callId === callId && ['call_left', 'call_ended', 'call_member_left'].includes(frame.type)) {
+        forbidden.push(frame);
+      }
+    };
+    aliceOther.on('message', monitorForbidden);
+    // A ready response fences both requests on that same authenticated,
+    // non-admitted tab, without relying on sleeps to check non-events.
+    aliceOther.send(JSON.stringify({type: 'call_leave', callId}));
+    aliceOther.send(JSON.stringify({type: 'call_end', callId}));
+    await sendAndWait(aliceOther, {type: 'hello'}, frame => frame.type === 'ready');
+
+    const aliceSignal = waitFor(alice, frame => frame.type === 'call_signal' && frame.callId === callId && frame.from === names[1]);
+    bob.send(JSON.stringify({type: 'call_signal', callId, to: names[0], data: {description: {type: 'offer', sdp: 'still-admitted'}}}));
+    await aliceSignal;
+    assert.deepEqual(forbidden, []);
+
+    const seenAtBob = waitFor(bob, frame => frame.type === 'call_member_left' && frame.callId === callId);
+    const seenAtCarol = waitFor(carol, frame => frame.type === 'call_member_left' && frame.callId === callId);
+    const left = await sendAndWait(alice, {type: 'call_leave', callId}, frame => frame.type === 'call_left' && frame.callId === callId);
+    assert.equal(left.callId, callId);
+    for (const frame of await Promise.all([seenAtBob, seenAtCarol])) {
+      assert.equal(frame.user, names[0]);
+      assert.deepEqual([...frame.participants].sort(), names.slice(1));
+    }
+
+    const rejected = await sendAndWait(alice, {
+      type: 'call_signal', callId, to: names[1], data: {description: {type: 'offer', sdp: 'left'}}
+    }, frame => frame.type === 'error');
+    assert.match(rejected.message, /Join the call/);
+    const videoSignal = waitFor(carol, frame => frame.type === 'call_signal' && frame.callId === callId);
+    bob.send(JSON.stringify({type: 'call_signal', callId, to: names[2], data: {description: {type: 'offer', sdp: 'remaining-members'}}}));
+    assert.equal((await videoSignal).data.description.sdp, 'remaining-members');
+
+    const finalEnd = waitFor(carol, frame => frame.type === 'call_ended' && frame.callId === callId);
+    bob.send(JSON.stringify({type: 'call_end', callId}));
+    await finalEnd;
+
+    // A standalone private preview must not be expanded behind the native UI.
+    const privateRing = waitFor(bob, frame => frame.type === 'incoming_call');
+    const privateCall = await sendAndWait(alice, {
+      type: 'call_start', to: names.slice(1), callType: 'private', privateOnly: true
+    }, frame => frame.type === 'call_started');
+    assert.equal(privateCall.privateOnly, true);
+    assert.deepEqual(privateCall.invited, [names[1]]);
+    await privateRing;
+    const privateAcceptance = await sendAndWait(bob, {
+      type: 'call_accept', callId: privateCall.callId
+    }, frame => frame.type === 'call_accepted');
+    assert.equal(privateAcceptance.privateOnly, true);
+    const failedExpansion = await sendAndWait(alice, {
+      type: 'call_invite', callId: privateCall.callId, to: names[2]
+    }, frame => frame.type === 'error');
+    assert.match(failedExpansion.message, /separate group call/);
+    alice.send(JSON.stringify({type: 'call_leave', callId: privateCall.callId}));
+    await sendAndWait(alice, {type: 'hello'}, frame => frame.type === 'ready');
+    const privateEnd = waitFor(bob, frame => frame.type === 'call_ended' && frame.callId === privateCall.callId);
+    alice.send(JSON.stringify({type: 'call_end', callId: privateCall.callId}));
+    await privateEnd;
+  } finally {
+    await Promise.all(sockets.map(socket => closeSocket(socket).catch(() => {})));
+    await stopServer(running?.child);
+    await removeTestDirectory(directory);
+  }
+});

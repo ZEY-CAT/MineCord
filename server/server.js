@@ -642,7 +642,7 @@ app.get('/api/rtc-config',requireAuth,async(q,r)=>{
  try{
   const config=await meteredTurn.configForUser(q.minecordUser.id);
   voiceRelayObservation={available:config.turn?.configured===true,checkedAt:Date.now()};
-  return r.json(config);
+  return r.json({...config,callLeave:true});
  }catch(error){
   voiceRelayObservation={available:false,checkedAt:Date.now()};
   console.error('TURN configuration request failed:',error.message);
@@ -892,7 +892,7 @@ function decorateMessages(messages){return messages.map(message=>{
  const author=data.users[message.from];
  return {...message,role:author?.role||roles.ROLES.MEMBER,...(author?.isBot?{botName:author.displayName.replace(/ \(BOT\)$/,'')}: {})};
 })}
-function sendReady(ws,username){const pending=pendingFriendRequestsFor(username),dmPeers=dmPeersFor(username),friends=acceptedFriendsFor(username);send(ws,{type:'ready',maxCallParticipants:MAX_CALL_PARTICIPANTS,communities:{official:officialServer.availability(data.users[username]),nitro:nitroServer.availability(data.users[username])},me:pub(data.users[username]),servers:data.servers.filter(server=>serverHasMember(server,username)).map(serverForMemberView),online:onlineFor(username),members:visibleProfilesFor(username),friends,activities:Object.fromEntries([username,...friends].map(name=>[name,activityPresenceFor(name,username)]).filter(([,activity])=>activity)),pendingInvites:Object.entries(data.invites).filter(([,inv])=>inviteIsUsable(inv)&&inv.target===username).map(([code,inv])=>{const s=data.servers.find(x=>x.id===inv.serverId);return{code,serverId:inv.serverId,serverName:s?.name||'Server',from:inv.createdBy,expires:inv.expires}}),dmPeers,dmUnread:dmUnreadSummary(username),pendingFriendRequests:pending.incoming,sentFriendRequests:pending.outgoing,dmLastMessages:Object.fromEntries(dmPeers.map(peer=>{const messages=data.messages[`dm:${pair(username,peer)}`]||[];return[peer,messages[messages.length-1]||null]})),groupDms:groupDmsFor(username),groupUnread:groupUnreadSummary(username),groupLastMessages:groupLastMessages(username),serverMemberProfiles:serverMemberProfiles(username)})}
+function sendReady(ws,username){const pending=pendingFriendRequestsFor(username),dmPeers=dmPeersFor(username),friends=acceptedFriendsFor(username);send(ws,{type:'ready',callLeaveSupported:true,maxCallParticipants:MAX_CALL_PARTICIPANTS,communities:{official:officialServer.availability(data.users[username]),nitro:nitroServer.availability(data.users[username])},me:pub(data.users[username]),servers:data.servers.filter(server=>serverHasMember(server,username)).map(serverForMemberView),online:onlineFor(username),members:visibleProfilesFor(username),friends,activities:Object.fromEntries([username,...friends].map(name=>[name,activityPresenceFor(name,username)]).filter(([,activity])=>activity)),pendingInvites:Object.entries(data.invites).filter(([,inv])=>inviteIsUsable(inv)&&inv.target===username).map(([code,inv])=>{const s=data.servers.find(x=>x.id===inv.serverId);return{code,serverId:inv.serverId,serverName:s?.name||'Server',from:inv.createdBy,expires:inv.expires}}),dmPeers,dmUnread:dmUnreadSummary(username),pendingFriendRequests:pending.incoming,sentFriendRequests:pending.outgoing,dmLastMessages:Object.fromEntries(dmPeers.map(peer=>{const messages=data.messages[`dm:${pair(username,peer)}`]||[];return[peer,messages[messages.length-1]||null]})),groupDms:groupDmsFor(username),groupUnread:groupUnreadSummary(username),groupLastMessages:groupLastMessages(username),serverMemberProfiles:serverMemberProfiles(username)})}
 function broadcastActivity(username){for(const [client,viewer] of clients)if(canViewActivity(viewer,username))send(client,{type:'activity_update',username,activity:activityPresenceFor(username,viewer)})}
 function updateActivity(username,game,active,details={}){if(!data.gameActivities[username])data.gameActivities[username]={};if(!active){delete data.gameActivities[username][game];if(!Object.keys(data.gameActivities[username]).length)delete data.gameActivities[username]}else{const previous=data.gameActivities[username][game],now=Date.now();data.gameActivities[username][game]={startedAt:previous?.startedAt||now,lastSeenAt:now,source:game,playerName:details.playerName||null,serverName:details.serverName||null}}save();broadcastActivity(username)}
 const GAME_NAMES={java:'Minecraft Java',bedrock:'Minecraft Bedrock',eaglercraft:'Eaglercraft'};
@@ -1314,29 +1314,32 @@ if(m.type==='voice_leave'){const room=clean(m.room,120),set=rooms.get(room),memb
 if(m.type==='voice_signal'){const room=clean(m.room,120),targetName=canonicalUsername(m.to),set=rooms.get(room);if(!socketRooms.get(ws)?.has(room)||!set?.has(username)||!set.has(targetName)||targetName===username||!channelForUser(username,room,'voice')||!channelForUser(targetName,room,'voice'))return send(ws,{type:'error',message:'Join the same voice channel before sending voice data.'});if(!validRtcSignal(m.data))return send(ws,{type:'error',message:'Invalid voice signaling data.'});const target=[...clients.entries()].find(([,u])=>u===targetName)?.[0];if(target)send(target,{type:'voice_signal',from:username,room,data:m.data});return}
 /* private calls */
 if(m.type==='call_start'){
+ const privateOnly=m.callType!=='group'&&m.privateOnly===true;
  const onlineUsers=new Set(clients.values());
  const requested=[...new Set((Array.isArray(m.to)?m.to:[m.to]).map(value=>canonicalUsername(value)).filter(Boolean))];
- const targets=requested.filter(name=>name!==username&&data.users[name]&&onlineUsers.has(name)&&!roles.needsGuidelines(data.users[name],APP_OWNER_USER_ID)&&isAcceptedFriend(username,name)).slice(0,MAX_CALL_PARTICIPANTS-1);
+ const targets=requested.filter(name=>name!==username&&data.users[name]&&onlineUsers.has(name)&&!roles.needsGuidelines(data.users[name],APP_OWNER_USER_ID)&&isAcceptedFriend(username,name)).slice(0,privateOnly?1:MAX_CALL_PARTICIPANTS-1);
  if(!targets.length)return send(ws,{type:'error',message:'Call recipients must be online accepted friends who have agreed to the community rules.'});
- const call={id:id('call'),type:m.callType==='group'?'group':'private',mediaType:callMediaType(m.mediaType),participants:new Set([username]),ringing:new Set(targets),mediaState:{[username]:{audio:true,video:false}},startedBy:username,startedAt:Date.now()};
+ const call={id:id('call'),type:m.callType==='group'?'group':'private',privateOnly,mediaType:callMediaType(m.mediaType),participants:new Set([username]),ringing:new Set(targets),mediaState:{[username]:{audio:true,video:false}},startedBy:username,startedAt:Date.now()};
  calls.set(call.id,call);
  socketSetFor(socketCalls,ws).add(call.id);
  scheduleCallTimeout(call);
  broadcastPresence();
  for(const target of targets)toUser(target,{type:'incoming_call',from:username,typeName:call.type,mediaType:call.mediaType,participants:[username],expiresInMs:CALL_RING_TIMEOUT_MS,recipientPresence:manualPresenceFor(target),callId:call.id});
- return send(ws,{type:'call_started',callId:call.id,participants:[username],invited:[...call.ringing],typeName:call.type,mediaType:call.mediaType,mediaState:call.mediaState||{},expiresInMs:CALL_RING_TIMEOUT_MS});
+ return send(ws,{type:'call_started',callId:call.id,participants:[username],invited:[...call.ringing],typeName:call.type,privateOnly:call.privateOnly,mediaType:call.mediaType,mediaState:call.mediaState||{},expiresInMs:CALL_RING_TIMEOUT_MS});
 }
 if(m.type==='call_accept'){
  const c=calls.get(clean(m.callId,100));
  if(!c||!c.ringing.has(username))return send(ws,{type:'error',message:'This call is no longer awaiting your response.'});
+ if(m.privateOnly===true&&(c.type!=='private'||c.participants.size+c.ringing.size>2))return send(ws,{type:'error',message:'This invitation is no longer a private call.'});
+ if(m.privateOnly===true)c.privateOnly=true;
  c.ringing.delete(username);
  c.participants.add(username);
  socketSetFor(socketCalls,ws).add(c.id);
  if(!c.ringing.size)clearCallTimer(c);
  toOtherSockets(username,ws,{type:'call_state_sync',callId:c.id,state:'accepted',user:username});
  broadcastPresence();
- for(const user of c.participants)if(user!==username)toCallSocketsForUser(user,c.id,{type:'call_member_joined',callId:c.id,user:username,typeName:c.type,mediaType:c.mediaType,participants:[...c.participants],mediaState:c.mediaState||{}});
- return send(ws,{type:'call_accepted',callId:c.id,participants:[...c.participants],typeName:c.type,mediaType:c.mediaType,mediaState:c.mediaState||{}});
+ for(const user of c.participants)if(user!==username)toCallSocketsForUser(user,c.id,{type:'call_member_joined',callId:c.id,user:username,typeName:c.type,privateOnly:c.privateOnly,mediaType:c.mediaType,participants:[...c.participants],mediaState:c.mediaState||{}});
+ return send(ws,{type:'call_accepted',callId:c.id,participants:[...c.participants],typeName:c.type,privateOnly:c.privateOnly,mediaType:c.mediaType,mediaState:c.mediaState||{}});
 }
 if(m.type==='call_decline'){
  const c=calls.get(clean(m.callId,100));
@@ -1347,15 +1350,30 @@ if(m.type==='call_decline'){
  if(c.participants.size<2&&!c.ringing.size)endCall(c,username,'declined',ws);
  return;
 }
+// Only the authenticated, admitted socket may leave or end the call.
+if(m.type==='call_leave'){
+ const c=calls.get(clean(m.callId,100)),memberships=socketCalls.get(ws);
+ if(!c||c.type!=='group'||!c.participants.has(username)||!memberships?.delete(c.id))return;
+ if(!memberships.size)socketCalls.delete(ws);
+ send(ws,{type:'call_left',callId:c.id});
+ if(otherSocketInCall(username,c.id,ws))return;
+ c.participants.delete(username);
+ delete c.mediaState[username];
+ toCallSockets(c,{type:'call_member_left',callId:c.id,user:username,participants:[...c.participants]});
+ if(!c.participants.size)endCall(c,username,'left',ws);
+ else broadcastPresence();
+ return;
+}
 if(m.type==='call_end'){
  const c=calls.get(clean(m.callId,100));
- if(!c||!c.participants.has(username))return;
+ if(!c||!c.participants.has(username)||!socketCalls.get(ws)?.has(c.id))return;
  endCall(c,username,'ended',ws);
  return;
 }
 if(m.type==='call_invite'){
  const c=calls.get(clean(m.callId,100));
  if(!c||!socketCalls.get(ws)?.has(c.id)||!c.participants.has(username))return send(ws,{type:'error',message:'Join the call before inviting people.'});
+ if(c.privateOnly)return send(ws,{type:'error',message:'Start a separate group call to invite more people.'});
  const onlineUsers=new Set(clients.values());
  const requested=[...new Set((Array.isArray(m.to)?m.to:[m.to]).map(value=>canonicalUsername(value)).filter(Boolean))];
  if(!requested.length)return send(ws,{type:'error',message:'Choose at least one friend to invite.'});
