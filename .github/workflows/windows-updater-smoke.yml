@@ -1,0 +1,65 @@
+name: Signed Tauri Windows updater smoke
+
+# Intentional opt-in: this workflow installs two synthetic versions on a
+# disposable Windows runner. It neither signs nor publishes release artifacts.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fixture:
+    name: Consent, invalid signature, and signed upgrade
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          target: x86_64-pc-windows-msvc
+      - name: Install pinned Tauri WebDriver bridge
+        shell: pwsh
+        run: |
+          cargo install tauri-driver --version 2.2.0 --locked
+          if ($LASTEXITCODE -ne 0) { throw 'tauri-driver could not be installed.' }
+      - name: Download the matching Microsoft WebView2 driver
+        id: edge
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeWebView\Application'
+          $runtime = @(Get-ChildItem -LiteralPath $root -Directory |
+            Where-Object {
+              $_.Name -match '^\d+\.\d+\.\d+\.\d+$' -and
+                (Test-Path -LiteralPath (Join-Path $_.FullName 'msedgewebview2.exe') -PathType Leaf)
+            } | Sort-Object { [version]$_.Name } -Descending)
+          if ($runtime.Count -lt 1) { throw 'No installed x64 WebView2 runtime was found.' }
+          $version = $runtime[0].Name
+          $target = Join-Path $env:RUNNER_TEMP 'minecord-msedgedriver'
+          New-Item -ItemType Directory -Path $target | Out-Null
+          $zip = Join-Path $target 'edge.zip'
+          Invoke-WebRequest -Uri "https://msedgedriver.microsoft.com/$version/edgedriver_win64.zip" -OutFile $zip
+          Expand-Archive -LiteralPath $zip -DestinationPath $target
+          $driver = Join-Path $target 'msedgedriver.exe'
+          $signature = Get-AuthenticodeSignature -LiteralPath $driver
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch '(?:^|,\s*)O=Microsoft Corporation(?:,|$)') {
+            throw 'The WebDriver did not have a valid Microsoft Authenticode signature.'
+          }
+          $output = & $driver --version
+          if ($LASTEXITCODE -ne 0 -or $output -notmatch ('^MSEdgeDriver ' + [regex]::Escape($version) + '(?:\s|$)')) {
+            throw 'The WebDriver does not match the installed WebView2 version.'
+          }
+          "path=$driver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Exercise the installed Windows updater with a disposable local feed
+        shell: pwsh
+        env:
+          MINECORD_EDGE_DRIVER: ${{ steps.edge.outputs.path }}
+        run: ./scripts/test-windows-updater-e2e.ps1 -EdgeDriver $env:MINECORD_EDGE_DRIVER
