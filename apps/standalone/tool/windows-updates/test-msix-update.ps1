@@ -21,6 +21,7 @@ $nextVersion = '90.0.1.0'
 $origin = 'https://localhost:48661'
 $node = (Get-Command node -ErrorAction Stop).Source
 $helper = Join-Path $PSScriptRoot 'fixture.js'
+. (Join-Path $PSScriptRoot 'msix-package-identity.ps1')
 $standalone = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $binary = Join-Path $standalone 'build/windows/x64/runner/Release'
 $sourceIcon = Join-Path $standalone 'assets/minecord.png'
@@ -100,58 +101,6 @@ function New-FixturePackage {
     return $package
 }
 
-function Assert-FixturePackageIdentity {
-    param([string]$Package, [string]$Version)
-    $zip = [IO.Compression.ZipFile]::OpenRead($Package)
-    try {
-        $entry = $zip.GetEntry('AppxManifest.xml')
-        if ($null -eq $entry -or $entry.Length -gt 32768) { throw 'Missing or oversized package manifest.' }
-        $settings = [Xml.XmlReaderSettings]::new()
-        $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
-        $settings.XmlResolver = $null
-        $settings.MaxCharactersInDocument = 32768
-        $settings.CloseInput = $true
-        $reader = [Xml.XmlReader]::Create($entry.Open(), $settings)
-        try {
-            $document = [Xml.XmlDocument]::new()
-            $document.XmlResolver = $null
-            $document.Load($reader)
-            $namespace = [Xml.XmlNamespaceManager]::new($document.NameTable)
-            $namespace.AddNamespace('p', 'http://schemas.microsoft.com/appx/manifest/foundation/windows10')
-            $identities = $document.SelectNodes('/p:Package/p:Identity', $namespace)
-            if ($identities.Count -ne 1) { throw 'Expected exactly one package identity.' }
-            $identity = $identities.Item(0)
-            if ($identity.GetAttribute('Name') -cne $name -or $identity.GetAttribute('Publisher') -cne $publisher -or
-                $identity.GetAttribute('Version') -cne $Version -or $identity.GetAttribute('ProcessorArchitecture') -cne 'x64') {
-                throw 'The signed package identity does not match the approved fixture upgrade.'
-            }
-        } finally { $reader.Dispose() }
-        # MSIX places a four-byte PKCX marker before the Authenticode CMS.
-        # SignTool validates the package + signature first; pin its exact signer here.
-        $signature = $zip.GetEntry('AppxSignature.p7x')
-        if ($null -eq $signature -or $signature.Length -lt 5 -or $signature.Length -gt 1048576) {
-            throw 'Missing or oversized package signature.'
-        }
-        $stream = $signature.Open()
-        $buffer = [IO.MemoryStream]::new()
-        try {
-            $stream.CopyTo($buffer)
-            $bytes = $buffer.ToArray()
-            if ([Text.Encoding]::ASCII.GetString($bytes, 0, 4) -cne 'PKCX') { throw 'Invalid package signature prefix.' }
-            $cms = [Security.Cryptography.Pkcs.SignedCms]::new()
-            $cms.Decode([byte[]]$bytes[4..($bytes.Length - 1)])
-            if ($cms.SignerInfos.Count -ne 1 -or
-                $cms.SignerInfos[0].Certificate.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256) -cne
-                    $signingCert.GetCertHashString([Security.Cryptography.HashAlgorithmName]::SHA256)) {
-                throw 'The package is not signed by the exact temporary fixture signer.'
-            }
-        } finally {
-            $stream.Dispose()
-            $buffer.Dispose()
-        }
-    } finally { $zip.Dispose() }
-}
-
 function Assert-InstalledFixture {
     param([string]$Version, [string]$ExpectedFamily)
     $matches = @(Get-AppxPackage -Name $name | Where-Object { $_.Publisher -ceq $publisher })
@@ -212,7 +161,7 @@ try {
     }
     Invoke-Checked $node @($helper, 'validate', $descriptor)
 
-    Assert-FixturePackageIdentity $currentPath $baseVersion
+    Assert-MineCordMsixIdentity $currentPath $baseVersion $name $publisher $signingCert
     Add-AppxPackage -Path $currentPath -ErrorAction Stop
     $installedByFixture = $true
     $family = Assert-InstalledFixture $baseVersion ''
@@ -222,7 +171,7 @@ try {
     Invoke-WebRequest -NoProxy -MaximumRedirection 0 -TimeoutSec 60 -Uri $feed.url -OutFile $download
     Invoke-Checked $node @($helper, 'verify', $descriptor, $download)
     Invoke-Checked $signTool @('verify', '/pa', $download)
-    Assert-FixturePackageIdentity $download $nextVersion
+    Assert-MineCordMsixIdentity $download $nextVersion $name $publisher $signingCert
 
     # Change a payload file while retaining the package signature. The OS must
     # refuse the modified package, leaving version N registered and readable.
