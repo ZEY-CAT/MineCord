@@ -1,0 +1,20 @@
+# Standalone MineCord release verification
+
+The standalone preview is separate from the website, the installed Tauri
+preview, and the stable Windows feed. A build or a source commit is not a
+release or an installed-device test.
+
+| Area | Verified locally | Before calling it ready |
+| --- | --- | --- |
+| Browser sign-in | Isolated backend callback, one-use exchange, session cookie, legacy scheme compatibility; platform handoff source on Android, Windows, iPhone/iPad and Mac | Complete sign-in and cancellation with each intended provider on installed builds, including Windows opt-in protocol registration and Apple signing |
+| Android DM alerts | Permission and lifecycle decisions and signed debug APK | Confirm a background DM, OS denial, privacy of alert content, and no alerts after sign-out on a real device; this is not offline push |
+| Native calls | Android opt-in APK compiles; loopback signaling, hardware consent and panel tests with simulated media | Exercise two-way real voice and video on separate networks; repeat with browser peers and verify relay. Other standalone platforms, group calls and screen sharing are not implemented by this slice |
+| Windows game activity | Native classifier and opt-in publication tests; emits edition only | Verify genuine Java and Bedrock locally; retest opt-out, privacy settings and session expiry |
+| Existing Tauri Windows updater | Fixture signs a synthetic package and rejects tampering | Run signed install/consent/upgrade/restart on a disposable Windows host, separate from the stable feed |
+| Standalone Windows updater | The preview ZIP does not update itself | Verify an installed, signed upgrade between two versions using a distinct trusted identity and feed |
+| Platform packaging | Earlier standalone previews, plus local Android debug builds for the new code | Build this exact candidate on Windows, Linux and Apple runners; verify supported real devices. Unsigned iPhone/iPad output is signing input, not a distributable install |
+
+Keep all of these checks isolated from production user data. Never copy real
+signing keys, account information, environment files, or a database into the
+repository or test artifacts. Do not replace old installations before the
+replacement and its update path are verified.
