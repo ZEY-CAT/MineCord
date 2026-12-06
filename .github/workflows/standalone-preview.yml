@@ -3,6 +3,7 @@ name: Standalone preview
 on:
   push:
     branches: [dev/minecord-standalone]
+    tags: ['standalone-preview-*']
     paths: ['apps/standalone/**', '.github/workflows/standalone-preview.yml']
   pull_request:
     paths: ['apps/standalone/**', '.github/workflows/standalone-preview.yml']
@@ -19,6 +20,7 @@ env:
 
 jobs:
   verify:
+    if: ${{ !startsWith(github.ref, 'refs/tags/standalone-preview-') }}
     name: Analyze and test the standalone client
     runs-on: ubuntu-24.04
     defaults:
@@ -40,6 +42,7 @@ jobs:
   package:
     name: Compile unsigned ${{ matrix.build }} preview
     needs: verify
+    if: ${{ !cancelled() && (needs.verify.result == 'success' || (needs.verify.result == 'skipped' && startsWith(github.ref, 'refs/tags/standalone-preview-'))) }}
     strategy:
       fail-fast: false
       matrix:
@@ -49,6 +52,7 @@ jobs:
           - {runner: macos-26, build: macos, artifact: 'build/macos/MineCord-macOS-universal-unsigned.zip'}
           - {runner: ubuntu-24.04, build: apk, artifact: 'build/app/outputs/flutter-apk/app-debug.apk'}
           - {runner: macos-26, build: ios, artifact: 'build/ios/preview-dist/*'}
+        exclude: ${{ fromJSON(startsWith(github.ref, 'refs/tags/standalone-preview-') && '[{"build":"ios"}]' || '[]') }}
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -126,7 +130,7 @@ jobs:
       - if: matrix.build == 'apk'
         run: flutter build apk --debug
       - name: Verify APK installation and first launch
-        if: matrix.build == 'apk'
+        if: matrix.build == 'apk' && !startsWith(github.ref, 'refs/tags/standalone-preview-')
         timeout-minutes: 12
         run: bash tool/boot-preview-emulator.sh
       - if: matrix.build == 'ios'
@@ -162,3 +166,48 @@ jobs:
           path: apps/standalone/${{ matrix.artifact }}
           if-no-files-found: error
           retention-days: 7
+  publish-preview:
+    name: Publish a separate, untested GitHub prerelease
+    needs: package
+    if: ${{ github.repository == 'ZEY-CAT/MineCord' && startsWith(github.ref, 'refs/tags/standalone-preview-') && needs.package.result == 'success' }}
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: minecord-standalone-preview-*
+          path: packages
+      - name: Assemble downloadable previews
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir assets
+          out="$PWD/assets"
+          (cd packages/minecord-standalone-preview-windows && zip -qr "$out/MineCord-Windows-x64-portable-preview.zip" .)
+          cp -v packages/minecord-standalone-preview-linux/MineCord-linux-x64-preview.tar.gz assets/
+          cp -v packages/minecord-standalone-preview-macos/MineCord-macOS-universal-unsigned.zip assets/
+          cp -v packages/minecord-standalone-preview-apk/app-debug.apk assets/MineCord-Android-debug-preview.apk
+          (cd assets && sha256sum -- *.zip *.tar.gz *.apk > SHA256SUMS.txt)
+      - name: Publish only as a prerelease, never as Latest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^standalone-preview-[0-9]{8}\.[1-9][0-9]*$ ]]
+          cat > notes.md <<'EOF'
+          This is an opt-in **untested** standalone preview, not a stable update. These builds have not been tested for this release. They do not replace existing MineCord installations or enable auto-updates.
+
+          - Windows: portable ZIP. Extract the whole folder before launching.
+          - macOS: unsigned universal preview. Not a notarized installer.
+          - Linux: x64 portable archive.
+          - Android: debug preview with a separate application ID, not a stable APK.
+          - iPhone and iPad: use the free [MineCord web app](https://minecord-8vg2.onrender.com/app). This prerelease does not deploy the web app or publish a native iOS installer.
+
+          Features that depend on server changes may not be available against the live server. Native screen sharing is not included. Use the web app for screen sharing.
+          EOF
+          gh release create "$TAG" assets/* --verify-tag --draft --prerelease --latest=false --title "MineCord standalone preview (${TAG#standalone-preview-})" --notes-file notes.md
+          gh release edit "$TAG" --draft=false --prerelease --latest=false

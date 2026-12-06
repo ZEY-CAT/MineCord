@@ -1,6 +1,7 @@
 # Standalone Flutter CI artifacts
 
-The standalone workflow builds previews without publishing a release. Its
+Ordinary standalone branch builds upload Actions artifacts without publishing a
+release. Its
 macOS/iOS runners install the platform-matched Flutter SDK directly from [the
 official Flutter SDK archive](https://docs.flutter.dev/install/archive), verify
 the pinned SHA-256 before extraction, and do not need a GitHub sign-in to
@@ -22,6 +23,16 @@ installation, and functionality still require a real iPhone or iPad.
 Linux uploads a tarball rather than individual files to preserve its launcher's
 executable bit. The Windows job produces a build directory, not a signed
 installer or live update. Keep the executable and supporting files together.
+
+## Publishing a build-only preview
+
+An explicit `standalone-preview-YYYYMMDD.N` tag on the reviewed commit opts in
+to a separate GitHub **prerelease**. The tag workflow compiles Windows, Linux,
+macOS and Android without the client test suite or Android emulator check. It
+uploads the four preview archives with SHA-256 checksums, then makes their draft
+prerelease public without marking it Latest. It does not sign desktop packages,
+publish an iOS IPA, activate updater feeds or deploy the live web app. On iPhone
+and iPad use the free web app. Never reuse a tag or retag an existing release.
 
 ## Release checks still open
 
