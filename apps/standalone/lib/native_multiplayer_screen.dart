@@ -491,7 +491,7 @@ class _ChessClockLabelState extends State<_ChessClockLabel> {
     _now = DateTime.now().millisecondsSinceEpoch;
     final active = widget.clock.active;
     if (active == null ||
-        !TickerMode.of(context) ||
+        !TickerMode.valuesOf(context).enabled ||
         widget.clock.remaining(active, _now) == 0)
       return;
     _tick = Timer.periodic(const Duration(seconds: 1), (timer) {

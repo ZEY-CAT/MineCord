@@ -19,6 +19,7 @@ import 'messaging_privacy_screen.dart';
 import 'native_call_panel.dart';
 import 'native_call_webrtc.dart';
 import 'native_calls.dart';
+import 'native_multiplayer_screen.dart';
 import 'native_oauth.dart';
 import 'native_quests_screen.dart';
 import 'native_shop_screen.dart';
@@ -80,6 +81,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   IosTestUpdate? iosTestUpdate;
   bool iosUpdateBusy = false;
   NativeCallController? nativeCalls;
+  NativeMultiplayerController? multiplayer;
   Map<String, String> acceptedCallPeers = {};
   bool requestingAlerts = false;
   WindowsGameSharing? gameSharing;
@@ -750,6 +752,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     }
     messageAlerts?.startSession(null);
     nativeCalls?.dispose();
+    multiplayer?.dispose();
     if (browserAuth != null) {
       browserChannel.setMethodCallHandler(null);
       browserAuth?.cancelPending();
@@ -884,12 +887,24 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
 
   Future<void> activateAccount(MineCordRecord result) async {
     password.clear();
-    inbox?.startSession(label(result['username']));
-    nativeCalls?.setAccount(label(result['username']));
-    messageAlerts?.startSession(label(result['username']));
+    final username = label(result['username']);
+    inbox?.startSession(username);
+    nativeCalls?.setAccount(username);
+    messageAlerts?.startSession(username);
+    final client = transport;
+    multiplayer?.dispose();
     setState(() {
       account = result;
       _newQuestRewards = false;
+      multiplayer =
+          client != null &&
+              const {
+                TargetPlatform.windows,
+                TargetPlatform.macOS,
+                TargetPlatform.linux,
+              }.contains(defaultTargetPlatform)
+          ? NativeMultiplayerController(client.multiplayer, username: username)
+          : null;
     });
     unawaited(_refreshQuestBadge());
     await loadDirectory();
@@ -1004,9 +1019,11 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     inbox?.startSession(null);
     nativeCalls?.setAccount(null);
     messageAlerts?.startSession(null);
+    multiplayer?.dispose();
     setState(() {
       signingIn = true;
       account = null;
+      multiplayer = null;
       _newQuestRewards = false;
       selected = null;
       history = [];
@@ -1659,6 +1676,26 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                   navigator.currentState?.push<void>(
                     MaterialPageRoute(
                       builder: (_) => const NativeSnakeScreen(),
+                    ),
+                  ),
+                ),
+              ),
+            if (multiplayer case final games?)
+              ListenableBuilder(
+                listenable: games,
+                builder: (context, child) => ListTile(
+                  leading: Badge(
+                    isLabelVisible: games.hasIncomingInvite,
+                    child: const Icon(Icons.grid_on_outlined),
+                  ),
+                  title: const Text('Chess (multiplayer)'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => unawaited(
+                    navigator.currentState?.push<void>(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            NativeMultiplayerScreen(controller: games),
+                      ),
                     ),
                   ),
                 ),
