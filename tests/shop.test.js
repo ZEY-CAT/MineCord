@@ -75,6 +75,26 @@ test('first direct purchase grants once and replay returns authoritative invento
   assert.equal(f.writes(), 2);
 });
 
+test('a confirmed MineCreds quote must match the offer before granting or spending', () => {
+  const f = fixture();
+  const member = { id: 'member1', role: 'member' };
+  const request = { itemId: 'demo-decoration-aurora', idempotencyKey: 'quote-fixture-0001' };
+  const stale = f.run('POST', '/purchase', member, { ...request, quote: { price: 179, rebate: 0 } });
+  assert.equal(stale.statusCode, 409);
+  assert.equal(stale.payload.code, 'shop_quote_changed');
+  assert.equal(f.writes(), 0);
+  assert.equal(f.data.shop.demoGrants[member.id], undefined);
+  assert.equal(f.run('POST', '/purchase', member, { ...request, quote: { price: '180', rebate: 0 } }).statusCode, 400);
+  const first = f.run('POST', '/purchase', member, { ...request, quote: { price: 180, rebate: 0 } });
+  assert.equal(first.statusCode, 201);
+  assert.equal(first.payload.balance, 820);
+  assert.equal(f.run('POST', '/purchase', member, { ...request, quote: { price: 180, rebate: 1 } }).statusCode, 409);
+  assert.equal(f.run('POST', '/purchase', member, { ...request, quote: { price: 180, rebate: 0 } }).payload.replayed, true);
+  assert.equal(f.data.shop.balances[member.id], 820);
+  assert.equal(f.writes(), 1);
+  assert.equal(f.run('GET', '', member).payload.purchaseQuoteVersion, 1);
+});
+
 test('MineCreds retains the existing wallet and only shared equipped cosmetic slots are exposed', () => {
   const f = fixture();
   const member = { id: 'member1', role: 'member' };

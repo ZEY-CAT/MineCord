@@ -119,6 +119,7 @@ function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, can
     const paidNitro = canOfferNitro();
     res.set('Cache-Control', 'no-store').json({
       currency: DEMO_CURRENCY,
+      purchaseQuoteVersion: 1,
       balance: data.shop.balances[userId] || 0,
       unlimitedCredits: hasUnlimitedCredits(req.minecordUser),
       canPurchase,
@@ -135,8 +136,19 @@ function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, can
     if (!canUseShop(req.minecordUser)) return res.status(403).json({ error: 'Complete onboarding before buying or equipping cosmetics.' });
     const item = CATALOG_BY_ID.get(req.body?.itemId);
     const key = typeof req.body?.idempotencyKey === 'string' ? req.body.idempotencyKey : '';
+    const quote = req.body?.quote;
     if (!item) return res.status(400).json({ error: 'That catalog item is not available.' });
     if (!/^[A-Za-z0-9_-]{16,100}$/.test(key)) return res.status(400).json({ error: 'A valid purchase confirmation key is required.' });
+    if (quote !== undefined && (!quote || Array.isArray(quote) || typeof quote !== 'object' ||
+        Object.keys(quote).length !== 2 || !Number.isSafeInteger(quote.price) || quote.price < 0 ||
+        !Number.isSafeInteger(quote.rebate) || quote.rebate < 0)) {
+      return res.status(400).json({ error: 'A valid MineCreds price and rebate are required.' });
+    }
+    const quoteMatches = (price, rebate) => quote === undefined || (quote.price === price && quote.rebate === rebate);
+    const changedQuote = () => res.status(409).json({
+      code: 'shop_quote_changed',
+      error: 'This offer changed. Refresh the shop and review the price before confirming again.'
+    });
 
     const userId = req.minecordUser.id;
     const nitro = item.id === NITRO_ITEM_ID;
@@ -149,6 +161,7 @@ function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, can
       if (!prior) return res.status(409).json({ error: 'The purchase key has already been used.' });
       if (prior.itemId !== item.id || freeClaim !== (prior.kind === 'nitro_free_claim')) return res.status(409).json({ error: 'This purchase key was already used for a different offer.' });
       const rebate = nitro ? data.shop.transactions.find(entry => entry.kind === 'nitro_rebate' && entry.purchaseId === prior.id) : undefined;
+      if (!quoteMatches(-prior.amount, rebate?.amount ?? 0)) return changedQuote();
       return res.json({ transaction: prior, rebate, balance: data.shop.balances[userId] || 0, inventory: inventoryFor(userId), unlimitedCredits: hasUnlimitedCredits(req.minecordUser), replayed: true });
     }
     if (freeClaim && !canClaimFreeNitro(req.minecordUser)) return res.status(409).json({ error: 'This free offer is no longer available. No MineCreds were spent.' });
@@ -157,13 +170,14 @@ function shopRoutes(app, { data, save, requireAuth, originAllowed, createId, can
     if ((data.shop.inventory[userId] || []).some(entry => entry.itemId === item.id)) {
       return res.status(409).json({ error: 'You already own this item.' });
     }
+    const unlimited = hasUnlimitedCredits(req.minecordUser);
+    const waivePrice = freeClaim || (unlimited && !nitro);
+    if (!quoteMatches(waivePrice ? 0 : item.price, nitro && !freeClaim ? NITRO_REBATE : 0)) return changedQuote();
     // Direct purchase clients also get the one-time starting balance;
     // complete it atomically with the first debit, not in a separate save.
     const before = structuredClone(data.shop);
     if (!nitro) grantDemoCredits(req.minecordUser);
     const balance = data.shop.balances[userId] || 0;
-    const unlimited = hasUnlimitedCredits(req.minecordUser);
-    const waivePrice = freeClaim || (unlimited && !nitro);
     if (!waivePrice && (!Number.isSafeInteger(balance) || balance < item.price)) {
       data.shop = before;
       return res.status(400).json({ error: 'Not enough MineCreds.' });
