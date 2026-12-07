@@ -11,7 +11,7 @@ expected=${2,,}
 serial=$3
 package=net.minecord.preview.minecord_standalone
 component="$package/.MainActivity"
-screen=/data/local/tmp/minecord-preview-smoke.xml
+screen="/data/local/tmp/minecord-preview-smoke-$$.xml"
 [[ -f $apk && $expected =~ ^[0-9a-f]{64}$ && $serial =~ ^emulator-[0-9]+$ ]] || exit 2
 actual=$(sha256sum < "$apk")
 [[ ${actual%% *} == "$expected" ]] || { echo "APK checksum mismatch" >&2; exit 1; }
@@ -34,15 +34,23 @@ if ! grep -qx 'Success' <<< "$install_report"; then
   printf 'Android did not confirm installation:\n%s\n' "$install_report" >&2
   exit 1
 fi
-launched=$(device shell am start -W -n "$component" | tr -d '\r')
-if ! grep -qx 'Status: ok' <<< "$launched"; then
+if ! launched=$(device shell am start -W -n "$component" 2>&1 | tr -d '\r'); then
+  printf 'Android launch command failed:\n%s\n' "$launched" >&2
+  exit 1
+fi
+if grep -qx 'Status: timeout' <<< "$launched"; then
+  echo 'Android launch timer expired; checking for the actual preview sign-in screen.'
+elif ! grep -qx 'Status: ok' <<< "$launched"; then
   printf 'Android did not confirm launch:\n%s\n' "$launched" >&2
   exit 1
 fi
 trap 'device shell rm -f "$screen" >/dev/null 2>&1 || true' EXIT
-for ((i=0; i<5; i++)); do
-  if device shell uiautomator dump "$screen" >/dev/null && xml=$(device shell cat "$screen"); then
-    if [[ $xml == *"package=\"$package\""* && $xml == *"Sign in to MineCord"* ]]; then
+for ((i=0; i<8; i++)); do
+  if timeout 10 adb -s "$serial" shell uiautomator dump "$screen" >/dev/null &&
+      xml=$(device shell cat "$screen"); then
+    if grep -E '<node([[:space:]][^<>]*)?>' -o <<< "$xml" |
+        grep -F "package=\"$package\"" |
+        grep -F 'Sign in to MineCord' >/dev/null; then
       echo "Verified: expected preview APK installed and MineCord's sign-in screen rendered."
       exit 0
     fi
@@ -50,4 +58,6 @@ for ((i=0; i<5; i++)); do
   sleep 2
 done
 echo "MineCord sign-in screen did not render on the emulator" >&2
+printf '%s\n' "$launched" >&2
+device shell logcat -b crash -d -t 60 >&2 || true
 exit 1
