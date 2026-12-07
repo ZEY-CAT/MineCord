@@ -1,4 +1,6 @@
 .minecordQuestsNav{display:flex;width:100%;text-align:left;font:inherit;color:inherit;background:transparent;border:0}
+.minecordQuestBadge{margin-inline-start:auto;min-inline-size:1.25em;border-radius:1em;background:#d66029;color:#fff;text-align:center;font-weight:700}
+.minecordQuestBadge[hidden]{display:none}
 #minecordQuests{box-sizing:border-box;width:min(640px,calc(100vw - 28px));max-height:85dvh;overflow:auto;overscroll-behavior:contain;padding:20px;color:var(--text,#f4f4f7);background:var(--panel,#22242a);border:1px solid var(--line,#494c55);border-radius:14px}
 #minecordQuests::backdrop{background:#0009}
 #minecordQuests header{display:flex;justify-content:space-between;align-items:center;gap:14px}
