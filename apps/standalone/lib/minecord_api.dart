@@ -8,6 +8,7 @@ import 'minecord_presence.dart';
 import 'minecraft_hub.dart';
 import 'native_calls.dart';
 import 'native_oauth.dart';
+import 'native_multiplayer.dart';
 import 'native_quests.dart';
 import 'native_shop.dart';
 
@@ -723,6 +724,24 @@ final class HttpMineCordApi
     socket.add(jsonEncode(frame));
   });
 
+  late final multiplayer = NativeMultiplayer(
+    events: events,
+    fetchFriends: fetchFriends,
+    exchange: (request, matches) => _enqueue(
+      () => _exchange(
+        request,
+        matches,
+        timeoutMessage:
+            'The server did not confirm the game action. It was not retried.',
+      ),
+    ),
+    leave: (gameId) => _enqueue(() async {
+      final socket = _socket;
+      if (!chatSocketReady || socket == null) throw _unavailable;
+      socket.add(jsonEncode({'type': 'game_leave', 'gameId': gameId}));
+    }),
+  );
+
   Future<void> markDirectRead(String peer) => _enqueue(() async {
     await _connect();
     final socket = _socket;
@@ -827,6 +846,10 @@ final class HttpMineCordApi
                     'group_dm_left',
                     'group_dm_message',
                     'group_dm_unread',
+                    'game_invite',
+                    'game_state',
+                    'game_invite_declined',
+                    'game_leave',
                     'quest_reward',
                     'message',
                   }.contains(response['type']))) {
