@@ -21,6 +21,7 @@ import 'native_call_webrtc.dart';
 import 'native_calls.dart';
 import 'native_oauth.dart';
 import 'native_quests_screen.dart';
+import 'native_shop_screen.dart';
 import 'notifications.dart';
 import 'pet_screen.dart';
 import 'windows_game_sharing.dart';
@@ -540,6 +541,15 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
         navigator.currentState?.push<void>(
           MaterialPageRoute(
             builder: (_) => NativeQuestsScreen(key: accountKey, quests: quests),
+          ),
+        ),
+      );
+    } else if (section == 'shop' && transport != null) {
+      final shop = transport!.shop;
+      unawaited(
+        navigator.currentState?.push<void>(
+          MaterialPageRoute(
+            builder: (_) => NativeShopScreen(key: accountKey, shop: shop),
           ),
         ),
       );
@@ -1150,6 +1160,11 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                         const PopupMenuItem(
                           value: 'quests',
                           child: Text('Quests'),
+                        ),
+                      if (transport != null)
+                        const PopupMenuItem(
+                          value: 'shop',
+                          child: Text('Shop & inventory'),
                         ),
                       if (transport != null)
                         const PopupMenuItem(
