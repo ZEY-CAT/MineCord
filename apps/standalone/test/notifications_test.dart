@@ -22,7 +22,110 @@ MineCordRecord direct(String to, String from, int unread) => {
   },
 };
 
+const _group = <String, dynamic>{
+  'id': 'group_1',
+  'name': 'Builders',
+  'members': ['alice', 'bobby', 'carol'],
+};
+
+MineCordRecord groupMessage(String from, int unread) => {
+  'type': 'group_dm_message',
+  'groupId': 'group_1',
+  'group': _group,
+  'unread': unread,
+  'message': {'from': from, 'at': 1760000000000, 'text': 'Private group text'},
+};
+
 void main() {
+  test('group unread is restored, deduplicated, and cleared by the server', () {
+    final inbox = NativeInboxController()..startSession('alice');
+    addTearDown(inbox.dispose);
+    var updates = 0;
+    inbox.addListener(() => updates++);
+    final snapshot = {
+      ...ready('alice', {}),
+      'groupDms': [
+        _group,
+        {
+          ..._group,
+          'id': 'other',
+          'members': ['bobby'],
+        },
+      ],
+      'groupUnread': {'group_1': 2, 'other': 9},
+    };
+    inbox.acceptFrame({
+      ...snapshot,
+      'me': {'username': 'carol'},
+    });
+    expect(inbox.unreadCount, 0);
+    inbox.acceptFrame(snapshot);
+    inbox.acceptFrame(snapshot);
+    expect(updates, 1);
+    expect(inbox.entries.single.person, 'Builders');
+    expect(inbox.entries.single.kind, NativeInboxKind.groupMessage);
+    inbox.acceptFrame({...groupMessage('bobby', 3), 'groupId': 'other'});
+    inbox.acceptFrame(groupMessage('stranger', 20));
+    inbox.acceptFrame(groupMessage('alice', 0));
+    expect(inbox.unreadCount, 2);
+    inbox.acceptFrame(groupMessage('bobby', 3));
+    inbox.acceptFrame(groupMessage('bobby', 3));
+    expect(inbox.unreadCount, 3);
+    expect(updates, 2);
+    inbox.dismiss(inbox.entries.single);
+    expect(inbox.unreadCount, 3);
+    inbox.acceptFrame({
+      'type': 'group_dm_unread',
+      'groupId': 'group_1',
+      'count': 0,
+    });
+    expect(inbox.entries, isEmpty);
+    inbox.acceptFrame(groupMessage('bobby', 1));
+    inbox.acceptFrame({
+      ...snapshot,
+      'groupDms': [],
+      'groupUnread': <String, dynamic>{},
+    });
+    expect(inbox.entries, isEmpty);
+    inbox.acceptFrame(groupMessage('bobby', 1));
+    inbox.startSession('danny');
+    inbox.acceptFrame(groupMessage('bobby', 1));
+    expect(inbox.entries, isEmpty);
+  });
+
+  testWidgets(
+    'group inbox selects a group without revealing message text or clearing unread',
+    (tester) async {
+      final inbox = NativeInboxController()..startSession('alice');
+      addTearDown(inbox.dispose);
+      inbox.acceptFrame(groupMessage('bobby', 2));
+      String? opened;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            appBar: AppBar(
+              actions: [
+                NativeInboxButton(
+                  controller: inbox,
+                  openDirect: (_) => fail('not a DM'),
+                  openGroup: (id) => opened = id,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byTooltip('Inbox, 2 unread'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 unread group messages'), findsOneWidget);
+      expect(find.text('Private group text'), findsNothing);
+      await tester.tap(find.text('Builders'));
+      await tester.pumpAndSettle();
+      expect(opened, 'group_1');
+      expect(inbox.unreadCount, 2);
+    },
+  );
+
   test(
     'unread comes only from authenticated snapshots and absolute counts',
     () {

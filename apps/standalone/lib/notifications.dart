@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'minecord_api.dart';
 
-enum NativeInboxKind { directMessage, missedCall, profilePing }
+enum NativeInboxKind { directMessage, groupMessage, missedCall, profilePing }
 
 /// Inbox projections deliberately hold no private message text or media.
 @immutable
@@ -40,6 +40,7 @@ class NativeInboxController extends ChangeNotifier {
   final Future<List<MineCordRecord>> Function()? _loadMissedCalls;
   final DateTime Function() _clock;
   final _direct = <String, NativeInboxEntry>{};
+  final _groups = <String, NativeInboxEntry>{};
   final _pings = <String, NativeInboxEntry>{};
   final _pingSeen = <String, DateTime>{};
   final _dismissedCallIds = <String>{};
@@ -54,12 +55,18 @@ class NativeInboxController extends ChangeNotifier {
   bool get loadingMissedCalls => _loading;
   bool get missedCallsUnavailable => _missedCallsUnavailable;
   int get unreadCount =>
-      _direct.values.fold(0, (total, item) => total + item.unread) +
+      _direct.values.fold<int>(0, (total, item) => total + item.unread) +
+      _groups.values.fold<int>(0, (total, item) => total + item.unread) +
       _pings.length +
       _calls.length;
 
   List<NativeInboxEntry> get entries {
-    final rows = [..._direct.values, ..._pings.values, ..._calls];
+    final rows = [
+      ..._direct.values,
+      ..._groups.values,
+      ..._pings.values,
+      ..._calls,
+    ];
     rows.sort((a, b) {
       final order = (b.at?.millisecondsSinceEpoch ?? 0).compareTo(
         a.at?.millisecondsSinceEpoch ?? 0,
@@ -76,6 +83,7 @@ class NativeInboxController extends ChangeNotifier {
     _generation++;
     _account = _name(username);
     _direct.clear();
+    _groups.clear();
     _pings.clear();
     _pingSeen.clear();
     _dismissedCallIds.clear();
@@ -98,23 +106,90 @@ class NativeInboxController extends ChangeNotifier {
 
   bool _isSelf(String name) => name.toLowerCase() == _account?.toLowerCase();
 
-  bool _setUnread(String peer, int count, [DateTime? at]) {
-    final key = peer.toLowerCase();
-    final previous = _direct[key];
-    if (count == 0) return _direct.remove(key) != null;
+  bool _setUnread(String peer, int count, [DateTime? at]) => _setUnreadEntry(
+    _direct,
+    NativeInboxKind.directMessage,
+    peer.toLowerCase(),
+    peer,
+    count,
+    at,
+  );
+
+  bool _setUnreadEntry(
+    Map<String, NativeInboxEntry> inbox,
+    NativeInboxKind kind,
+    String key,
+    String label,
+    int count, [
+    DateTime? at,
+  ]) {
+    final previous = inbox[key];
+    if (count == 0) return inbox.remove(key) != null;
     final latest = at ?? previous?.at;
-    if (previous?.unread == count && previous?.at == latest) return false;
-    _direct[key] = NativeInboxEntry(
-      kind: NativeInboxKind.directMessage,
+    if (previous?.unread == count &&
+        previous?.at == latest &&
+        previous?.person == label)
+      return false;
+    inbox[key] = NativeInboxEntry(
+      kind: kind,
       id: key,
-      person: peer,
+      person: label,
       unread: count,
       at: latest,
     );
     return true;
   }
 
-  /// Ready is authoritative after reconnect. Live DM and dm_unread frames
+  ({String id, String label})? _eligibleGroup(Object? value, {String? sender}) {
+    if (value
+        case {
+          'id': final String id,
+          'name': final String label,
+          'members': final List<dynamic> members,
+        }
+        when _identifier.hasMatch(id) &&
+            label.trim().isNotEmpty &&
+            // Three 32-character display names can form the server's default.
+            label.length <= 128 &&
+            !label.runes.any(
+              (rune) => rune < 32 || (rune >= 127 && rune <= 159),
+            ) &&
+            members.any((member) => member is String && _isSelf(member)) &&
+            (sender == null || members.contains(sender))) {
+      return (id: id, label: label);
+    }
+    return null;
+  }
+
+  bool _groupSnapshot(Object? groups, Object? unread) {
+    // Older supported servers may not advertise group notifications.
+    if (groups is! List || unread is! MineCordRecord) return false;
+    var changed = false;
+    final present = <String>{};
+    for (final value in groups) {
+      final group = _eligibleGroup(value);
+      if (group == null) continue;
+      final count = _count(unread[group.id]);
+      if (count == null || count == 0) continue;
+      present.add(group.id);
+      changed =
+          _setUnreadEntry(
+            _groups,
+            NativeInboxKind.groupMessage,
+            group.id,
+            group.label,
+            count,
+          ) ||
+          changed;
+    }
+    for (final key in _groups.keys.toList()) {
+      if (!present.contains(key))
+        changed = _groups.remove(key) != null || changed;
+    }
+    return changed;
+  }
+
+  /// Ready is authoritative after reconnect. Live message and read frames
   /// carry absolute unread totals; retries cannot double-count a message.
   void acceptFrame(MineCordRecord frame) {
     if (_disposed || _account == null) return;
@@ -139,6 +214,8 @@ class NativeInboxController extends ChangeNotifier {
           if (!peers.contains(key))
             changed = _direct.remove(key) != null || changed;
         }
+        changed =
+            _groupSnapshot(frame['groupDms'], frame['groupUnread']) || changed;
         break;
       case 'dm_unread':
         final peer = _name(frame['username']);
@@ -154,6 +231,44 @@ class NativeInboxController extends ChangeNotifier {
         final to = _name(item['to']);
         if (from == null || _isSelf(from) || to == null || !_isSelf(to)) return;
         changed = _setUnread(from, count, _time(item['at']));
+        break;
+      case 'group_dm_message':
+        final item = frame['message'];
+        final count = _count(frame['unread']);
+        final from = item is MineCordRecord ? _name(item['from']) : null;
+        final group = _eligibleGroup(frame['group'], sender: from);
+        // The sender's own broadcast has unread=0; it cannot mark older
+        // messages read. Only the explicit read response or snapshot can.
+        if (group == null ||
+            frame['groupId'] != group.id ||
+            item is! MineCordRecord ||
+            from == null ||
+            _isSelf(from) ||
+            count == null ||
+            count == 0)
+          return;
+        changed = _setUnreadEntry(
+          _groups,
+          NativeInboxKind.groupMessage,
+          group.id,
+          group.label,
+          count,
+          _time(item['at']),
+        );
+        break;
+      case 'group_dm_unread':
+        final id = frame['groupId'];
+        final count = _count(frame['count']);
+        if (id is! String || count == null) return;
+        final group = _groups[id];
+        if (group == null) return;
+        changed = _setUnreadEntry(
+          _groups,
+          NativeInboxKind.groupMessage,
+          id,
+          group.person,
+          count,
+        );
         break;
       case 'profile_ping':
         final from = _name(frame['from']);
@@ -232,6 +347,7 @@ class NativeInboxController extends ChangeNotifier {
     var changed = false;
     switch (entry.kind) {
       case NativeInboxKind.directMessage:
+      case NativeInboxKind.groupMessage:
         return;
       case NativeInboxKind.missedCall:
         if (_calls.any((item) => identical(item, entry))) {
@@ -256,6 +372,7 @@ class NativeInboxController extends ChangeNotifier {
     _generation++;
     _account = null;
     _direct.clear();
+    _groups.clear();
     _pings.clear();
     _pingSeen.clear();
     _calls = [];
@@ -271,10 +388,12 @@ class NativeInboxButton extends StatelessWidget {
     super.key,
     required this.controller,
     required this.openDirect,
+    this.openGroup,
   });
 
   final NativeInboxController controller;
   final ValueChanged<String> openDirect;
+  final ValueChanged<String>? openGroup;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -285,14 +404,20 @@ class NativeInboxButton extends StatelessWidget {
         tooltip: count == 0 ? 'Inbox' : 'Inbox, $count unread',
         onPressed: () async {
           final generation = controller._generation;
-          final peer = await showDialog<String>(
+          final entry = await showDialog<NativeInboxEntry>(
             context: context,
-            builder: (_) => NativeInboxDialog(controller: controller),
+            builder: (_) => NativeInboxDialog(
+              controller: controller,
+              canOpenGroups: openGroup != null,
+            ),
           );
           if (context.mounted &&
-              peer != null &&
+              entry != null &&
               controller._generation == generation) {
-            openDirect(peer);
+            if (entry.kind == NativeInboxKind.directMessage)
+              openDirect(entry.person);
+            if (entry.kind == NativeInboxKind.groupMessage)
+              openGroup?.call(entry.id);
           }
         },
         icon: Badge(
@@ -306,8 +431,13 @@ class NativeInboxButton extends StatelessWidget {
 }
 
 class NativeInboxDialog extends StatefulWidget {
-  const NativeInboxDialog({super.key, required this.controller});
+  const NativeInboxDialog({
+    super.key,
+    required this.controller,
+    this.canOpenGroups = false,
+  });
   final NativeInboxController controller;
+  final bool canOpenGroups;
 
   @override
   State<NativeInboxDialog> createState() => _NativeInboxDialogState();
@@ -353,29 +483,42 @@ class _NativeInboxDialogState extends State<NativeInboxDialog> {
                         itemCount: items.length,
                         itemBuilder: (context, index) {
                           final entry = items[index];
+                          final isGroup =
+                              entry.kind == NativeInboxKind.groupMessage;
+                          final isMessage =
+                              isGroup ||
+                              entry.kind == NativeInboxKind.directMessage;
                           return ListTile(
                             leading: Icon(switch (entry.kind) {
                               NativeInboxKind.directMessage =>
                                 Icons.chat_bubble_outline,
+                              NativeInboxKind.groupMessage =>
+                                Icons.groups_outlined,
                               NativeInboxKind.missedCall =>
                                 Icons.phone_missed_outlined,
                               NativeInboxKind.profilePing =>
                                 Icons.notifications_active_outlined,
                             }),
-                            title: Text('@${entry.person}'),
+                            title: Text(
+                              isGroup ? entry.person : '@${entry.person}',
+                            ),
                             subtitle: Text(switch (entry.kind) {
                               NativeInboxKind.directMessage =>
                                 entry.unread == 1
                                     ? '1 unread direct message'
                                     : '${entry.unread} unread direct messages',
+                              NativeInboxKind.groupMessage =>
+                                entry.unread == 1
+                                    ? '1 unread group message'
+                                    : '${entry.unread} unread group messages',
                               NativeInboxKind.missedCall => 'Missed call',
                               NativeInboxKind.profilePing => 'Pinged you',
                             }),
-                            onTap: entry.kind == NativeInboxKind.directMessage
-                                ? () => Navigator.of(context).pop(entry.person)
+                            onTap:
+                                isMessage && (!isGroup || widget.canOpenGroups)
+                                ? () => Navigator.of(context).pop(entry)
                                 : null,
-                            trailing:
-                                entry.kind == NativeInboxKind.directMessage
+                            trailing: isMessage
                                 ? null
                                 : IconButton(
                                     tooltip:
