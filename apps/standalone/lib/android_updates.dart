@@ -6,6 +6,31 @@ class AndroidUpdate {
   final int build;
 }
 
+/// A foreground-only gate: a failed check may recover on a later resume
+/// without polling or repeated requests during a network outage.
+class AndroidUpdateCheckCadence {
+  Duration? _lastAttempt;
+  bool _lastSucceeded = false;
+
+  bool claim(Duration elapsed, {bool manual = false}) {
+    final previous = _lastAttempt;
+    final interval = _lastSucceeded
+        ? const Duration(hours: 8)
+        : const Duration(minutes: 5);
+    if (!manual && previous != null && elapsed - previous < interval) {
+      return false;
+    }
+    _lastAttempt = elapsed;
+    _lastSucceeded = false;
+    return true;
+  }
+
+  void finishSuccessfully(Duration elapsed) {
+    _lastAttempt = elapsed;
+    _lastSucceeded = true;
+  }
+}
+
 class AndroidUpdates {
   const AndroidUpdates({
     this.channel = const MethodChannel('net.minecord/android-updates'),

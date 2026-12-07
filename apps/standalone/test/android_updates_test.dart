@@ -1,4 +1,6 @@
 import 'package:flutter/services.dart';
+import 'package:minecord_standalone/main.dart';
+import 'package:minecord_standalone/minecord_api.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minecord_standalone/android_updates.dart';
 
@@ -10,6 +12,57 @@ void main() {
   const service = AndroidUpdates(channel: bridge);
 
   tearDown(() => messenger.setMockMethodCallHandler(bridge, null));
+
+  test('failed checks can recover on resume without polling', () {
+    final cadence = AndroidUpdateCheckCadence();
+    expect(cadence.claim(Duration.zero), true);
+    expect(cadence.claim(const Duration(minutes: 4)), false);
+    expect(cadence.claim(const Duration(minutes: 5)), true);
+    cadence.finishSuccessfully(const Duration(minutes: 5, seconds: 10));
+    expect(cadence.claim(const Duration(hours: 8)), false);
+    expect(cadence.claim(const Duration(hours: 8, minutes: 6)), true);
+    expect(cadence.claim(const Duration(hours: 8, minutes: 6)), false);
+    expect(
+      cadence.claim(const Duration(hours: 8, minutes: 6), manual: true),
+      true,
+    );
+  });
+
+  testWidgets(
+    'withdrawn staged update clears the real app install action',
+    (tester) async {
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(bridge, (call) async {
+        calls.add(call.method);
+        return switch (call.method) {
+          'available' => true,
+          'check' => {'status': 'available', 'version': '1.1.0', 'code': 412},
+          'download' => {'status': 'verified', 'code': 412},
+          'installVerified' => 'changed',
+          _ => null,
+        };
+      });
+      await tester.pumpWidget(MineCordApp(api: HttpMineCordApi()));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Update available'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Download'));
+      await tester.pumpAndSettle();
+      expect(calls, ['available', 'check', 'download']);
+      await tester.tap(find.byTooltip('Update available'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Open Android installer'));
+      await tester.pumpAndSettle();
+      expect(calls, ['available', 'check', 'download', 'installVerified']);
+      expect(find.byTooltip('Updates'), findsOneWidget);
+      expect(find.byTooltip('Update available'), findsNothing);
+      expect(
+        find.textContaining('staged update is no longer valid'),
+        findsOneWidget,
+      );
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
 
   test('unconfigured preview has no update availability', () async {
     messenger.setMockMethodCallHandler(bridge, (_) async => false);

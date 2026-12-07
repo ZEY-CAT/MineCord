@@ -30,7 +30,7 @@ internal class AndroidReleaseUpdates(activity: Activity, messenger: BinaryMessen
     private val worker = Executors.newSingleThreadExecutor()
     private var busy = false
     private var disposed = false
-    private var verifiedCode: Int? = null
+    private var verifiedRelease: AndroidReleaseCandidate? = null
 
     init {
         channel.setMethodCallHandler { call, result ->
@@ -38,10 +38,7 @@ internal class AndroidReleaseUpdates(activity: Activity, messenger: BinaryMessen
                 "available" -> result.success(enabled)
                 "check" -> runCheck(result)
                 "download" -> runDownload(call.arguments as? Int, result)
-                "installVerified" -> result.success(
-                    if (call.arguments == verifiedCode && verifiedCode != null) openVerifiedInstaller()
-                    else "unavailable"
-                )
+                "installVerified" -> runInstall(call.arguments as? Int, result)
                 "openPermissionSettings" -> openPermissionSettings(result)
                 else -> result.notImplemented()
             }
@@ -55,26 +52,72 @@ internal class AndroidReleaseUpdates(activity: Activity, messenger: BinaryMessen
     }
 
     private fun runCheck(result: MethodChannel.Result) {
-        runWorker(result) {
-            val release = readRelease() ?: return@runWorker mapOf("status" to "current")
-            mapOf("status" to "available", "version" to release.version, "code" to release.code)
-        }
+        runWorker(
+            unavailable = { result.success(mapOf("status" to "unavailable")) },
+            action = { readRelease() },
+            success = { release ->
+                result.success(if (release == null) mapOf("status" to "current")
+                    else mapOf("status" to "available", "version" to release.version, "code" to release.code))
+            },
+            failed = { result.success(mapOf("status" to "failed")) }
+        )
     }
 
     private fun runDownload(code: Int?, result: MethodChannel.Result) {
-        verifiedCode = null
-        if (!enabled || code == null || code <= 0) {
+        if (code == null || code <= 0) {
             result.success(mapOf("status" to "unavailable"))
             return
         }
-        runWorker(result) {
-            val release = readRelease()
-            if (release == null || release.code != code) {
-                return@runWorker mapOf("status" to "changed")
+        runWorker(
+            unavailable = { result.success(mapOf("status" to "unavailable")) },
+            action = {
+                val release = readRelease()
+                release?.takeIf { it.code == code }?.also { downloadAndVerify(it) }
+            },
+            success = { release ->
+                verifiedRelease = release
+                result.success(if (release == null) mapOf("status" to "changed")
+                    else mapOf("status" to "verified", "code" to release.code))
+            },
+            failed = {
+                verifiedRelease = null
+                result.success(mapOf("status" to "failed"))
             }
-            downloadAndVerify(release)
-            mapOf("status" to "verified", "code" to release.code)
+        )
+    }
+
+    private fun runInstall(code: Int?, result: MethodChannel.Result) {
+        val staged = verifiedRelease
+        if (staged == null || staged.code != code || busy) {
+            result.success("unavailable")
+            return
         }
+        if (!app.hasWindowFocus() || app.isFinishing || app.isDestroyed) {
+            result.success("background")
+            return
+        }
+        if (!canInstall()) {
+            result.success("permission")
+            return
+        }
+        val apk = File(updateDir(), "verified.apk")
+        runWorker(
+            unavailable = { result.success("unavailable") },
+            action = {
+                AndroidReleaseCrypto.recheckForInstall(staged, readRelease(), apk) {
+                    verifyArchive(apk, staged)
+                }
+            },
+            success = { current ->
+                if (!current) {
+                    verifiedRelease = null
+                    result.success("changed")
+                } else result.success(openVerifiedInstaller(apk))
+            },
+            // A failed network check is not authorization. Retain the staged
+            // file so the user can retry, but do not launch the installer.
+            failed = { result.success("recheck-failed") }
+        )
     }
 
     private fun openPermissionSettings(result: MethodChannel.Result) {
@@ -92,27 +135,30 @@ internal class AndroidReleaseUpdates(activity: Activity, messenger: BinaryMessen
     private fun canInstall(): Boolean =
         Build.VERSION.SDK_INT >= 26 && app.packageManager.canRequestPackageInstalls()
 
-    private fun runWorker(result: MethodChannel.Result, action: () -> Map<String, Any>) {
+    private fun <T> runWorker(
+        unavailable: () -> Unit,
+        action: () -> T,
+        success: (T) -> Unit,
+        failed: () -> Unit
+    ) {
         if (!enabled || disposed || busy) {
-            result.success(mapOf("status" to "unavailable"))
+            unavailable()
             return
         }
         busy = true
         worker.execute {
-            val outcome = try { action() } catch (_: Exception) { mapOf("status" to "failed") }
+            val outcome = try { Result.success(action()) } catch (error: Exception) { Result.failure(error) }
             app.runOnUiThread {
                 if (disposed) return@runOnUiThread
                 busy = false
-                if (outcome["status"] == "verified") verifiedCode = outcome["code"] as? Int
-                result.success(outcome)
+                outcome.fold(success, { failed() })
             }
         }
     }
 
-    private fun openVerifiedInstaller(): String {
+    private fun openVerifiedInstaller(apk: File): String {
         if (!app.hasWindowFocus() || app.isFinishing || app.isDestroyed) return "background"
         if (!canInstall()) return "permission"
-        val apk = File(updateDir(), "verified.apk")
         if (!apk.isFile) return "failed"
         return runCatching {
             val uri = FileProvider.getUriForFile(app, "${app.packageName}.updates", apk)
@@ -128,9 +174,7 @@ internal class AndroidReleaseUpdates(activity: Activity, messenger: BinaryMessen
         }.getOrDefault("failed")
     }
 
-    private data class Release(val code: Int, val version: String, val size: Long, val hash: ByteArray)
-
-    private fun readRelease(): Release? {
+    private fun readRelease(): AndroidReleaseCandidate? {
         val json = JSONObject(String(readBounded("/releases/latest/download/MineCord-Android-update.json", 16_384), Charsets.UTF_8))
         require(json.length() == 2)
         val payload = Base64.getUrlDecoder().decode(json.getString("payload"))
@@ -149,7 +193,7 @@ internal class AndroidReleaseUpdates(activity: Activity, messenger: BinaryMessen
         val hash = value.getString("sha256")
         require(hash.matches(Regex("[0-9a-f]{64}")))
         if (code.toLong() <= installedCode()) return null
-        return Release(code, version, size, hash.chunked(2).map { it.toInt(16).toByte() }.toByteArray())
+        return AndroidReleaseCandidate(code, version, size, hash.chunked(2).map { it.toInt(16).toByte() }.toByteArray())
     }
 
     private fun installedCode(): Long = versionCode(app.packageManager.getPackageInfo(app.packageName, 0))
@@ -168,7 +212,7 @@ internal class AndroidReleaseUpdates(activity: Activity, messenger: BinaryMessen
     }
 
     @Suppress("DEPRECATION")
-    private fun downloadAndVerify(release: Release) {
+    private fun downloadAndVerify(release: AndroidReleaseCandidate) {
         val dir = updateDir()
         if (!dir.isDirectory && !dir.mkdirs()) error("Could not prepare update storage")
         val apk = File(dir, "verified.apk")
@@ -193,19 +237,24 @@ internal class AndroidReleaseUpdates(activity: Activity, messenger: BinaryMessen
                 }
             }
             require(AndroidReleaseCrypto.matches(digest.digest(), release.hash))
-            val pm = app.packageManager
-            val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES
-                else PackageManager.GET_SIGNATURES
-            val local = pm.getPackageInfo(app.packageName, flags)
-            val next = requireNotNull(pm.getPackageArchiveInfo(temp.absolutePath, flags))
-            require(next.packageName == app.packageName && next.versionName == release.version)
-            require(versionCode(next) == release.code.toLong() && versionCode(next) > versionCode(local))
-            val installedSigners = signers(local)
-            require(installedSigners.isNotEmpty() && installedSigners == signers(next))
+            require(verifyArchive(temp, release))
             require(temp.renameTo(apk))
         } finally {
             temp.delete()
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun verifyArchive(apk: File, release: AndroidReleaseCandidate): Boolean {
+        val pm = app.packageManager
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES
+            else PackageManager.GET_SIGNATURES
+        val local = pm.getPackageInfo(app.packageName, flags)
+        val next = pm.getPackageArchiveInfo(apk.absolutePath, flags) ?: return false
+        val installedSigners = signers(local)
+        return next.packageName == app.packageName && next.versionName == release.version &&
+            versionCode(next) == release.code.toLong() && versionCode(next) > versionCode(local) &&
+            installedSigners.isNotEmpty() && installedSigners == signers(next)
     }
 
     private fun updateDir() = File(app.cacheDir, "minecord-updates")

@@ -77,7 +77,8 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   AndroidUpdates? androidUpdates;
   bool updateEnabled = false, updateBusy = false, updateVerified = false;
   AndroidUpdate? androidUpdate;
-  DateTime? lastUpdateCheck;
+  final _updateClock = Stopwatch()..start();
+  final _androidUpdateCadence = AndroidUpdateCheckCadence();
   IosTestUpdates? iosTestUpdates;
   IosTestUpdate? iosTestUpdate;
   bool iosUpdateBusy = false;
@@ -388,15 +389,13 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   Future<void> checkAndroidUpdate({bool manual = false}) async {
     final updater = androidUpdates;
     if (!updateEnabled || updateBusy || updater == null) return;
-    final now = DateTime.now();
-    if (!manual &&
-        lastUpdateCheck != null &&
-        now.difference(lastUpdateCheck!) < const Duration(hours: 8))
+    if (!_androidUpdateCadence.claim(_updateClock.elapsed, manual: manual)) {
       return;
-    lastUpdateCheck = now;
+    }
     setState(() => updateBusy = true);
     try {
       final next = await updater.check();
+      _androidUpdateCadence.finishSuccessfully(_updateClock.elapsed);
       if (!mounted) return;
       setState(() {
         if (next?.build != androidUpdate?.build) updateVerified = false;
@@ -427,7 +426,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
         title: Text('MineCord ${next.version}'),
         content: Text(
           updateVerified
-              ? 'The update is verified. Android will ask before installing it.'
+              ? 'MineCord will verify the update again before Android asks to install it.'
               : 'Download this signed update? MineCord will not install it automatically.',
         ),
         actions: [
@@ -495,6 +494,18 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
             ),
           );
           if (mounted && open == true) await updater.openPermissionSettings();
+        } else if (result == 'changed' || result == 'unavailable') {
+          setState(() {
+            updateVerified = false;
+            androidUpdate = null;
+            status =
+                'The staged update is no longer valid. Check for updates again.';
+          });
+        } else if (result == 'recheck-failed') {
+          setState(() {
+            status =
+                'Could not recheck the signed update. Nothing was installed.';
+          });
         } else if (result != 'opened') {
           setState(
             () => status =

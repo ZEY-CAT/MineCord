@@ -22,14 +22,18 @@ Tauri installations.
   script also requires `MINECORD_ANDROID_APK_SIGNER_SHA256`, the same trusted
   APK certificate fingerprint existing installs expect.
 - The installed app checks for the signed catalog at startup/resume (at most
-  once per eight hours unless asked to check manually) at the latest stable
+  once per eight hours after success, or on a later resume at least five
+  minutes after a failed check, unless asked to check manually) at the latest stable
   GitHub release. The catalog identifies only the app, increasing version,
   byte count and digest. The APK comes from that exact tagged release; only
   same-repository or GitHub release-asset HTTPS redirects are followed.
 - The user chooses whether to download and then whether to open Android's
   installer. Before that step MineCord verifies catalog signature, APK byte
   count and hash, package identity/version and exact installed APK signer.
-  Android then makes its own install decision. No silent sideloading.
+  MineCord checks the current signed catalog and the staged APK again
+  before handing the APK to Android. A withdrawn, replaced, inaccessible or
+  modified update never opens the installer. Android then makes its own
+  install decision. No silent sideloading.
 
 Publish both canonical assets together only after platform checks pass. Do
 not label debug or disposable test artifacts as stable, and do not attach keys
@@ -62,3 +66,19 @@ strictly increasing version code and a non-debuggable APK. It does not read a
 private key, perform a device upgrade, upload an artifact or enable updates.
 Only a successful on-device update and the required protected release approvals
 permit switching the stable feed.
+
+The offline install-boundary fixture exercises fresh-catalog comparison,
+same-length staged APK tampering, missing bytes and a rejected native signer.
+Run from the repository root with Kotlin and JDK 17:
+
+```sh
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+kotlinc -jvm-target 17 -include-runtime -d "$tmp/install-fixture.jar" \
+  apps/standalone/android/app/src/main/kotlin/net/minecord/preview/minecord_standalone/AndroidReleaseCrypto.kt \
+  apps/standalone/android/tests/AndroidReleaseInstallFixture.kt
+java -jar "$tmp/install-fixture.jar"
+```
+
+This uses a disposable JVM-only key and file. It does not exercise Android's
+package installer or substitute for a real signed device upgrade.
