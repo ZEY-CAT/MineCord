@@ -1,12 +1,97 @@
-/// Signed-in Shop adapter. GET /api/shop
-/// the server can record an eligible account's one-time starter credit grant
+import 'dart:convert';
+import 'dart:math';
+
+/// Signed-in Shop adapter. GET /api/shop can record an eligible account's
+/// one-time starter credit grant
 /// when first opened. Call only after the user chooses to open the Shop.
 final class NativeShop {
-  const NativeShop({required this.load, this.setEquipped});
+  const NativeShop({required this.load, this.setEquipped, this.submitPurchase});
   final Future<(int, Map<String, dynamic>)> Function() load;
   final Future<(int, Map<String, dynamic>)> Function(String, bool)? setEquipped;
+  final Future<(int, Map<String, dynamic>)> Function(NativeShopPurchaseRequest)?
+  submitPurchase;
 
   bool get canChangeEquipment => setEquipped != null;
+
+  NativeShopQuote? purchaseQuote(
+    NativeShopSnapshot snapshot,
+    NativeShopItem item,
+  ) {
+    if (submitPurchase == null ||
+        !snapshot.exactPurchaseQuotes ||
+        !snapshot.canPurchase ||
+        !snapshot.catalog.contains(item) ||
+        snapshot.inventory.any((entry) => entry.id == item.id)) {
+      return null;
+    }
+    final ownerWaiver = snapshot.unlimitedCredits && !item.isNitro;
+    final debit = item.freeClaim || ownerWaiver ? 0 : item.price;
+    if (snapshot.balance < debit) return null;
+    return NativeShopQuote._(item, debit, item.rebate, ownerWaiver);
+  }
+
+  Future<NativeShopPurchaseReceipt> purchase(
+    NativeShopSnapshot snapshot,
+    NativeShopQuote approved,
+  ) async {
+    final quote = purchaseQuote(snapshot, approved.item);
+    if (quote == null ||
+        quote.debit != approved.debit ||
+        quote.rebate != approved.rebate ||
+        quote.ownerWaiver != approved.ownerWaiver) {
+      throw const NativeShopError('This offer is no longer available.');
+    }
+    final random = Random.secure();
+    final key = base64Url.encode(List.generate(24, (_) => random.nextInt(256)));
+    final request = NativeShopPurchaseRequest._(quote, key);
+    final (status, reply) = await submitPurchase!(request);
+    if (status == 409 && reply['code'] == 'shop_quote_changed') {
+      throw const NativeShopError(
+        'The price changed. Review the refreshed offer before deciding.',
+        quoteChanged: true,
+      );
+    }
+    try {
+      final replayed = reply['replayed'];
+      if (!((status == 201 && replayed == false) ||
+          (status == 200 && replayed == true)))
+        throw _invalid;
+      final receipt = _map(reply['transaction']);
+      final item = quote.item;
+      final expectedKind = item.freeClaim
+          ? 'nitro_free_claim'
+          : quote.ownerWaiver
+          ? 'owner_purchase'
+          : 'purchase';
+      if (receipt['itemId'] != item.id ||
+          receipt['idempotencyKey'] != key ||
+          receipt['kind'] != expectedKind ||
+          receipt['amount'] is! int ||
+          receipt['amount'] != -quote.debit)
+        throw _invalid;
+      final transactionId = _text(receipt['id'], 100);
+      final rawRebate = reply['rebate'];
+      if (quote.rebate != 0) {
+        final rebate = _map(rawRebate);
+        if (rebate['itemId'] != item.id ||
+            rebate['purchaseId'] != transactionId ||
+            rebate['kind'] != 'nitro_rebate' ||
+            rebate['amount'] is! int ||
+            rebate['amount'] != quote.rebate)
+          throw _invalid;
+      } else if (rawRebate != null) {
+        throw _invalid;
+      }
+      final balance = _credits(reply['balance']);
+      if (!_inventory(reply['inventory']).any((entry) => entry.id == item.id))
+        throw _invalid;
+      return NativeShopPurchaseReceipt._(balance, replayed as bool);
+    } on NativeShopError {
+      throw const NativeShopError(
+        'Purchase was not confirmed. Check your refreshed inventory.',
+      );
+    }
+  }
 
   Future<NativeShopSnapshot> fetch() async {
     final (status, data) = await load();
@@ -60,8 +145,36 @@ final class NativeShop {
 }
 
 final class NativeShopError implements Exception {
-  const NativeShopError(this.message);
+  const NativeShopError(this.message, {this.quoteChanged = false});
   final String message;
+  final bool quoteChanged;
+}
+
+final class NativeShopQuote {
+  const NativeShopQuote._(this.item, this.debit, this.rebate, this.ownerWaiver);
+  final NativeShopItem item;
+  final int debit;
+  final int rebate;
+  final bool ownerWaiver;
+}
+
+final class NativeShopPurchaseRequest {
+  const NativeShopPurchaseRequest._(this.quote, this.idempotencyKey);
+  final NativeShopQuote quote;
+  final String idempotencyKey;
+
+  Map<String, dynamic> toJson() => {
+    'itemId': quote.item.id,
+    'freeClaim': quote.item.freeClaim,
+    'idempotencyKey': idempotencyKey,
+    'quote': {'price': quote.debit, 'rebate': quote.rebate},
+  };
+}
+
+final class NativeShopPurchaseReceipt {
+  const NativeShopPurchaseReceipt._(this.balance, this.replayed);
+  final int balance;
+  final bool replayed;
 }
 
 const _invalid = NativeShopError('MineCord returned invalid Shop information.');
@@ -84,6 +197,7 @@ final class NativeShopSnapshot {
     required this.balance,
     required this.unlimitedCredits,
     required this.canPurchase,
+    required this.exactPurchaseQuotes,
     required this.catalog,
     required this.inventory,
   });
@@ -91,6 +205,7 @@ final class NativeShopSnapshot {
   final int balance;
   final bool unlimitedCredits;
   final bool canPurchase;
+  final bool exactPurchaseQuotes;
   final List<NativeShopItem> catalog;
   final List<NativeShopInventoryItem> inventory;
 
@@ -112,6 +227,9 @@ final class NativeShopSnapshot {
       balance: _credits(data['balance']),
       unlimitedCredits: _boolean(data['unlimitedCredits']),
       canPurchase: _boolean(data['canPurchase']),
+      exactPurchaseQuotes:
+          data['purchaseQuoteVersion'] is int &&
+          data['purchaseQuoteVersion'] == 1,
       catalog: catalog,
       inventory: inventory,
     );

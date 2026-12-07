@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 
 import 'native_shop.dart';
 
-/// Native catalog and owned inventory. Equipment is opt-in and never spends
-/// MineCreds. There is no purchase, and opening the route does not load Shop.
+/// Native Shop. Equipment never spends credits; purchases require a server
+/// quote and explicit MineCreds confirmation. Opening the route does not load.
 final class NativeShopScreen extends StatefulWidget {
   const NativeShopScreen({super.key, required this.shop});
   final NativeShop shop;
@@ -16,6 +16,7 @@ final class _NativeShopScreenState extends State<NativeShopScreen> {
   Future<NativeShopSnapshot>? _result;
   bool _inventory = false;
   bool _changing = false;
+  final _purchaseAttempts = <String>{};
   String? _feedback;
 
   void _open() {
@@ -32,7 +33,78 @@ final class _NativeShopScreenState extends State<NativeShopScreen> {
       _result = null;
       _inventory = false;
       _changing = false;
+      _purchaseAttempts.clear();
       _feedback = null;
+    }
+  }
+
+  Future<void> _confirmPurchase(
+    NativeShopSnapshot snapshot,
+    NativeShopQuote quote,
+  ) async {
+    final shop = widget.shop;
+    final item = quote.item;
+    if (_changing || _purchaseAttempts.contains(item.id)) return;
+    setState(() {
+      _changing = true;
+    });
+    try {
+      final approved = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(
+            item.freeClaim
+                ? 'Claim ${item.name} for free?'
+                : 'Confirm ${item.name}',
+          ),
+          content: Text(
+            [
+              'Debit: ${_credits(quote.debit)} MineCreds',
+              'One-time rebate: ${_credits(quote.rebate)} MineCreds',
+              'No real money will be charged.',
+            ].join('\n'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(
+                item.freeClaim ? 'Confirm claim' : 'Confirm purchase',
+              ),
+            ),
+          ],
+        ),
+      );
+      if (approved != true || !mounted || !identical(widget.shop, shop)) return;
+      String feedback;
+      var allowNewQuote = false;
+      try {
+        final receipt = await shop.purchase(snapshot, quote);
+        feedback = receipt.replayed
+            ? '${item.name} was already confirmed.'
+            : '${item.name} is now owned.';
+      } catch (error) {
+        feedback = error is NativeShopError
+            ? error.message
+            : 'Purchase was not confirmed. Check your refreshed inventory.';
+        allowNewQuote = error is NativeShopError && error.quoteChanged;
+      }
+      if (!mounted || !identical(widget.shop, shop)) return;
+      final refreshed = shop.fetch();
+      setState(() {
+        if (!allowNewQuote) _purchaseAttempts.add(item.id);
+        _feedback = feedback;
+        _result = refreshed;
+      });
+    } finally {
+      if (mounted && identical(widget.shop, shop)) {
+        setState(() {
+          _changing = false;
+        });
+      }
     }
   }
 
@@ -163,7 +235,9 @@ final class _NativeShopScreenState extends State<NativeShopScreen> {
         ),
         if (data.hasNitro) const Text('MineCord Nitro is active permanently.'),
         Text(
-          widget.shop.canChangeEquipment
+          widget.shop.submitPurchase != null && data.exactPurchaseQuotes
+              ? 'MineCreds are in-game credits. Purchases do not charge real money.'
+              : widget.shop.canChangeEquipment
               ? 'You can equip owned cosmetics. Buying and claiming are not available here.'
               : 'Browse only. This preview can’t buy, claim, or equip items.',
         ),
@@ -249,6 +323,23 @@ final class _NativeShopScreenState extends State<NativeShopScreen> {
                           'One-time rebate: ${_credits(item.rebate)} MineCreds',
                         ),
                     ],
+                    if (!owned.contains(item.id) &&
+                        _purchaseAttempts.contains(item.id))
+                      const Text(
+                        'A purchase was already attempted. No retry was sent.',
+                      )
+                    else if (widget.shop.purchaseQuote(data, item)
+                        case final quote?)
+                      TextButton(
+                        onPressed: _changing
+                            ? null
+                            : () => _confirmPurchase(data, quote),
+                        child: Text(
+                          item.freeClaim
+                              ? 'Review free Nitro claim'
+                              : 'Review purchase',
+                        ),
+                      ),
                   ],
                 ),
               ),
