@@ -32,6 +32,7 @@ class _Fixture {
   ];
   int _id = 0;
   bool reject = false;
+  Completer<void>? acknowledgement;
 
   GroupChat get chat =>
       GroupChat(exchange: exchange, nextMessageId: () => '${++_id}');
@@ -94,6 +95,7 @@ class _Fixture {
           }),
           isFalse,
         );
+        await acknowledgement?.future;
         if (!reject) {
           messages.add({'from': 'keeper', 'text': command['text']});
         }
@@ -214,6 +216,53 @@ void main() {
       expect(find.text('Keep the draft'), findsOneWidget);
     },
   );
+  testWidgets('Shows a group draft as pending until its matching reply', (
+    tester,
+  ) async {
+    final fixture = _Fixture();
+    await tester.pumpWidget(
+      MaterialApp(home: GroupChatScreen(chat: fixture.chat)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Builders'));
+    await tester.pumpAndSettle();
+    final composer = find.byType(TextField);
+    final send = find.byTooltip('Send group message');
+    final pending = find.byKey(const Key('pending-group-message'));
+    final rejected = Completer<void>();
+    fixture.acknowledgement = rejected;
+    fixture.reject = true;
+    final before = fixture.commands.length;
+    await tester.enterText(composer, 'Pending group text');
+    await tester.tap(send);
+    await tester.pump();
+    expect(pending, findsOneWidget);
+    expect(find.text('Sending… not delivered yet'), findsOneWidget);
+    expect(fixture.commands.skip(before).map((frame) => frame['type']), [
+      'group_dm_message',
+    ]);
+    expect(fixture.messages, hasLength(1));
+    rejected.complete();
+    await tester.pumpAndSettle();
+    expect(pending, findsNothing);
+    expect(
+      tester.widget<TextField>(composer).controller!.text,
+      'Pending group text',
+    );
+    final accepted = Completer<void>();
+    fixture.acknowledgement = accepted;
+    fixture.reject = false;
+    await tester.tap(send);
+    await tester.pump();
+    expect(pending, findsOneWidget);
+    accepted.complete();
+    await tester.pumpAndSettle();
+    expect(pending, findsNothing);
+    expect(find.text('Pending group text'), findsOneWidget);
+    expect(fixture.messages, hasLength(2));
+    expect(tester.widget<TextField>(composer).controller!.text, isEmpty);
+  });
+
   testWidgets('Refreshes only the active group for inbound broadcasts', (
     tester,
   ) async {

@@ -284,7 +284,7 @@ class _Conversation extends StatefulWidget {
 class _ConversationState extends State<_Conversation> {
   final _draft = TextEditingController();
   late Future<List<MineCordRecord>> _history = _loadHistory();
-  bool _sending = false;
+  String? _pendingSend;
   String? _error;
   StreamSubscription<MineCordRecord>? _events;
   Timer? _eventRefresh;
@@ -331,9 +331,9 @@ class _ConversationState extends State<_Conversation> {
 
   Future<void> _send() async {
     final text = _draft.text;
-    if (_sending || text.trim().isEmpty) return;
+    if (_pendingSend != null || text.trim().isEmpty) return;
     setState(() {
-      _sending = true;
+      _pendingSend = text.trim();
       _error = null;
     });
     try {
@@ -351,7 +351,7 @@ class _ConversationState extends State<_Conversation> {
         );
       }
     } finally {
-      if (mounted) setState(() => _sending = false);
+      if (mounted) setState(() => _pendingSend = null);
     }
   }
 
@@ -374,21 +374,36 @@ class _ConversationState extends State<_Conversation> {
             child: FutureBuilder<List<MineCordRecord>>(
               future: _history,
               builder: (context, snapshot) {
+                final pending = _pendingSend;
                 if (snapshot.connectionState != ConnectionState.done &&
-                    !snapshot.hasData) {
+                    !snapshot.hasData &&
+                    pending == null) {
                   return const Center(child: CircularProgressIndicator());
                 }
-                if (snapshot.hasError) {
+                if (snapshot.hasError && pending == null) {
                   return _Problem(error: snapshot.error, retry: _refresh);
                 }
-                final messages = snapshot.requireData;
-                if (messages.isEmpty) {
+                final messages = snapshot.data ?? const <MineCordRecord>[];
+                if (messages.isEmpty && pending == null) {
                   return const Center(child: Text('No messages yet.'));
                 }
                 return ListView.builder(
                   reverse: true,
-                  itemCount: messages.length,
+                  itemCount: messages.length + (pending == null ? 0 : 1),
                   itemBuilder: (context, index) {
+                    if (pending != null) {
+                      if (index == 0) {
+                        return ListTile(
+                          key: const Key('pending-group-message'),
+                          title: Text(pending),
+                          subtitle: Semantics(
+                            liveRegion: true,
+                            child: const Text('Sending… not delivered yet'),
+                          ),
+                        );
+                      }
+                      index--;
+                    }
                     final message = messages[messages.length - index - 1];
                     return ListTile(
                       title: Text(message['from'] as String? ?? 'MineCord'),
@@ -422,7 +437,9 @@ class _ConversationState extends State<_Conversation> {
                   ),
                 ),
                 IconButton(
-                  onPressed: _sending ? null : () => unawaited(_send()),
+                  onPressed: _pendingSend == null
+                      ? () => unawaited(_send())
+                      : null,
                   tooltip: 'Send group message',
                   icon: const Icon(Icons.send),
                 ),
