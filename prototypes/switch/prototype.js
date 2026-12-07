@@ -21,10 +21,9 @@ const items = document.querySelector('#items');
 const detail = document.querySelector('#detail');
 const controllerStatus = document.querySelector('#controller-status');
 let activeTab = tabs[0];
-let previousInput = '';
-let waitForNeutral = true;
 const horizontalTabs = window.matchMedia('(max-width: 480px)');
-let controllerConnected = false;
+const controller = createPrototypeController();
+let activePad = null;
 
 function openScreen(tab, focusItems = true) {
   activeTab.removeAttribute('aria-current');
@@ -76,33 +75,44 @@ document.addEventListener('keydown', event => {
   move(input);
 });
 
-function pollGamepad() {
+function signature(pad) {
+  return pad ? `${pad.index}:${pad.id}` : null;
+}
+
+function resetController() {
+  controller.reset();
+  if (activePad !== null) {
+    activePad = null;
+    controllerStatus.textContent = 'Press a button on a connected controller to begin.';
+  }
+}
+
+function pollGamepad(now) {
   let gamepad = null;
   try {
-    if (!document.hidden) gamepad = Array.from(navigator.getGamepads?.() || [])
-      .find(pad => pad?.connected && pad.mapping === 'standard') || null;
+    if (!document.hidden && document.hasFocus()) {
+      const pads = Array.from(navigator.getGamepads?.() || [])
+        .filter(pad => pad?.connected && pad.mapping === 'standard');
+      gamepad = pads.find(pad => signature(pad) === activePad) || pads[0] || null;
+    }
   } catch {}
 
-  if (Boolean(gamepad) !== controllerConnected) {
-    controllerConnected = Boolean(gamepad);
-    controllerStatus.textContent = controllerConnected
+  const selected = signature(gamepad);
+  if (selected !== activePad) {
+    controller.reset();
+    activePad = selected;
+    controllerStatus.textContent = activePad !== null
       ? 'Controller connected.'
       : 'Press a button on a connected controller to begin.';
   }
-  const pressed = index => gamepad?.buttons[index]?.pressed;
-  const input = pressed(12) || gamepad?.axes[1] < -0.65 ? 'up'
-    : pressed(13) || gamepad?.axes[1] > 0.65 ? 'down'
-      : pressed(14) || gamepad?.axes[0] < -0.65 ? 'left'
-        : pressed(15) || gamepad?.axes[0] > 0.65 ? 'right'
-          : pressed(0) ? 'select' : pressed(1) ? 'back' : '';
-  if (!input) waitForNeutral = false;
-  if (!waitForNeutral && input && input !== previousInput) move(input);
-  previousInput = input;
+  const input = controller.update(gamepad, now);
+  if (input) move(input);
   requestAnimationFrame(pollGamepad);
 }
 
-document.addEventListener('visibilitychange', () => {
-  waitForNeutral = true;
-  previousInput = '';
+document.addEventListener('visibilitychange', resetController);
+window.addEventListener('blur', resetController);
+window.addEventListener('gamepaddisconnected', event => {
+  if (signature(event.gamepad) === activePad) resetController();
 });
 requestAnimationFrame(pollGamepad);
