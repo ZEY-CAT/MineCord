@@ -58,7 +58,8 @@ class _GroupChatScreenState extends State<GroupChatScreen> {
   Future<void> _open(GroupConversation group) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => _Conversation(chat: widget.chat, group: group),
+        builder: (_) =>
+            GroupConversationScreen(chat: widget.chat, group: group),
       ),
     );
     if (mounted) _refresh();
@@ -272,16 +273,20 @@ class _CreateGroupState extends State<_CreateGroup> {
   );
 }
 
-class _Conversation extends StatefulWidget {
-  const _Conversation({required this.chat, required this.group});
+class GroupConversationScreen extends StatefulWidget {
+  const GroupConversationScreen({
+    required this.chat,
+    required this.group,
+    super.key,
+  });
   final GroupChat chat;
   final GroupConversation group;
 
   @override
-  State<_Conversation> createState() => _ConversationState();
+  State<GroupConversationScreen> createState() => _ConversationState();
 }
 
-class _ConversationState extends State<_Conversation> {
+class _ConversationState extends State<GroupConversationScreen> {
   final _draft = TextEditingController();
   late Future<List<MineCordRecord>> _history = _loadHistory();
   String? _pendingSend;

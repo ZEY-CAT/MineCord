@@ -712,6 +712,34 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> openInboxGroup(String groupId) async {
+    final groups = transport?.groups;
+    final active = generation;
+    if (groups == null || account == null) return;
+    try {
+      final directory = await groups.directory();
+      if (!mounted || active != generation || account == null) return;
+      final target = directory.groups
+          .where((group) => group.id == groupId)
+          .firstOrNull;
+      if (target == null) {
+        setState(() => status = 'That group chat is no longer available.');
+        return;
+      }
+      await navigator.currentState?.push<void>(
+        MaterialPageRoute(
+          builder: (_) => GroupConversationScreen(chat: groups, group: target),
+        ),
+      );
+    } catch (_) {
+      if (mounted && active == generation && account != null) {
+        setState(
+          () => status = 'Could not open that group chat. Try the group list.',
+        );
+      }
+    }
+  }
+
   MineCordApi get api => widget.api;
 
   @override
@@ -1283,6 +1311,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                   NativeInboxButton(
                     controller: inbox!,
                     openDirect: openInboxDirect,
+                    openGroup: (id) => unawaited(openInboxGroup(id)),
                   ),
                 if (account != null && api is MessagingPrivacyApi)
                   PopupMenuButton<String>(
