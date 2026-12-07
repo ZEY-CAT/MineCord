@@ -12,6 +12,9 @@ const records = [
     'name': 'Fixture Bedrock',
     'address': 'bedrock.example',
     'port': 19133,
+    'owner': 'recipient',
+    'sharedFrom': 'server-friend-123',
+    'sharedBy': 'fixture_friend',
   },
   {
     'edition': 'eaglercraft',
@@ -34,6 +37,21 @@ void main() {
     final worlds = records.map(MinecraftWorld.parse).toList();
     expect(worlds[0]?.javaDirectConnect, 'play.example:25565');
     expect(worlds[1]?.port, 19133);
+    expect(worlds[1]?.sharedBy, 'fixture_friend');
+    expect(worlds[1]?.bedrockPort, 19133);
+    expect(worlds[0]?.bedrockPort, isNull);
+    expect(
+      MinecraftWorld.parse({...records[1], 'port': null})?.bedrockPort,
+      19132,
+    );
+    expect(
+      MinecraftWorld.parse({...records[1], 'sharedBy': 'bad@name'})?.isShared,
+      isFalse,
+    );
+    expect(
+      MinecraftWorld.parse({...records[1], 'sharedFrom': null})?.isShared,
+      isFalse,
+    );
     expect(worlds[1]?.javaDirectConnect, isNull);
     expect(worlds[2]?.address, isNull);
     expect(worlds[3], isNull);

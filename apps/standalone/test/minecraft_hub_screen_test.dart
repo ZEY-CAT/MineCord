@@ -45,6 +45,44 @@ class TestLinkApi extends TestHubApi implements MinecraftLinkApi {
 
 void main() {
   testWidgets(
+    'filters shared copies without a fetch and copies the Bedrock port',
+    (tester) async {
+      final api = TestHubApi();
+      final clipboard = <String>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboard.add((call.arguments as Map)['text'] as String);
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      tester.view.physicalSize = const Size(900, 960);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(MaterialApp(home: MinecraftHubScreen(api: api)));
+      await tester.pumpAndSettle();
+      expect(api.requests, 1);
+      expect(clipboard, isEmpty);
+      await tester.tap(find.text('My worlds'));
+      await tester.pumpAndSettle();
+      expect(find.text('Fixture Java'), findsOneWidget);
+      expect(find.text('Fixture Bedrock'), findsNothing);
+      await tester.tap(find.text('Shared with me'));
+      await tester.pumpAndSettle();
+      expect(find.text('Fixture Java'), findsNothing);
+      expect(find.text('Shared by fixture_friend'), findsOneWidget);
+      expect(api.requests, 1);
+      await tester.tap(find.byTooltip('Copy Bedrock port'));
+      await tester.pumpAndSettle();
+      expect(clipboard, ['19133']);
+    },
+  );
+
+  testWidgets(
     'displays account status and join instructions without exposing external links',
     (tester) async {
       final api = TestHubApi();

@@ -44,21 +44,42 @@ String? _serverHost(Object? value) {
 }
 
 final class MinecraftWorld {
-  const MinecraftWorld._(this.edition, this.name, this.address, this.port);
+  const MinecraftWorld._(
+    this.edition,
+    this.name,
+    this.address,
+    this.port,
+    this.sharedBy,
+  );
 
   final MinecraftEdition edition;
   final String name;
   final String? address;
   final int? port;
+  final String? sharedBy;
+  bool get isShared => sharedBy != null;
+
+  int? get bedrockPort =>
+      edition == MinecraftEdition.bedrock ? port ?? 19132 : null;
 
   static MinecraftWorld? parse(Map<String, dynamic> record) {
     final edition = MinecraftEdition.parse(record['edition']);
     final name = _label(record['name'], 128);
     if (edition == null || name == null) return null;
+    // Shared copies use the recipient as owner, so ownership alone cannot
+    // identify entries sent by friends. Trust only both server markers.
+    final source = _label(record['sharedFrom'], 128);
+    final sender = record['sharedBy'];
+    final sharedBy =
+        source != null &&
+            sender is String &&
+            RegExp(r'^[A-Za-z0-9_-]{3,24}$').hasMatch(sender)
+        ? sender
+        : null;
     // A shared Eaglercraft URL can contain query secrets or point anywhere.
     // The native client intentionally does not display, copy or open it.
     if (edition == MinecraftEdition.eaglercraft) {
-      return MinecraftWorld._(edition, name, null, null);
+      return MinecraftWorld._(edition, name, null, null, sharedBy);
     }
     final address = record['address'];
     final explicit = record['port'];
@@ -82,7 +103,9 @@ final class MinecraftWorld {
         host = _serverHost(split[0]);
       }
     }
-    return host == null ? null : MinecraftWorld._(edition, name, host, port);
+    return host == null
+        ? null
+        : MinecraftWorld._(edition, name, host, port, sharedBy);
   }
 
   String? get javaDirectConnect {
