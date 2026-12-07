@@ -277,9 +277,23 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
           revision == _performanceRevision &&
           saved != _performanceMode) {
         setState(() => _performanceMode = saved);
+        unawaited(_applyDesktopPerformanceMode(saved));
       }
     } catch (_) {
       /* use Balanced if private settings are unavailable */
+    }
+  }
+
+  Future<void> _applyDesktopPerformanceMode(MineCordPerformanceMode mode) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.windows) return;
+    try {
+      await const MethodChannel(
+        'net.minecord/performance',
+      ).invokeMethod<void>('setMode', mode.name);
+    } on MissingPluginException {
+      // Older runners and tests have no separate desktop companion.
+    } on PlatformException {
+      // Keep the selected in-app mode even if the companion cannot update.
     }
   }
 
@@ -292,6 +306,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     if (!mounted || chosen == null || chosen == _performanceMode) return;
     final revision = ++_performanceRevision;
     setState(() => _performanceMode = chosen);
+    unawaited(_applyDesktopPerformanceMode(chosen));
     _performanceWrites = _performanceWrites.then((_) async {
       try {
         await _performanceStore.write(chosen);
