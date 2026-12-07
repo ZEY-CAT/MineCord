@@ -2,6 +2,10 @@
 
 The **Standalone iPhone and iPad tester IPA** workflow on `feature/minecord-client-next` builds a native, unsigned ARM64 iOS app. It is separate from the stable updater and the normal standalone release. It does not use an Apple Account, certificates, or paid provisioning and does not create a GitHub release. Its compile and package checks are not proof that the app launches or works on a phone.
 
+## If the tester job never gets a runner
+
+Automatic builds use GitHub's standard `macos-26-intel` runner. If GitHub cancels the job before checkout because a runner wasn't available, select **Run workflow** on the tester workflow, select **feature/minecord-client-next**, and choose the alternate standard runner (`macos-26`, Apple silicon). Manual dispatch builds the current head of that branch and receives its own tester build number; confirm the source commit before using the artifact. Both runners are [standard and free for public repositories](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-public-repositories). The job verifies the packaged binaries target physical ARM64 iOS on either host.
+
 ## Get and verify the exact test build
 
 1. In **GitHub → ZEY-CAT/MineCord → Actions**, select **Standalone iPhone and iPad tester IPA** and a successful run for the intended commit. Download and extract the `minecord-ios-ipados-personal-tester-<run-number>-<attempt>` artifact. The outer GitHub Actions download is **not** the IPA. Use `MineCord-standalone-device-UNSIGNED.ipa` inside. It works as signing input for either device family.
