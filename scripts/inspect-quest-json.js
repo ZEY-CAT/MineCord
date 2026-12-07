@@ -16,7 +16,8 @@ function inspectQuestDefinitions(config) {
       ? 'minecraft-java-linked'
       : /^(?:link|verify|connect) (?:your )?(?:minecraft )?bedrock(?: account| profile)?$/.test(title)
         ? 'minecraft-bedrock-linked'
-        : /^(?:add|make) (?:a |your first )?(?:minecord )?friend$/.test(title) ? 'friend-accepted' : null;
+        : /^(?:add|make) (?:a |your first )?(?:minecord )?friend$/.test(title) ? 'friend-accepted'
+          : /^say hi in (?:the )?(?:official minecord(?: server)?|minecord official minecord)$/.test(title) ? 'official-server-greeting' : null;
     return { id: entry.id, state: 'published-unverified', ...(suggestedDetector && { suggestedDetector }),
       reason: entry.completion ? 'The configured detector or UTC start time is invalid.' : 'No server-verifiable completion rule is configured.' };
   });

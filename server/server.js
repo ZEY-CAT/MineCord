@@ -400,10 +400,12 @@ accountMerge.ensureMergeState(data);
 shopModule.initializeShop(data);
 companionPreferenceRoutes(app,{data,save,requireAuth,originAllowed,companionCosmetics:shopModule.companionCosmetics,onError:()=>console.warn('[companion] Could not persist companion preferences.')});
 const claimableQuestAccount=user=>Boolean(user&&!user.isBot&&Object.hasOwn(data.users,user.username)&&data.users[user.username].id===user.id&&!roles.needsGuidelines(user,APP_OWNER_USER_ID)&&!bans.activeBan(data,user));
+const {OFFICIAL_GREETING_SCOPE,isOfficialGreeting}=require('./quests');
 const questRewards=require('./quest-rollout').mountQuestRollout(app,{
  publicDir:PUBLIC,requireAuth,originAllowed,data,save,createId:id,
  isOwner:user=>Boolean(APP_OWNER_USER_ID&&user?.id===APP_OWNER_USER_ID),
  canClaim:claimableQuestAccount,
+ canVerifyOfficialGreeting:user=>officialServer.isConfigured()&&Boolean(channelForUser(user.username,OFFICIAL_GREETING_SCOPE,'text')),
  canClaimLegacy:user=>Boolean(APP_OWNER_USER_ID)&&claimableQuestAccount(user)
 });
 const queuedQuestUsers=new Set();
@@ -1292,6 +1294,7 @@ if(m.type==='message'){
  if(!access)return sendChatResult(ws,m,'You do not have permission to post in that channel.');
  const item={id:id('msg'),from:username,text,at:Date.now(),role:me.role||roles.ROLES.MEMBER};
  if(!persistChatSend(ws,m,scope,item))return;
+ if(questRewards.automatic&&isOfficialGreeting(scope,item))scheduleQuestEvaluation(me);
  const {server}=access;
  if(!text.includes('@'))return toServerMembers(server.id,{type:'message',scope,item});
  const canNotify=peer=>Boolean(data.users[peer]&&!hasDirectMessageBlock(username,peer)&&!roles.needsGuidelines(data.users[peer],APP_OWNER_USER_ID)&&

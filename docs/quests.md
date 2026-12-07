@@ -46,10 +46,14 @@ already-earned credits and receipts remain preserved.
   the maximum is 50 entries and 64 KiB. Optional images must be public HTTPS
   URLs without credentials. Avoid private information in display fields.
 - Set `completion.type` to `minecraft-java-linked`,
-  `minecraft-bedrock-linked`, or `friend-accepted`. The first two use
-  server-verified Microsoft profile links, and the last uses a MineCord
-  friendship recorded as accepted by the server. MineCord does not inspect
-  chat or guess completion from the description.
+  `minecraft-bedrock-linked`, `friend-accepted`, or
+  `official-server-greeting`. The first two use verified Microsoft profile
+  links, and the third uses a MineCord friendship accepted on the server.
+  The greeting detector checks only the verified official server's
+  `#general` channel for a saved, unedited greeting by that player.
+  For example, “Hi”, “Hello everyone!”, or “Hey MineCord!” qualifies.
+  DMs, other servers, and edited messages do not count. No extra message
+  copy is retained or exposed in the quest response.
 - For tracked quests, set `startsAt` to the UTC publication time in the exact
   format shown above (milliseconds are optional). Older actions do not
   count. An intentionally earlier timestamp can include eligible dated

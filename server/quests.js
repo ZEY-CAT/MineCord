@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { isIP } = require('node:net');
 const { isVerifiedJavaProfile, isVerifiedBedrockAccount } = require('./minecraft-accounts');
+const { SERVER_ID } = require('./official-server');
 
 const MAX_BYTES = 64 * 1024;
 const MAX_QUESTS = 50;
@@ -54,7 +55,14 @@ function inside(file, directory) {
   return rel === '' || (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep));
 }
 
-const RULE_TYPES = new Set(['minecraft-java-linked', 'minecraft-bedrock-linked', 'friend-accepted']);
+const OFFICIAL_GREETING_SCOPE = SERVER_ID + ':general';
+const RULE_TYPES = new Set(['minecraft-java-linked', 'minecraft-bedrock-linked', 'friend-accepted', 'official-server-greeting']);
+
+function isOfficialGreeting(scope, message) {
+  return scope === OFFICIAL_GREETING_SCOPE && !Object.hasOwn(message, 'editedAt') &&
+    typeof message.text === 'string' &&
+    /^(?:hi|hello|hey)(?:\s+(?:everyone|all|there|minecord))?[!.?]*$/i.test(message.text.trim());
+}
 
 function completionRule(value) {
   if (!value || Object.getPrototypeOf(value) !== Object.prototype ||
@@ -67,7 +75,7 @@ function completionRule(value) {
   return { type: value.type, startsAt };
 }
 
-function completedFromMineCord(data, user, rule, now) {
+function completedFromMineCord(data, user, rule, now, canVerifyOfficialGreeting) {
   const withinWindow = timestamp => Number.isSafeInteger(timestamp) && timestamp >= rule.startsAt && timestamp <= now;
   if (rule.type === 'minecraft-java-linked') {
     return isVerifiedJavaProfile(user.minecraft) && withinWindow(user.minecraft.linkedAt);
@@ -84,6 +92,11 @@ function completedFromMineCord(data, user, rule, now) {
       const other = friendship.a === user.username ? friendship.b : friendship.b === user.username ? friendship.a : null;
       return other !== null && other !== user.username && Object.hasOwn(data.users, other) && !data.users[other].isBot;
     });
+  }
+  if (rule.type === 'official-server-greeting' && canVerifyOfficialGreeting(user)) {
+    return (data.messages?.[OFFICIAL_GREETING_SCOPE] || []).findLast(message =>
+      message?.from === user.username && withinWindow(message.at) &&
+      isOfficialGreeting(OFFICIAL_GREETING_SCOPE, message)) !== undefined;
   }
   return false;
 }
@@ -149,7 +162,8 @@ function visibleRewards(receipts, config) {
   return config.quests.some(quest => hasUnseenReward(receipts.get(quest.id)));
 }
 
-function createQuestsHandler({ logger = console, data, canClaim = () => false, ...fileOptions } = {}) {
+function createQuestsHandler({ logger = console, data, canClaim = () => false,
+  canVerifyOfficialGreeting = () => false, ...fileOptions } = {}) {
   const readConfig = questConfigReader(fileOptions);
   return async function questsHandler(req, res) {
     res.set('Cache-Control', 'no-store');
@@ -169,7 +183,7 @@ function createQuestsHandler({ logger = console, data, canClaim = () => false, .
         }
         const rule = config.rules.get(quest.id);
         const completionStatus = !rule ? 'unsupported'
-          : eligible && completedFromMineCord(data, user, rule, now) ? 'completed' : 'pending';
+          : eligible && completedFromMineCord(data, user, rule, now, canVerifyOfficialGreeting) ? 'completed' : 'pending';
         return { ...quest, completionStatus };
       });
       return res.json({ quests, autoClaims: true, hasNewRewards: visibleRewards(receipts, config) });
@@ -181,7 +195,7 @@ function createQuestsHandler({ logger = console, data, canClaim = () => false, .
 }
 
 function mountQuestRoutes(app, { requireAuth, originAllowed, data, save, createId,
-  canClaim, logger = console, ...fileOptions }) {
+  canClaim, canVerifyOfficialGreeting = () => false, logger = console, ...fileOptions }) {
   const readConfig = questConfigReader(fileOptions);
 
   // Trust only the current server user and durable event timestamps and proofs.
@@ -199,7 +213,7 @@ function mountQuestRoutes(app, { requireAuth, originAllowed, data, save, createI
       const now = Date.now();
       const awards = config.quests.filter(quest => {
         const rule = config.rules.get(quest.id);
-        return rule && !receipts.has(quest.id) && completedFromMineCord(data, user, rule, now);
+        return rule && !receipts.has(quest.id) && completedFromMineCord(data, user, rule, now, canVerifyOfficialGreeting);
       });
       if (!awards.length) return { ...empty, hasNewRewards: visibleRewards(receipts, config) };
       const shop = data.shop;
@@ -231,7 +245,7 @@ function mountQuestRoutes(app, { requireAuth, originAllowed, data, save, createI
     }
   }
 
-  app.get('/api/quests', requireAuth, createQuestsHandler({ logger, data, canClaim, ...fileOptions }));
+  app.get('/api/quests', requireAuth, createQuestsHandler({ logger, data, canClaim, canVerifyOfficialGreeting, ...fileOptions }));
   app.post('/api/quests/evaluate', requireAuth, async (req, res) => {
     res.set('Cache-Control', 'no-store');
     if (!originAllowed(req)) return res.status(403).json({ error: 'Request origin is not allowed.' });
@@ -289,4 +303,4 @@ function mountQuestRoutes(app, { requireAuth, originAllowed, data, save, createI
   return { evaluateForUser };
 }
 
-module.exports = { completionRule, createQuestsHandler, mountQuestRoutes, publicQuests };
+module.exports = { OFFICIAL_GREETING_SCOPE, completionRule, createQuestsHandler, isOfficialGreeting, mountQuestRoutes, publicQuests };

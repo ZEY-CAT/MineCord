@@ -56,6 +56,47 @@ test('quest config rejects unsafe image schemes, local addresses, invalid text a
   assert.throws(() => publicQuests({ quests: Array(51).fill(quest) }), /list/);
 });
 
+test('official greetings award once from saved unedited messages in the verified community', async t => {
+  const { mountQuestRoutes, OFFICIAL_GREETING_SCOPE } = require('../server/quests');
+  const fixture = await fs.mkdtemp(path.join(os.tmpdir(), 'minecord-greeting-'));
+  t.after(() => fs.rm(fixture, { recursive: true, force: true }));
+  const filename = path.join(fixture, 'private.json');
+  const now = Date.now();
+  const welcome = {
+    id: 'welcome-fixture', title: 'Say Hi in the official MineCord server', description: 'Say hi in general.',
+    rewardCredits: 50, completion: { type: 'official-server-greeting', startsAt: new Date(now - 1000).toISOString() }
+  };
+  assert.equal(inspectQuestDefinitions({ quests: [{ ...welcome, completion: undefined }] })[0].suggestedDetector, 'official-server-greeting');
+  await fs.writeFile(filename, JSON.stringify({ quests: [welcome] }));
+  const player = { id: 'player-fixture', username: 'Player' };
+  const original = { from: player.username, text: 'Hello everyone!', at: now };
+  const data = { users: { Player: player }, shop: { balances: {}, transactions: [] }, messages: {
+    'other:general': [original],
+    'minecord-official:feedback': [original],
+    'dm:buddy::Player': [original],
+    [OFFICIAL_GREETING_SCOPE]: [
+      { ...original, from: 'Buddy' }, { ...original, text: 'this is nearby' },
+      { ...original, at: now - 5000 }, { ...original, at: now + 60000 },
+      { ...original, editedAt: now }
+    ]
+  } };
+  let verified = true, saves = 0;
+  const { evaluateForUser } = mountQuestRoutes({ get() {}, post() {} }, {
+    filename, logger, data, canClaim: u => u === player,
+    canVerifyOfficialGreeting: () => verified, save() { saves++; }, createId: () => 'greeting-receipt'
+  });
+  assert.deepEqual((await evaluateForUser(player)).newRewards, []);
+  data.messages[OFFICIAL_GREETING_SCOPE].push(original);
+  verified = false;
+  assert.deepEqual((await evaluateForUser(player)).newRewards, []);
+  verified = true;
+  const results = await Promise.all([evaluateForUser(player), evaluateForUser(player)]);
+  assert.deepEqual(results.flatMap(r => r.newRewards), [{ questId: welcome.id, claimedReward: 50 }]);
+  assert.equal(data.shop.balances[player.id], 50);
+  assert.equal(saves, 1);
+  assert.equal(results.every(r => r.hasNewRewards), true);
+});
+
 test('quest handler rereads owner edits, rejects repo/public paths, and redacts bad-file errors', async t => {
   const fixture = await fs.mkdtemp(path.join(os.tmpdir(), 'minecord-quest-test-'));
   t.after(() => fs.rm(fixture, { recursive: true, force: true }));
