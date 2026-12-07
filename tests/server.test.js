@@ -237,6 +237,69 @@ test('server-verified friendship automatically credits each quest once and marks
   }
 });
 
+test('official #general greetings automatically pay once and notify the sender', { timeout: 30000 }, async () => {
+  const questFile = path.join(tempDir, 'greeting-quest-fixture.json');
+  writeFileSync(questFile, JSON.stringify({ quests: [{
+    id: 'welcome-fixture', title: 'Say hi in the official MineCord server',
+    description: 'Post a greeting in general.', rewardCredits: 45,
+    completion: { type: 'official-server-greeting', startsAt: new Date(Date.now() - 1000).toISOString() }
+  }] }));
+  const port = await availablePort();
+  let running = await startServer(port);
+  const origin = running.origin;
+  let player, observer;
+  try {
+    const ownerCookie = await createAccount(origin, 'GreetingOwner');
+    const playerCookie = await createAccount(origin, 'GreetingPlayer');
+    const owner = (await httpJson(origin, '/api/auth/me', { cookie: ownerCookie })).json.user;
+    await stopServer(running.child);
+    running = await startServer(port, owner.id, '', '', '', questFile, 'automatic');
+    const create = await httpJson(origin, '/api/official-server/create', { cookie: ownerCookie, method: 'POST' });
+    assert.ok([200, 201].includes(create.response.status));
+    assert.equal((await httpJson(origin, '/api/official-server/join', {
+      cookie: playerCookie, method: 'POST'
+    })).response.status, 200);
+    player = (await openSocket(origin, playerCookie)).socket;
+    observer = (await openSocket(origin, ownerCookie)).socket;
+    const quest = async cookie => (await httpJson(origin, '/api/quests', { cookie })).json;
+    const sendMessage = (scope, text) => sendAndWait(player, { type: 'message', scope, text },
+      m => m.type === 'message' && m.scope === scope && m.item?.text === text);
+    const namesake = await sendAndWait(player, { type: 'create_server', name: 'MineCord' },
+      m => m.type === 'server_created');
+    await sendMessage(namesake.server.id + ':general', 'Hi');
+    assert.equal((await quest(playerCookie)).quests[0].completionStatus, 'pending');
+
+    const scope = require('../server/quests').OFFICIAL_GREETING_SCOPE;
+    const nonGreeting = await sendMessage(scope, 'Good morning');
+    await sendAndWait(player, { type: 'edit_message', scope, messageId: nonGreeting.item.id, text: 'Hello' },
+      m => m.type === 'message_edited');
+    assert.equal((await quest(playerCookie)).quests[0].completionStatus, 'pending');
+
+    const reward = waitFor(player, m => m.type === 'quest_reward');
+    await Promise.all([sendMessage(scope, 'Hello everyone!'), reward]);
+    const earned = await quest(playerCookie);
+    assert.equal(earned.hasNewRewards, true);
+    assert.equal(earned.quests[0].claimedReward, 45);
+    assert.equal(earned.quests[0].autoCredited, true);
+    assert.equal((await quest(ownerCookie)).hasNewRewards, false);
+
+    await sendMessage(scope, 'Hey MineCord!');
+    const check = await httpJson(origin, '/api/quests/evaluate', { cookie: playerCookie, method: 'POST' });
+    assert.deepEqual(check.json.newRewards, []);
+    const shop = await httpJson(origin, '/api/shop', { cookie: playerCookie });
+    assert.equal(shop.json.transactions.filter(row => row.kind === 'quest_reward').length, 1);
+    const seen = await httpJson(origin, '/api/quests/rewards/seen', {
+      cookie: playerCookie, method: 'POST', body: { questIds: ['welcome-fixture'] }
+    });
+    assert.deepEqual(seen.json, { ok: true, hasNewRewards: false });
+  } finally {
+    if (player) await closeSocket(player);
+    if (observer) await closeSocket(observer);
+    await stopServer(running.child);
+    rmSync(questFile, { force: true });
+  }
+});
+
 test('serves the app, download page, and separate developer portal routes', { timeout: 30000 }, async () => {
   const port = await availablePort();
   const configPath = path.join(tempDir, 'persistent-portal-DEV-LOGINS.json');

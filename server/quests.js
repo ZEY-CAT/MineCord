@@ -102,7 +102,7 @@ function completedFromMineCord(data, user, rule, now, canVerifyOfficialGreeting)
 }
 
 function questConfigReader({ filename = process.env.MINECORD_QUESTS_FILE, publicDir, repoRoot = path.resolve(__dirname, '..') }) {
-  return async () => {
+  async function load() {
     if (!filename) return { quests: [], rules: new Map() };
     let handle;
     try {
@@ -133,7 +133,12 @@ function questConfigReader({ filename = process.env.MINECORD_QUESTS_FILE, public
     } finally {
       await handle?.close().catch(() => {});
     }
-  };
+  }
+
+  // Share a read only while it is in flight. Do not cache a settled snapshot:
+  // an owner's edit or an invalid replacement must take effect on the next read.
+  let pending;
+  return () => pending ??= load().finally(() => { pending = undefined; });
 }
 
 const itemIdFor = questId => `quest:${questId}`;
@@ -142,13 +147,14 @@ function rewardTransaction(data, accountId, questId) {
     row.userId === accountId && row.itemId === itemIdFor(questId));
 }
 
-function questReceipts(data, accountId) {
+function questReceipts(data, accountId, visit = () => {}) {
   const receipts = new Map();
   if (!accountId) return receipts;
   for (const row of data?.shop?.transactions || []) {
     if (row?.kind !== QUEST_REWARD || row.userId !== accountId ||
         typeof row.itemId !== 'string' || !row.itemId.startsWith('quest:')) continue;
     const id = row.itemId.slice('quest:'.length);
+    visit(row, id);
     if (!receipts.has(id)) receipts.set(id, row);
   }
   return receipts;
@@ -163,8 +169,8 @@ function visibleRewards(receipts, config) {
 }
 
 function createQuestsHandler({ logger = console, data, canClaim = () => false,
-  canVerifyOfficialGreeting = () => false, ...fileOptions } = {}) {
-  const readConfig = questConfigReader(fileOptions);
+  canVerifyOfficialGreeting = () => false, readConfig, ...fileOptions } = {}) {
+  readConfig ??= questConfigReader(fileOptions);
   return async function questsHandler(req, res) {
     res.set('Cache-Control', 'no-store');
     try {
@@ -245,7 +251,7 @@ function mountQuestRoutes(app, { requireAuth, originAllowed, data, save, createI
     }
   }
 
-  app.get('/api/quests', requireAuth, createQuestsHandler({ logger, data, canClaim, canVerifyOfficialGreeting, ...fileOptions }));
+  app.get('/api/quests', requireAuth, createQuestsHandler({ logger, data, canClaim, canVerifyOfficialGreeting, readConfig }));
   app.post('/api/quests/evaluate', requireAuth, async (req, res) => {
     res.set('Cache-Control', 'no-store');
     if (!originAllowed(req)) return res.status(403).json({ error: 'Request origin is not allowed.' });
@@ -272,10 +278,11 @@ function mountQuestRoutes(app, { requireAuth, originAllowed, data, save, createI
     const user = req.minecordUser;
     const published = new Set(config.quests.map(quest => quest.id));
     const marked = new Set(ids.filter(id => published.has(id)));
-    const outcome = () => ({ ok: true, hasNewRewards: visibleRewards(questReceipts(data, user.id), config) });
-    const receipts = (data.shop?.transactions || []).filter(row => row?.userId === req.minecordUser.id &&
-      row.kind === QUEST_REWARD && hasUnseenReward(row) && typeof row.itemId === 'string' &&
-      row.itemId.startsWith('quest:') && marked.has(row.itemId.slice('quest:'.length)));
+    const receipts = [];
+    const accountReceipts = questReceipts(data, user.id, (row, id) => {
+      if (marked.has(id) && hasUnseenReward(row)) receipts.push(row);
+    });
+    const outcome = () => ({ ok: true, hasNewRewards: visibleRewards(accountReceipts, config) });
     if (!receipts.length) return res.json(outcome());
     const now = Date.now();
     for (const row of receipts) row.seenAt = now;

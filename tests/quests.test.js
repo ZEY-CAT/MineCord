@@ -263,3 +263,40 @@ test('one transaction pass builds the quest list and account-scoped badge', asyn
   assert.equal(body.quests[0].claimedReward, undefined);
   assert.equal(body.quests[1].claimedReward, 15);
 });
+
+test('concurrent quest routes share one config read but never reuse a settled snapshot', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mc-quest-read-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const filename = path.join(directory, 'quests.json');
+  const { mountQuestRoutes } = require('../server/quests');
+  const player = { id: 'fixture', username: 'Fixture' };
+  let visits = 0;
+  const transactions = Array.from({ length: 500 }, () => ({
+    get kind() { visits++; return 'purchase'; },
+    userId: player.id
+  }));
+  transactions.push({ kind: 'quest_reward', userId: player.id, itemId: 'quest:starter', automatic: true, amount: 150 });
+  const routes = new Map();
+  const { evaluateForUser } = mountQuestRoutes({
+    get(path, _, handler) { routes.set(path, handler); }, post(path, _, handler) { routes.set(path, handler); }
+  }, {
+    filename, logger, canClaim: () => true, originAllowed: () => true, save() {},
+    data: { users: { Fixture: player }, shop: { balances: {}, transactions } }
+  });
+  const get = () => response((_req, res) => routes.get('/api/quests')({ minecordUser: player }, res));
+  const seen = () => response((_req, res) => routes.get('/api/quests/rewards/seen')({
+    minecordUser: player, body: { questIds: ['starter'] }
+  }, res));
+  await fs.writeFile(filename, JSON.stringify({ quests: [quest] }));
+  const open = t.mock.method(fs, 'open');
+  await Promise.all([...Array.from({ length: 8 }, get), evaluateForUser(player), seen()]);
+  assert.equal(open.mock.callCount(), 1);
+  await fs.writeFile(filename, 'invalid replacement');
+  assert.equal((await get()).code, 503);
+  await fs.writeFile(filename, JSON.stringify({ quests: [{ ...quest, rewardCredits: 300 }] }));
+  assert.equal((await get()).body.quests[0].rewardCredits, 300);
+  assert.equal(open.mock.callCount(), 3);
+  visits = 0;
+  assert.deepEqual((await seen()).body, { ok: true, hasNewRewards: false });
+  assert.equal(visits, 500);
+});
