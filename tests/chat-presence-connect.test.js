@@ -16,6 +16,7 @@ test('chat connects before relay configuration, and reconnect shows a distinct s
   const box = {
     ws: null, me: { id: 'test-1' }, WebSocket: FakeSocket,
     location: { protocol: 'https:', host: 'app.test' },
+    navigator: { onLine: true },
     $: () => ({}),
     window: {
       renderMineCordOwnPresence: () => states.push(vm.runInContext('chatTransportState', box)),
