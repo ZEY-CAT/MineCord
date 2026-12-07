@@ -15,45 +15,29 @@ members remain in the call. Existing clients retain legacy `call_end`
 compatibility. Older servers suppress group calling. This source has not been
 tested on physical devices or against production.
 
-Native screen capture stays disabled. Windows' pinned flutter_webrtc 1.7.0
-desktop capturer has no Windows Graphics Capture consent picker. macOS can
-capture the default or main display instead of an unavailable requested
-source, and its asynchronous startup failure is only logged. A returned
-stream alone does not establish that capture started or honors the selected
-source. Linux capture requires separate Wayland/X11 consent and capture
-termination verification. For screen sharing use MineCord's `/app` in a
-supported desktop browser, where a video call has a Share screen control
-that opens the browser's source picker.
+## macOS native screen-sharing preview
 
-During an admitted desktop native video call, **Screen sharing options**
-explains how to leave the installed call and start a new video call in a
-desktop browser. Windows and macOS offer **Open web app** and **Copy link**;
-Linux offers **Copy link**. Both actions target the canonical
-`https://minecord-8vg2.onrender.com/app` URL with no auth token, query, or
-call identifier. Opening or copying the link does not hang up, transfer,
-or rejoin the native call. Screen capture is initiated separately using
-**Share screen** in the browser, and the browser asks what to share.
+The native call panel no longer sends users to a browser. Windows, Linux,
+mobile, and native group calls do not offer screen sharing yet.
 
-## Native screen-sharing implementation gate
+On macOS 14 or later, opt a dedicated tester build in with both
+`--dart-define=MINECORD_PREVIEW_NATIVE_CALLS=true` and
+`--dart-define=MINECORD_PREVIEW_NATIVE_MACOS_SHARE=true`. The opt-in remains
+off in ordinary native packages until an Xcode build and device checks pass.
+Only an admitted, connected one-to-one video call shows the control. The
+native [ScreenCaptureKit picker](https://developer.apple.com/documentation/screencapturekit/sccontentsharingpicker)
+returns the exact display or window as an `SCContentFilter`. The bridge does
+not enumerate sources or use `getDisplayMedia`. It starts a 720p-or-lower,
+15 FPS video-only stream with the selected filter in the same WebRTC factory.
+It does not send system audio. The controller attaches the display track only
+after the native start acknowledgment and stops it before restoring the camera.
+Cancellation, hang-up, and OS stop are handled independently of the camera's
+mute preference. No version is represented as device-verified.
 
-The app's tested `NativeScreenShareController` is a sender-lifecycle seam, not
-a native capture implementation. No platform provider is registered. Its
-default capability is false; nothing calls the pinned WebRTC display
-capture APIs. A future provider must return an opaque receipt from an explicit
-OS picker, then separately acknowledge that the exact selection started.
-The track is not attached before both conditions are met. Cancellation,
-wrong selection, or a stopped source never attaches a display track; stop
-releases display frames before restoring the previous camera (or dropping
-outbound video if restoration fails).
-
-**First target: macOS 14 or newer.** Use Apple's
-[SCContentSharingPicker](https://developer.apple.com/documentation/screencapturekit/sccontentsharingpicker)
-and its [selection observer](https://developer.apple.com/documentation/screencapturekit/sccontentsharingpickerobserver).
-Feed the selected `SCContentFilter` directly into the stream; do not translate it
-back into a name/display number, re-enumerate a replacement, or fall back to
-the main monitor. Acknowledge startup only on successful completion and
-forward [SCStreamDelegate stop/error](https://developer.apple.com/documentation/screencapturekit/scstreamdelegate)
-to the specific active track. Disable system audio in the capture session.
+Check a packaged macOS 14+ build on a window and a separate display: reject
+and retry the chooser, stop in the macOS menu bar, hang up during selection
+and capture, and test camera muted/unmuted on restoration. Use a remote peer
+on a different client to verify which content is actually visible.
 
 The pinned `flutter_webrtc` 1.7.0 macOS `FlutterRTCDesktopCapturer.m` and
 `FlutterScreenCaptureKitCapturer.m` do not meet those requirements. The

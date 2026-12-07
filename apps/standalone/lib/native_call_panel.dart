@@ -1,108 +1,44 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import 'native_call_webrtc.dart';
 import 'native_calls.dart';
+import 'native_screen_share.dart';
 
-const _webAppUrl = 'https://minecord-8vg2.onrender.com/app';
-const _browserBridge = MethodChannel('net.minecord/browser-auth');
-
-bool get _desktop =>
-    !kIsWeb &&
-    const {
-      TargetPlatform.windows,
-      TargetPlatform.macOS,
-      TargetPlatform.linux,
-    }.contains(defaultTargetPlatform);
-
-bool get _desktopBrowserOpener => const {
-  TargetPlatform.windows,
-  TargetPlatform.macOS,
-}.contains(defaultTargetPlatform);
-
-class _ScreenShareHelp extends StatefulWidget {
-  const _ScreenShareHelp();
+class _NativeScreenShareButton extends StatelessWidget {
+  const _NativeScreenShareButton({required this.peer});
+  final WebRtcCallPeer peer;
 
   @override
-  State<_ScreenShareHelp> createState() => _ScreenShareHelpState();
-}
-
-class _ScreenShareHelpState extends State<_ScreenShareHelp> {
-  bool busy = false;
-  String? status;
-
-  Future<void> _act({required bool open}) async {
-    if (busy) return;
-    setState(() {
-      busy = true;
-      status = null;
-    });
-    String message;
-    try {
-      if (open) {
-        final opened = await _browserBridge.invokeMethod<bool>('openWebApp');
-        message = opened == true
-            ? 'MineCord opened in your browser.'
-            : 'Could not open a browser. Copy the link instead.';
-      } else {
-        await Clipboard.setData(const ClipboardData(text: _webAppUrl));
-        message = 'Link copied.';
-      }
-    } on PlatformException {
-      message = open
-          ? 'Could not open a browser. Copy the link instead.'
-          : 'Could not copy the link. You can select it above.';
-    } on MissingPluginException {
-      message = open
-          ? 'Could not open a browser. Copy the link instead.'
-          : 'Could not copy the link. You can select it above.';
-    }
-    if (!mounted) return;
-    setState(() {
-      busy = false;
-      status = message;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Share your screen in a browser'),
-    scrollable: true,
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'The installed app cannot share your screen. To move this call, '
-          'ask everyone to switch, leave the installed call, then sign in '
-          'and start a new video call at MineCord in a desktop browser. '
-          'Choose Share screen there and pick what to share.',
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: peer.displayState,
+    builder: (context, _, child) {
+      final share = peer.displayShare;
+      if (share == null || !share.supported) return const SizedBox.shrink();
+      return IconButton(
+        tooltip: share.sharing ? 'Stop sharing screen' : 'Share screen',
+        icon: Icon(
+          share.sharing ? Icons.stop_screen_share : Icons.screen_share,
         ),
-        const SizedBox(height: 12),
-        const SelectableText(_webAppUrl),
-        if (status case final message?) ...[
-          const SizedBox(height: 12),
-          Semantics(liveRegion: true, child: Text(message)),
-        ],
-      ],
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.of(context).pop(),
-        child: const Text('Close'),
-      ),
-      TextButton(
-        onPressed: busy ? null : () => _act(open: false),
-        child: const Text('Copy link'),
-      ),
-      if (_desktopBrowserOpener)
-        TextButton(
-          onPressed: busy ? null : () => _act(open: true),
-          child: const Text('Open web app'),
-        ),
-    ],
+        onPressed: share.busy
+            ? null
+            : () async {
+                if (share.sharing) {
+                  await share.stop();
+                  return;
+                }
+                final result = await share.start();
+                if (context.mounted &&
+                    result == NativeScreenShareResult.failed) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Screen sharing could not start.'),
+                    ),
+                  );
+                }
+              },
+      );
+    },
   );
 }
 
@@ -243,18 +179,12 @@ class NativeCallPanel extends StatelessWidget {
                           active.camera ? Icons.videocam : Icons.videocam_off,
                         ),
                       ),
-                    if (_desktop &&
-                        !incoming &&
+                    if (!incoming &&
                         active.admitted &&
-                        active.kind == NativeCallMedia.video)
-                      IconButton(
-                        onPressed: () => showDialog<void>(
-                          context: context,
-                          builder: (_) => const _ScreenShareHelp(),
-                        ),
-                        tooltip: 'Screen sharing options',
-                        icon: const Icon(Icons.screen_share_outlined),
-                      ),
+                        active.phase == NativeCallPhase.connected &&
+                        active.kind == NativeCallMedia.video &&
+                        peer is WebRtcCallPeer)
+                      _NativeScreenShareButton(peer: peer),
                     TextButton(
                       onPressed: calls.end,
                       child: Text(

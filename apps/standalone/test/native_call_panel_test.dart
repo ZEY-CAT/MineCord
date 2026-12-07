@@ -120,27 +120,17 @@ void main() {
   );
 
   testWidgets(
-    'desktop video call offers an explicit browser or clipboard handoff',
+    'unsupported native video calls do not offer a browser fallback',
     (tester) async {
       const bridge = MethodChannel('net.minecord/browser-auth');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final presses = <MethodCall>[];
-      String? copied;
       messenger.setMockMethodCallHandler(bridge, (call) async {
         presses.add(call);
         return false;
       });
-      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-        if (call.method == 'Clipboard.setData') {
-          copied = (call.arguments as Map)['text'] as String?;
-        }
-        return null;
-      });
-      addTearDown(() {
-        messenger.setMockMethodCallHandler(bridge, null);
-        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
-      });
+      addTearDown(() => messenger.setMockMethodCallHandler(bridge, null));
 
       final transport = _FakeTransport()
         ..accepted = {
@@ -174,27 +164,10 @@ void main() {
       expect(find.byTooltip('Screen sharing options'), findsNothing);
       await tester.tap(find.text('Accept'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Screen sharing options'));
-      await tester.pumpAndSettle();
+      expect(find.byTooltip('Screen sharing options'), findsNothing);
+      expect(find.byTooltip('Share screen'), findsNothing);
+      expect(find.text('Open web app'), findsNothing);
       expect(presses, isEmpty);
-      expect(copied, isNull);
-      final session = calls.session;
-      final before = transport.sent.length;
-      await tester.tap(find.text('Open web app'));
-      await tester.pumpAndSettle();
-      expect(presses.single.method, 'openWebApp');
-      expect(presses.single.arguments, isNull);
-      expect(
-        find.text('Could not open a browser. Copy the link instead.'),
-        findsOneWidget,
-      );
-      await tester.tap(find.text('Copy link'));
-      await tester.pumpAndSettle();
-      expect(copied, 'https://minecord-8vg2.onrender.com/app');
-      expect(calls.session, same(session));
-      expect(transport.sent, hasLength(before));
-      await tester.tap(find.text('Close'));
-      await tester.pumpAndSettle();
       calls.end();
       await tester.pumpAndSettle();
     },

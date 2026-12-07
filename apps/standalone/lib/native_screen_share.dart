@@ -37,10 +37,12 @@ final class NativeScreenShareController<T extends Object> {
     this.provider,
     required this.cameraTrack,
     required this.replaceOutgoingVideo,
+    this.onChanged,
   });
 
   final NativeConsentedDisplayProvider<T>? provider;
   final T cameraTrack;
+  final void Function()? onChanged;
 
   /// Implementations must never reacquire the camera or change its mute flag.
   /// When restoring it fails, the controller asks to detach the video instead.
@@ -55,6 +57,7 @@ final class NativeScreenShareController<T extends Object> {
   Future<void>? _stopping;
 
   bool get supported => !_disposed && provider?.isSupported == true;
+  bool get busy => _starting || _stopping != null;
   bool get sharing => _attached && _capture?.isLive == true;
 
   /// Call this only on the user's Start sharing action in an admitted call.
@@ -66,6 +69,7 @@ final class NativeScreenShareController<T extends Object> {
       return NativeScreenShareResult.busy;
     }
     _starting = true;
+    onChanged?.call();
     final generation = ++_generation;
     bool current() => !_disposed && generation == _generation;
     try {
@@ -108,6 +112,7 @@ final class NativeScreenShareController<T extends Object> {
       return NativeScreenShareResult.failed;
     } finally {
       _starting = false;
+      onChanged?.call();
     }
   }
 
@@ -121,6 +126,7 @@ final class NativeScreenShareController<T extends Object> {
     if (_stopping case final operation?) return operation;
     final capture = _capture;
     _capture = null;
+    onChanged?.call();
     if (capture == null) return Future<void>.value();
     final stopping = _release(capture);
     final restoring = _serial(() async {
@@ -138,6 +144,7 @@ final class NativeScreenShareController<T extends Object> {
     });
     final completion = Future.wait([stopping, restoring]).then((_) {
       _stopping = null;
+      onChanged?.call();
     });
     return _stopping = completion;
   }

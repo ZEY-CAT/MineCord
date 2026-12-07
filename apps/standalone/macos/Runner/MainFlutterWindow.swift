@@ -13,6 +13,12 @@ class MainFlutterWindow: NSWindow {
       with: flutterViewController.registrar(forPlugin: "MineCordBrowserAuthBridge")
     )
 
+    if #available(macOS 14.0, *) {
+      CallDisplayBridge.register(
+        messenger: flutterViewController.registrar(forPlugin: "MineCordCallDisplayBridge").messenger
+      )
+    }
+
     super.awakeFromNib()
     #if canImport(Sparkle)
     // Wait for AppKit to finish connecting the application menu from MainMenu.xib.
