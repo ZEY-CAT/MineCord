@@ -38,7 +38,7 @@ function availablePort() {
   });
 }
 
-async function startServer(port, ownerUserId = '', developerLoginsPath = '', ringTimeout = '', nitroGrantUsername = '') {
+async function startServer(port, ownerUserId = '', developerLoginsPath = '', ringTimeout = '', nitroGrantUsername = '', questsFilename = '') {
   const origin = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ['server/server.js'], {
     cwd: path.resolve(__dirname, '..'),
@@ -50,6 +50,7 @@ async function startServer(port, ownerUserId = '', developerLoginsPath = '', rin
       APP_URL: origin,
       DATABASE_URL: databaseFile,
       MINECORD_DEV_LOGINS_PATH: developerLoginsPath,
+      MINECORD_QUESTS_FILE: questsFilename,
       APP_OWNER_USER_ID: ownerUserId,
       APP_OWNER_USERNAME: '',
       APP_OWNER_NITRO_USERNAME: nitroGrantUsername,
@@ -183,6 +184,57 @@ async function closeSocket(socket) {
   socket.close();
   await closed;
 }
+
+test('server-verified friendship automatically credits each quest once and marks displayed rewards seen', { timeout: 30000 }, async () => {
+  const questFile = path.join(tempDir, 'automatic-quest-fixture.json');
+  writeFileSync(questFile, JSON.stringify({ quests: [
+    { id: 'make-a-friend', title: 'Make a friend', description: 'Accept a MineCord friendship.', rewardCredits: 35,
+      completion: { type: 'friend-accepted', startsAt: new Date(Date.now() - 1000).toISOString() } },
+    { id: 'outside-game', title: 'Build a castle', description: 'Build a castle in any world.', rewardCredits: 70 }
+  ] }));
+  const running = await startServer(await availablePort(), '', '', '', '', questFile);
+  let a, b;
+  try {
+    const aliceCookie = await createAccount(running.origin, 'quest_alice');
+    const bobCookie = await createAccount(running.origin, 'quest_bob');
+    const headers = { Cookie: aliceCookie, Origin: running.origin, 'Content-Type':'application/json' };
+    const get = async () => (await fetch(running.origin + '/api/quests', { headers })).json();
+    const initial = await get();
+    assert.equal(initial.autoClaims, true);
+    assert.equal(initial.hasNewRewards, false);
+    assert.equal(initial.quests.find(q => q.id === 'outside-game').completionStatus, 'unsupported');
+    a = (await openSocket(running.origin, aliceCookie)).socket;
+    b = (await openSocket(running.origin, bobCookie)).socket;
+    await sendAndWait(a, { type:'friend_request', to:'quest_bob' }, m => m.type === 'friend_status' && m.status === 'pending');
+    assert.equal((await get()).quests.find(q => q.id === 'make-a-friend').claimedReward, undefined);
+    const award = waitFor(a, m => m.type === 'quest_reward' && m.hasNewRewards === true);
+    const peerAward = waitFor(b, m => m.type === 'quest_reward' && m.hasNewRewards === true);
+    b.send(JSON.stringify({ type:'friend_accept', with:'quest_alice' }));
+    await Promise.all([award, peerAward]);
+    const result = await get();
+    assert.equal(result.hasNewRewards, true);
+    const credited = result.quests.find(q => q.id === 'make-a-friend');
+    assert.equal(credited.claimedReward, 35);
+    assert.equal(credited.autoCredited, true);
+    assert.equal(credited.newReward, true);
+    const replay = await fetch(running.origin + '/api/quests/evaluate', { method:'POST', headers });
+    assert.equal(replay.status, 200);
+    assert.deepEqual((await replay.json()).newRewards, []);
+    const acknowledged = await fetch(running.origin + '/api/quests/rewards/seen', {
+      method:'POST', headers, body:JSON.stringify({questIds:['make-a-friend']})
+    });
+    assert.equal(acknowledged.status, 200);
+    assert.equal((await acknowledged.json()).hasNewRewards, false);
+    const after = await get();
+    assert.equal(after.hasNewRewards, false);
+    assert.equal(after.quests.find(q => q.id === 'make-a-friend').claimedReward, 35);
+  } finally {
+    if (a) await closeSocket(a);
+    if (b) await closeSocket(b);
+    await stopServer(running.child);
+    rmSync(questFile, { force: true });
+  }
+});
 
 test('serves the app, download page, and separate developer portal routes', { timeout: 30000 }, async () => {
   const port = await availablePort();
