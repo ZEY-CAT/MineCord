@@ -783,6 +783,22 @@ window.modalPrompt = showPrompt;
 window.modalConfirm = showConfirm;
 
 let chatTransportState = 'offline';
+let chatRetryAttempt = 0;
+let chatRetryWake = null;
+let chatRetryAllowed = false;
+function chatReconnectDelay(attempt) {
+  return Math.min(30000, 1000 * (2 ** Math.min(5, Math.max(0, attempt))));
+}
+function clearChatRetryWake() {
+  if (chatRetryWake !== null) clearTimeout(chatRetryWake);
+  chatRetryWake = null;
+}
+window.addEventListener?.('online', () => {
+  if (chatRetryAllowed && me && ws?.readyState === WebSocket.CLOSED) {
+    clearChatRetryWake();
+    connect({ retry: true });
+  }
+});
 function setChatTransportState(state) {
   chatTransportState = state;
   if (window.renderMineCordOwnPresence) window.renderMineCordOwnPresence();
@@ -807,6 +823,7 @@ function catchUpMineCordChat() {
 }
 function connect({ retry = false } = {}) {
   if (!me || ws?.readyState === WebSocket.CONNECTING || ws?.readyState === WebSocket.OPEN) return;
+  clearChatRetryWake();
   const socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
   const accountId = me.id;
   let catchUpOnReady = retry;
@@ -820,6 +837,8 @@ function connect({ retry = false } = {}) {
       chatComposer.result(message);
       handle(message);
       if (message.type === 'ready') {
+        chatRetryAttempt = 0;
+        chatRetryAllowed = false;
         setChatTransportState('connected');
         if (catchUpOnReady) {
           catchUpOnReady = false;
@@ -839,9 +858,15 @@ function connect({ retry = false } = {}) {
     hideIncomingCall();
     incomingQueue = [];
     for (const peer of callPeers.keys()) closeCallPeer(peer);
-    if (event.code !== 1008) setTimeout(() => {
-      if (ws === socket && me?.id === accountId) connect({ retry: true });
-    }, 3000);
+    chatRetryAllowed = event.code !== 1008;
+    if (chatRetryAllowed && navigator.onLine !== false) {
+      const delay = chatReconnectDelay(chatRetryAttempt);
+      chatRetryAttempt = Math.min(5, chatRetryAttempt + 1);
+      chatRetryWake = setTimeout(() => {
+        chatRetryWake = null;
+        if (ws === socket && me?.id === accountId && navigator.onLine !== false) connect({ retry: true });
+      }, delay);
+    }
   };
 }
 function promptFriendRequests(list){const from=list.shift();if(!from)return;showConfirm('Accept friend request from '+from+'?','Friend Request').then(ok=>{send(ok?{type:'friend_accept',with:from}:{type:'friend_reject',with:from});promptFriendRequests(list)})}
