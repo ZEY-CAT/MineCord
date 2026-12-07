@@ -12,6 +12,8 @@ import 'group_chat_screen.dart';
 import 'ios_test_updates.dart';
 import 'minecord_api.dart';
 import 'minecord_presence.dart';
+import 'minecraft_hub.dart';
+import 'minecraft_hub_screen.dart';
 import 'messaging_privacy.dart';
 import 'messaging_privacy_screen.dart';
 import 'native_call_panel.dart';
@@ -515,6 +517,17 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
             builder: (_) => MessagingPrivacyScreen(
               key: accountKey,
               api: api as MessagingPrivacyApi,
+            ),
+          ),
+        ),
+      );
+    } else if (section == 'minecraft' && api is MinecraftHubApi) {
+      unawaited(
+        navigator.currentState?.push<void>(
+          MaterialPageRoute(
+            builder: (_) => MinecraftHubScreen(
+              key: accountKey,
+              api: api as MinecraftHubApi,
             ),
           ),
         ),
@@ -1119,6 +1132,11 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                         value: 'privacy',
                         child: Text('Messaging privacy'),
                       ),
+                      if (api is MinecraftHubApi)
+                        const PopupMenuItem(
+                          value: 'minecraft',
+                          child: Text('Minecraft accounts & worlds'),
+                        ),
                       if (transport != null)
                         const PopupMenuItem(
                           value: 'presence',

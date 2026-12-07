@@ -1,0 +1,119 @@
+import 'dart:io';
+
+enum MinecraftEdition {
+  java('Java Edition'),
+  bedrock('Bedrock Edition'),
+  eaglercraft('Eaglercraft');
+
+  const MinecraftEdition(this.label);
+  final String label;
+
+  static MinecraftEdition? parse(Object? value) {
+    for (final edition in values) {
+      if (value == edition.name) return edition;
+    }
+    return null;
+  }
+}
+
+String? _label(Object? value, int length) {
+  if (value is! String ||
+      value.trim().isEmpty ||
+      value.length > length ||
+      RegExp(
+        r'[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]',
+      ).hasMatch(value)) {
+    return null;
+  }
+  return value.trim();
+}
+
+String? _serverHost(Object? value) {
+  if (value is! String || value.length > 253) return null;
+  final unwrapped = value.startsWith('[') && value.endsWith(']')
+      ? value.substring(1, value.length - 1)
+      : value;
+  if (!unwrapped.contains('%') && InternetAddress.tryParse(unwrapped) != null) {
+    return unwrapped;
+  }
+  final dns = value.endsWith('.')
+      ? value.substring(0, value.length - 1)
+      : value;
+  final label = RegExp(r'^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$');
+  return dns.split('.').every(label.hasMatch) ? value : null;
+}
+
+final class MinecraftWorld {
+  const MinecraftWorld._(this.edition, this.name, this.address, this.port);
+
+  final MinecraftEdition edition;
+  final String name;
+  final String? address;
+  final int? port;
+
+  static MinecraftWorld? parse(Map<String, dynamic> record) {
+    final edition = MinecraftEdition.parse(record['edition']);
+    final name = _label(record['name'], 128);
+    if (edition == null || name == null) return null;
+    // A shared Eaglercraft URL can contain query secrets or point anywhere.
+    // The native client intentionally does not display, copy or open it.
+    if (edition == MinecraftEdition.eaglercraft) {
+      return MinecraftWorld._(edition, name, null, null);
+    }
+    final address = record['address'];
+    final explicit = record['port'];
+    if (explicit != null &&
+        (explicit is! int || explicit < 1 || explicit > 65535)) {
+      return null;
+    }
+    int? port = explicit as int?;
+    var host = _serverHost(address);
+    // Older entries may store hostname:port directly. Reconcile it with the
+    // separate port instead of copying a malformed or ambiguous endpoint.
+    if (host == null && address is String) {
+      final split = address.split(':');
+      if (split.length == 2 && RegExp(r'^[0-9]{1,5}$').hasMatch(split[1])) {
+        final legacyPort = int.parse(split[1]);
+        if (legacyPort < 1 ||
+            legacyPort > 65535 ||
+            (port != null && port != legacyPort))
+          return null;
+        port = legacyPort;
+        host = _serverHost(split[0]);
+      }
+    }
+    return host == null ? null : MinecraftWorld._(edition, name, host, port);
+  }
+
+  String? get javaDirectConnect {
+    final host = address;
+    if (edition != MinecraftEdition.java || host == null) return null;
+    final formatted = host.contains(':') ? '[$host]' : host;
+    return port == null ? formatted : '$formatted:$port';
+  }
+}
+
+final class MinecraftLinkedAccount {
+  const MinecraftLinkedAccount._(this.edition, this.username, this.verified);
+
+  final MinecraftEdition edition;
+  final String username;
+  final bool verified;
+
+  static MinecraftLinkedAccount? parse(Map<String, dynamic> record) {
+    final edition = MinecraftEdition.parse(record['edition']);
+    final username = _label(record['username'], 64);
+    if (edition == null || username == null) return null;
+    // Trust only the explicit server-provided result, never raw metadata.
+    return MinecraftLinkedAccount._(
+      edition,
+      username,
+      edition != MinecraftEdition.eaglercraft && record['verified'] == true,
+    );
+  }
+}
+
+abstract interface class MinecraftHubApi {
+  Future<List<MinecraftWorld>> fetchMinecraftWorlds();
+  Future<List<MinecraftLinkedAccount>> fetchMinecraftAccounts();
+}

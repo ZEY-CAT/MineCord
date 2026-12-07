@@ -5,6 +5,7 @@ import 'dart:io';
 import 'group_chat.dart';
 import 'messaging_privacy.dart';
 import 'minecord_presence.dart';
+import 'minecraft_hub.dart';
 import 'native_calls.dart';
 import 'native_oauth.dart';
 
@@ -43,6 +44,7 @@ final class MineCordException implements Exception {
 final class HttpMineCordApi
     implements
         MineCordApi,
+        MinecraftHubApi,
         MessagingPrivacyApi,
         NativeCallTransport,
         NativeGroupCallTransport {
@@ -162,6 +164,7 @@ final class HttpMineCordApi
     String path, {
     MineCordRecord? body,
     bool acceptSession = false,
+    bool optionalEndpoint = false,
   }) async {
     final uri = _origin.replace(path: path);
     HttpClientRequest? activeRequest;
@@ -185,6 +188,12 @@ final class HttpMineCordApi
       if (response.statusCode >= 300 && response.statusCode < 400) {
         await response.drain<void>();
         throw _protocol;
+      }
+      if (optionalEndpoint &&
+          (response.statusCode == HttpStatus.notFound ||
+              response.statusCode == HttpStatus.notImplemented)) {
+        await response.drain<void>();
+        return (response.statusCode, <String, dynamic>{});
       }
       // These endpoints return only small envelopes, not chat history.
       const limit = 256 * 1024;
@@ -378,6 +387,50 @@ final class HttpMineCordApi
       return _request(method, path, body: body);
     }),
   );
+
+  @override
+  Future<List<MinecraftWorld>> fetchMinecraftWorlds() => _readMinecraft(
+    '/api/games/worlds/discover',
+    'worlds',
+    MinecraftWorld.parse,
+  );
+
+  @override
+  Future<List<MinecraftLinkedAccount>> fetchMinecraftAccounts() =>
+      _readMinecraft(
+        '/api/games/accounts',
+        'accounts',
+        MinecraftLinkedAccount.parse,
+      );
+
+  Future<List<T>> _readMinecraft<T extends Object>(
+    String path,
+    String key,
+    T? Function(MineCordRecord) parse,
+  ) => _enqueue(() async {
+    if (_sessionCookie == null) throw _signedOut;
+    final (status, response) = await _request(
+      'GET',
+      path,
+      optionalEndpoint: true,
+    );
+    if (status == HttpStatus.notFound || status == HttpStatus.notImplemented) {
+      throw const MineCordException(
+        'This MineCord server does not support this feature yet.',
+      );
+    }
+    if (status == HttpStatus.unauthorized || status == HttpStatus.forbidden) {
+      throw const MineCordException('Sign in again to view this section.');
+    }
+    if (status != HttpStatus.ok) {
+      throw const MineCordException(
+        'This Minecraft section could not be loaded. Try refreshing.',
+      );
+    }
+    return List<T>.unmodifiable(
+      _records(response[key]).map(parse).whereType<T>(),
+    );
+  });
 
   Future<MineCordRecord> fetchCompanion() => _companion('GET');
 
