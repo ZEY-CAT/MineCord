@@ -8,6 +8,7 @@ import 'minecord_presence.dart';
 import 'minecraft_hub.dart';
 import 'native_calls.dart';
 import 'native_oauth.dart';
+import 'native_quests.dart';
 
 typedef MineCordRecord = Map<String, dynamic>;
 
@@ -385,6 +386,13 @@ final class HttpMineCordApi
     (method, path, {body}) => _enqueue(() {
       if (_sessionCookie == null) throw _signedOut;
       return _request(method, path, body: body);
+    }),
+  );
+
+  NativeQuests get quests => NativeQuests(
+    load: () => _enqueue(() {
+      if (_sessionCookie == null) throw _signedOut;
+      return _request('GET', '/api/quests', optionalEndpoint: true);
     }),
   );
 

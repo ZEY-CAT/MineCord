@@ -20,6 +20,7 @@ import 'native_call_panel.dart';
 import 'native_call_webrtc.dart';
 import 'native_calls.dart';
 import 'native_oauth.dart';
+import 'native_quests_screen.dart';
 import 'notifications.dart';
 import 'pet_screen.dart';
 import 'windows_game_sharing.dart';
@@ -529,6 +530,15 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
               key: accountKey,
               api: api as MinecraftHubApi,
             ),
+          ),
+        ),
+      );
+    } else if (section == 'quests' && transport != null) {
+      final quests = transport!.quests;
+      unawaited(
+        navigator.currentState?.push<void>(
+          MaterialPageRoute(
+            builder: (_) => NativeQuestsScreen(key: accountKey, quests: quests),
           ),
         ),
       );
@@ -1136,6 +1146,11 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                         const PopupMenuItem(
                           value: 'minecraft',
                           child: Text('Minecraft accounts & worlds'),
+                        ),
+                      if (transport != null)
+                        const PopupMenuItem(
+                          value: 'quests',
+                          child: Text('Quests'),
                         ),
                       if (transport != null)
                         const PopupMenuItem(

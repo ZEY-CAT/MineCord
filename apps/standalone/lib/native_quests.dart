@@ -11,7 +11,7 @@ final class NativeQuests {
     if (status == 401 || status == 403) {
       throw const NativeQuestError('Sign in again to view your quests.');
     }
-    if (status == 404 || status == 503) {
+    if (status == 404 || status == 501 || status == 503) {
       throw const NativeQuestError('Quests are unavailable on this server.');
     }
     if (status != 200) {
