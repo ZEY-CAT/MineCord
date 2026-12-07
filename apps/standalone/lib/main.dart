@@ -28,6 +28,7 @@ import 'notifications.dart';
 import 'pet_screen.dart';
 import 'performance_policy.dart';
 import 'performance_settings.dart';
+import 'windows_desktop_settings.dart';
 import 'windows_game_sharing.dart';
 
 void main() => runApp(MineCordApp(api: HttpMineCordApi()));
@@ -603,6 +604,14 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     );
     if (section == 'performance') {
       unawaited(_choosePerformanceMode());
+    } else if (section == 'windows-desktop' &&
+        !kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.windows) {
+      unawaited(
+        navigator.currentState?.push<void>(
+          MaterialPageRoute(builder: (_) => const WindowsDesktopSettings()),
+        ),
+      );
     } else if (section == 'game-detection') {
       unawaited(toggleWindowsGameSharing());
     } else if (section == 'message-alerts') {
@@ -1339,6 +1348,12 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                         value: 'performance',
                         child: Text('Performance'),
                       ),
+                      if (!kIsWeb &&
+                          defaultTargetPlatform == TargetPlatform.windows)
+                        const PopupMenuItem(
+                          value: 'windows-desktop',
+                          child: Text('Windows desktop'),
+                        ),
                       if (gameSharing case final detector?)
                         PopupMenuItem(
                           value: 'game-detection',

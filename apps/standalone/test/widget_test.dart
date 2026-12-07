@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minecord_standalone/main.dart';
+import 'package:minecord_standalone/messaging_privacy.dart';
 import 'package:minecord_standalone/minecord_api.dart';
 
 class FixtureApi implements MineCordApi {
@@ -67,6 +69,20 @@ class FixtureApi implements MineCordApi {
   void close() {}
 }
 
+class _SettingsFixtureApi extends FixtureApi implements MessagingPrivacyApi {
+  @override
+  Future<MessagingPrivacy> fetchMessagingPrivacy() async =>
+      const MessagingPrivacy(
+        disableNonFriendDMs: false,
+        disableIncomingFriendRequests: false,
+      );
+
+  @override
+  Future<MessagingPrivacy> updateMessagingPrivacy(
+    MessagingPrivacyPatch patch,
+  ) => throw UnimplementedError();
+}
+
 Future<void> signIn(WidgetTester tester, FixtureApi api) async {
   await tester.pumpWidget(MineCordApp(api: api));
   await tester.enterText(find.byType(TextField).at(0), 'tester');
@@ -76,6 +92,34 @@ Future<void> signIn(WidgetTester tester, FixtureApi api) async {
 }
 
 void main() {
+  testWidgets(
+    'opens native Windows desktop controls from Settings',
+    (tester) async {
+      const channel = MethodChannel('net.minecord/desktop-companion');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'getState');
+        return {
+          'closeToTray': true,
+          'visible': true,
+          'clickThrough': false,
+          'animationPaused': false,
+        };
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await signIn(tester, _SettingsFixtureApi());
+      await tester.tap(find.byTooltip('Account settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Windows desktop'));
+      await tester.pumpAndSettle();
+      final control = tester.widget<SwitchListTile>(
+        find.widgetWithText(SwitchListTile, 'Close window to tray'),
+      );
+      expect(control.value, true);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.windows}),
+  );
+
   testWidgets(
     'navigation reuses root theme objects without changing settings',
     (tester) async {

@@ -46,3 +46,13 @@ history, and confirmed vs. unconfirmed sends. Transport tests use temporary
 loopback-only fixture servers and no real credentials. The production build
 does not let the user select a different login origin. The real Node backend
 can be started with an isolated test database to test end-to-end flows.
+
+### Windows tray and floating desktop pet
+
+Open **Account settings → Windows desktop** to change **Close window to tray**,
+show or hide the floating pet, pass clicks through it, or pause its animation.
+You can also change these controls from the Windows notification-area icon.
+Close-to-tray stays on for this Windows user until turned off, and MineCord only
+hides when Windows confirms that its tray icon is available. Choose **Quit** from
+the tray menu to close the process and its floating pet. The in-app Companion Pets
+screen still controls your account's separate in-app companion.

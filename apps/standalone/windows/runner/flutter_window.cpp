@@ -67,10 +67,70 @@ bool FlutterWindow::OnCreate() {
   flutter_controller_->ForceRedraw();
   system_tray_.Initialize(GetHandle(), &companion_);
 
+  desktop_companion_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "net.minecord/desktop-companion",
+          &flutter::StandardMethodCodec::GetInstance());
+  desktop_companion_channel_->SetMethodCallHandler(
+      [this](const auto& call, auto result) {
+        const auto& method = call.method_name();
+        if (method != "getState") {
+          if (method != "setCloseToTray" && method != "setVisible" &&
+              method != "setClickThrough" && method != "setAnimationPaused") {
+            result->NotImplemented();
+            return;
+          }
+          const auto* enabled = call.arguments()
+                                    ? std::get_if<bool>(call.arguments())
+                                    : nullptr;
+          if (!enabled) {
+            result->Error("invalid_setting", "Expected a boolean value.");
+            return;
+          }
+          if (method == "setCloseToTray") {
+            if (!system_tray_.SetCloseToTray(*enabled)) {
+              result->Error("tray_unavailable",
+                            "Windows could not change this tray setting.");
+              return;
+            }
+          } else if (method == "setVisible") {
+            if (*enabled) {
+              if (!companion_.visible() && !companion_.Show(GetHandle())) {
+                result->Error("pet_unavailable",
+                              "Windows could not open the floating pet.");
+                return;
+              }
+            } else {
+              companion_.Hide();
+            }
+          } else if (method == "setClickThrough") {
+            companion_.SetClickThrough(*enabled);
+            if (companion_.click_through() != *enabled) {
+              result->Error("pet_unavailable",
+                            "Windows could not change floating pet input.");
+              return;
+            }
+          } else if (method == "setAnimationPaused") {
+            companion_.SetAnimationPaused(*enabled);
+          }
+        }
+        using Value = flutter::EncodableValue;
+        result->Success(Value(flutter::EncodableMap{
+            {Value("closeToTray"), Value(system_tray_.close_to_tray())},
+            {Value("visible"), Value(companion_.visible())},
+            {Value("clickThrough"), Value(companion_.click_through())},
+            {Value("animationPaused"), Value(companion_.animation_paused())},
+        }));
+      });
+
   return true;
 }
 
 void FlutterWindow::OnDestroy() {
+  if (desktop_companion_channel_) {
+    desktop_companion_channel_->SetMethodCallHandler(nullptr);
+    desktop_companion_channel_.reset();
+  }
   if (performance_channel_) {
     performance_channel_->SetMethodCallHandler(nullptr);
     performance_channel_.reset();

@@ -34,6 +34,8 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<browser_auth::BrowserAuth> browser_auth_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       performance_channel_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      desktop_companion_channel_;
 
   // The project to run.
   flutter::DartProject project_;

@@ -22,6 +22,9 @@ class SystemTray final {
   // Returns true only when close-to-tray is enabled and Windows has
   // confirmed that a usable icon is present. Callers should close otherwise.
   bool HideOnClose();
+  bool close_to_tray() const { return close_to_tray_; }
+  // Settings and the notification-area menu share this stored preference.
+  bool SetCloseToTray(bool enabled);
 
  private:
   bool AddIcon();

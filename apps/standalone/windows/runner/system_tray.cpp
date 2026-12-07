@@ -143,15 +143,21 @@ void SystemTray::ShowWindowFromTray() const {
   SetForegroundWindow(window_);
 }
 
+bool SystemTray::SetCloseToTray(bool enabled) {
+  if (close_to_tray_ == enabled) return true;
+  // Do not promise a recoverable background window without a usable icon.
+  if (enabled && !ConfirmIcon()) return false;
+  if (!SaveCloseToTray(enabled)) return false;
+  close_to_tray_ = enabled;
+  return true;
+}
+
 void SystemTray::ToggleCloseToTray() {
-  const bool next = !close_to_tray_;
-  if (!SaveCloseToTray(next)) {
+  if (!SetCloseToTray(!close_to_tray_)) {
     MessageBoxW(window_,
-                L"Windows could not save this preference. It was not changed.",
+                L"Windows could not change this tray setting.",
                 L"MineCord", MB_OK | MB_ICONWARNING);
-    return;
   }
-  close_to_tray_ = next;
 }
 
 void SystemTray::OpenMenu(POINT point) {
