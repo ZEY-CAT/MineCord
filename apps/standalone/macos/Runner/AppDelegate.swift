@@ -85,6 +85,10 @@ final class MineCordBrowserAuthBridge: NSObject, FlutterPlugin {
   }
 
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    if call.method == "openWebApp" {
+      result(NSWorkspace.shared.open(URL(string: "https://minecord-8vg2.onrender.com/app")!))
+      return
+    }
     guard call.method == "open" else {
       result(FlutterMethodNotImplemented)
       return

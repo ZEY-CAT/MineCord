@@ -24,3 +24,12 @@ source. Linux capture requires separate Wayland/X11 consent and capture
 termination verification. For screen sharing use MineCord's `/app` in a
 supported desktop browser, where a video call has a Share screen control
 that opens the browser's source picker.
+
+During an admitted desktop native video call, **Screen sharing options**
+explains how to leave the installed call and start a new video call in a
+desktop browser. Windows and macOS offer **Open web app** and **Copy link**;
+Linux offers **Copy link**. Both actions target the canonical
+`https://minecord-8vg2.onrender.com/app` URL with no auth token, query, or
+call identifier. Opening or copying the link does not hang up, transfer,
+or rejoin the native call. Screen capture is initiated separately using
+**Share screen** in the browser, and the browser asks what to share.

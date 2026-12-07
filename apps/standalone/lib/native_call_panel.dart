@@ -1,8 +1,110 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import 'native_call_webrtc.dart';
 import 'native_calls.dart';
+
+const _webAppUrl = 'https://minecord-8vg2.onrender.com/app';
+const _browserBridge = MethodChannel('net.minecord/browser-auth');
+
+bool get _desktop =>
+    !kIsWeb &&
+    const {
+      TargetPlatform.windows,
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }.contains(defaultTargetPlatform);
+
+bool get _desktopBrowserOpener => const {
+  TargetPlatform.windows,
+  TargetPlatform.macOS,
+}.contains(defaultTargetPlatform);
+
+class _ScreenShareHelp extends StatefulWidget {
+  const _ScreenShareHelp();
+
+  @override
+  State<_ScreenShareHelp> createState() => _ScreenShareHelpState();
+}
+
+class _ScreenShareHelpState extends State<_ScreenShareHelp> {
+  bool busy = false;
+  String? status;
+
+  Future<void> _act({required bool open}) async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      status = null;
+    });
+    String message;
+    try {
+      if (open) {
+        final opened = await _browserBridge.invokeMethod<bool>('openWebApp');
+        message = opened == true
+            ? 'MineCord opened in your browser.'
+            : 'Could not open a browser. Copy the link instead.';
+      } else {
+        await Clipboard.setData(const ClipboardData(text: _webAppUrl));
+        message = 'Link copied.';
+      }
+    } on PlatformException {
+      message = open
+          ? 'Could not open a browser. Copy the link instead.'
+          : 'Could not copy the link. You can select it above.';
+    } on MissingPluginException {
+      message = open
+          ? 'Could not open a browser. Copy the link instead.'
+          : 'Could not copy the link. You can select it above.';
+    }
+    if (!mounted) return;
+    setState(() {
+      busy = false;
+      status = message;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Share your screen in a browser'),
+    scrollable: true,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'The installed app cannot share your screen. To move this call, '
+          'ask everyone to switch, leave the installed call, then sign in '
+          'and start a new video call at MineCord in a desktop browser. '
+          'Choose Share screen there and pick what to share.',
+        ),
+        const SizedBox(height: 12),
+        const SelectableText(_webAppUrl),
+        if (status case final message?) ...[
+          const SizedBox(height: 12),
+          Semantics(liveRegion: true, child: Text(message)),
+        ],
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text('Close'),
+      ),
+      TextButton(
+        onPressed: busy ? null : () => _act(open: false),
+        child: const Text('Copy link'),
+      ),
+      if (_desktopBrowserOpener)
+        TextButton(
+          onPressed: busy ? null : () => _act(open: true),
+          child: const Text('Open web app'),
+        ),
+    ],
+  );
+}
 
 class NativeCallPanel extends StatelessWidget {
   const NativeCallPanel({super.key, required this.calls});
@@ -70,7 +172,12 @@ class NativeCallPanel extends StatelessWidget {
                       ],
                     ),
                   ),
-                if (active.group && active.kind == NativeCallMedia.video)
+                if (active.group &&
+                    active.kind == NativeCallMedia.video &&
+                    (active.groupPeers.isNotEmpty ||
+                        (active.camera &&
+                            capture is WebRtcGroupCapture &&
+                            capture.localVideo != null)))
                   SizedBox(
                     height: 96,
                     child: ListView(
@@ -135,6 +242,18 @@ class NativeCallPanel extends StatelessWidget {
                         icon: Icon(
                           active.camera ? Icons.videocam : Icons.videocam_off,
                         ),
+                      ),
+                    if (_desktop &&
+                        !incoming &&
+                        active.admitted &&
+                        active.kind == NativeCallMedia.video)
+                      IconButton(
+                        onPressed: () => showDialog<void>(
+                          context: context,
+                          builder: (_) => const _ScreenShareHelp(),
+                        ),
+                        tooltip: 'Screen sharing options',
+                        icon: const Icon(Icons.screen_share_outlined),
                       ),
                     TextButton(
                       onPressed: calls.end,

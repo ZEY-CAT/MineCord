@@ -127,6 +127,11 @@ BrowserAuth::BrowserAuth(flutter::BinaryMessenger* messenger, HWND owner)
       [this](const auto& call, std::unique_ptr<flutter::MethodResult<Value>> result) {
         if (call.method_name() == "isReady") {
           result->Success(Value(IsRegisteredForThisExecutable()));
+        } else if (call.method_name() == "openWebApp") {
+          const auto opened = reinterpret_cast<INT_PTR>(ShellExecuteW(
+              owner_, L"open", L"https://minecord-8vg2.onrender.com/app",
+              nullptr, nullptr, SW_SHOWNORMAL));
+          result->Success(Value(opened > 32));
         } else if (call.method_name() == "open") {
           const auto* url = call.arguments()
                                 ? std::get_if<std::string>(call.arguments())
