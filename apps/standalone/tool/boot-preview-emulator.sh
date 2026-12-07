@@ -14,8 +14,16 @@ fi
 
 export ANDROID_AVD_HOME="$RUNNER_TEMP/minecord-android-avd"
 mkdir -p "$ANDROID_AVD_HOME"
-sdkmanager --install emulator platform-tools "$image"
-printf 'no\n' | avdmanager create avd --name minecord_ci --package "$image"
+tools_bin=
+for bin in "$ANDROID_HOME/cmdline-tools/latest/bin" "$ANDROID_HOME"/cmdline-tools/*/bin; do
+  if [[ -x "$bin/sdkmanager" && -x "$bin/avdmanager" ]]; then
+    tools_bin=$bin
+    break
+  fi
+done
+[[ -n "$tools_bin" ]] || { echo 'Android SDK command-line tools are missing from ANDROID_HOME' >&2; exit 1; }
+"$tools_bin/sdkmanager" --install emulator platform-tools "$image"
+printf 'no\n' | "$tools_bin/avdmanager" create avd --name minecord_ci --package "$image"
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 
 log="$RUNNER_TEMP/minecord-emulator.log"
