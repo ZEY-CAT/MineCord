@@ -4,13 +4,18 @@ From the standalone client's notification-area icon, choose **Show desktop
 pet** to display a local animated tabby. Choose the same item again to hide
 it. With click-through off, drag the cat itself to move it. **Desktop pet
 click-through** lets pointer input reach the app below; use the tray to turn
-click-through back off. The pet does not activate a window or use a browser.
+click-through back off. Use **Pause desktop pet animation** to stop the idle
+animation without turning off dragging or click-through. It applies for the
+current app session and can be set before showing the pet. The pet does not
+activate a window or use a browser.
 
 This is a session-only native preview. The in-app pet's account, species,
 name, accessories, notifications, and settings are not shared with this
 overlay. It does not roam, sit on window edges, track games, start with
 Windows, or persist its position. It draws only while visible, with infrequent
-idle animation and a brief drag timer only while explicitly moving it.
+idle animation and a brief drag timer only while explicitly moving it. The
+pet window is independent of the main window, so minimizing or hiding the
+app does not hide or recreate the pet. Quitting closes both automatically.
 Multi-monitor sizing and placement must be tested on a real Windows desktop
 before promoting the feature beyond preview.
 
@@ -31,7 +36,8 @@ sign-in or existing install is needed.
    via the tray and confirm dragging works again.
 4. Drag between two monitors at different scales, including a monitor to
    the left of the primary monitor. Check the cat remains sharp, changes size
-   appropriately, and stays inside the selected monitor's work area. Remove
+   without moving away from the original grab point, and stays within the
+   selected monitor's work area. Remove
    a secondary virtual display or change its work area and confirm recovery.
 5. Minimize the main window and test close-to-tray with the pet shown.
    Confirm the menu can hide/show the cat while the main window is absent,
@@ -39,6 +45,19 @@ sign-in or existing install is needed.
    If Explorer loses the tray icon and the icon cannot be restored, the app
    should not leave a stranded click-through overlay on the desktop.
 6. Observe CPU and GDI object counts with the overlay hidden, shown, dragged,
-   and repeatedly toggled. The idle animation should not run when hidden;
-   the drag timer should not run after releasing the mouse. Test once on an
-   older low-power Windows PC before making any performance claim.
+   paused, and repeatedly toggled. The idle animation should not run when
+   hidden or paused; the drag timer should not run after releasing the mouse. Test once on an
+   older low-power Windows PC before making any performance claim. Pause the
+   animation using the tray; drag or enable click-through while it is paused.
+   Toggle pause off and confirm idle animation resumes.
+
+## Portable geometry test
+
+From the repository root:
+
+    c++ -std=c++17 -Wall -Wextra -Werror apps/standalone/windows/tests/desktop_pet_placement_test.cpp -o /tmp/minecord-pet-placement
+    /tmp/minecord-pet-placement
+
+This exercises negative monitor coordinates, restored work-area clamping,
+DPI scaling, and stable physical grab offsets. It does not replace the
+Explorer, cross-monitor, or background-window checks above.

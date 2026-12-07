@@ -4,10 +4,6 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
-namespace {
-constexpr UINT kRestorePetAfterMinimize = WM_APP + 0x82;
-}  // namespace
-
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
@@ -73,13 +69,10 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     return 0;
   }
 
-  if (message == kRestorePetAfterMinimize) {
-    companion_.RestoreAfterOwnerChange();
-    return 0;
-  }
-  if (message == WM_SIZE && wparam == SIZE_MINIMIZED && companion_.visible()) {
-    // Windows may hide owned popups when the owner minimizes.
-    PostMessageW(hwnd, kRestorePetAfterMinimize, 0, 0);
+  if (message == WM_ENDSESSION && wparam != FALSE) {
+    // No independent popup, timer or tray icon should outlive session exit.
+    system_tray_.Shutdown();
+    companion_.Shutdown();
   }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {

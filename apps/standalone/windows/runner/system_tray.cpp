@@ -14,6 +14,7 @@ constexpr UINT kCloseToTrayCommand = 2;
 constexpr UINT kQuitCommand = 3;
 constexpr UINT kPetCommand = 4;
 constexpr UINT kPetClickThroughCommand = 5;
+constexpr UINT kPetPauseCommand = 6;
 constexpr wchar_t kPreferenceKey[] = L"Software\\MineCord\\Standalone\\Preferences";
 constexpr wchar_t kPreferenceName[] = L"CloseToTray";
 
@@ -130,7 +131,6 @@ bool SystemTray::HideOnClose() {
     return false;
   }
   ShowWindow(window_, SW_HIDE);
-  if (companion_) companion_->RestoreAfterOwnerChange();
   return true;
 }
 
@@ -168,13 +168,17 @@ void SystemTray::OpenMenu(POINT point) {
                                ? MF_STRING | MF_GRAYED
                                : companion_->click_through()
                                      ? MF_STRING | MF_CHECKED : MF_STRING;
+  const UINT pause_flags = companion_ && companion_->animation_paused()
+                               ? MF_STRING | MF_CHECKED : MF_STRING;
   const bool complete =
       AppendMenuW(menu, MF_STRING, kShowCommand, L"Show MineCord") &&
       AppendMenuW(menu, flags, kCloseToTrayCommand, L"Close window to tray") &&
       (!companion_ ||
        (AppendMenuW(menu, pet_flags, kPetCommand, L"Show desktop pet") &&
         AppendMenuW(menu, click_flags, kPetClickThroughCommand,
-                    L"Desktop pet click-through"))) &&
+                    L"Desktop pet click-through") &&
+        AppendMenuW(menu, pause_flags, kPetPauseCommand,
+                    L"Pause desktop pet animation"))) &&
       AppendMenuW(menu, MF_SEPARATOR, 0, nullptr) &&
       AppendMenuW(menu, MF_STRING, kQuitCommand, L"Quit MineCord");
   if (!complete) {
@@ -209,6 +213,11 @@ void SystemTray::OpenMenu(POINT point) {
       break;
     case kPetClickThroughCommand:
       if (companion_) companion_->SetClickThrough(!companion_->click_through());
+      break;
+    case kPetPauseCommand:
+      if (companion_) {
+        companion_->SetAnimationPaused(!companion_->animation_paused());
+      }
       break;
     case kQuitCommand:
       quitting_ = true;  // Bypass close-to-tray for this explicit request.

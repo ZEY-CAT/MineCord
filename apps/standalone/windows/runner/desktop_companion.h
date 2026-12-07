@@ -15,10 +15,11 @@ class DesktopCompanion final {
   void Hide();
   void Shutdown();
   void SetClickThrough(bool enabled);
-  void RestoreAfterOwnerChange();
+  void SetAnimationPaused(bool paused);
 
   bool visible() const { return visible_; }
   bool click_through() const { return click_through_; }
+  bool animation_paused() const { return animation_paused_; }
 
  private:
   static LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wparam,
@@ -30,6 +31,7 @@ class DesktopCompanion final {
   bool Draw();
   void StopDrag();
   void ClampToMonitor(POINT proposed, POINT monitor_hint);
+  void ClampToCursor(POINT cursor);
   POINT StartingPosition() const;
 
   HWND window_ = nullptr;
@@ -40,6 +42,9 @@ class DesktopCompanion final {
   bool positioned_ = false;
   bool click_through_ = false;
   bool dragging_ = false;
+  bool animation_paused_ = false;
+  int scale_ = 4;
+  int drag_start_scale_ = 4;
   unsigned int frame_ = 0;
 };
 

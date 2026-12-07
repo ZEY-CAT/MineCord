@@ -30,7 +30,8 @@ needed. CI compilation does not replace this interactive test.
 4. With close-to-tray checked, use a disposable VM to restart Windows Explorer
    while MineCord is hidden. Verify an icon reappears or MineCord opens instead
    of becoming stuck hidden. After the taskbar is back, test **Show MineCord**
-   and **Quit MineCord** again.
+   and **Quit MineCord** again. Repeat with a visible click-through pet;
+   it may only stay open if the new tray icon is available.
 5. In the disposable VM, repeat a close with Explorer unavailable: the app
    should not hide without a working tray icon. Do not stop Explorer on
    anyone's everyday PC for this test.
