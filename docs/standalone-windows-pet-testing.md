@@ -15,7 +15,9 @@ overlay. It does not roam, sit on window edges, track games, start with
 Windows, or persist its position. It draws only while visible, with infrequent
 idle animation and a brief drag timer only while explicitly moving it. The
 pet window is independent of the main window, so minimizing or hiding the
-app does not hide or recreate the pet. Quitting closes both automatically.
+app does not hide or recreate the pet. Explicitly hiding the pet releases
+its native window and compositor surface and retains position, click-through,
+and pause choices for the current session. Quitting closes both windows.
 Multi-monitor sizing and placement must be tested on a real Windows desktop
 before promoting the feature beyond preview.
 
@@ -61,3 +63,21 @@ From the repository root:
 This exercises negative monitor coordinates, restored work-area clamping,
 DPI scaling, and stable physical grab offsets. It does not replace the
 Explorer, cross-monitor, or background-window checks above.
+
+## Deterministic idle and render work fixture
+
+    c++ -std=c++17 -Wall -Wextra -Werror apps/standalone/windows/tests/desktop_pet_idle_work_test.cpp -o /tmp/minecord-pet-idle
+    /tmp/minecord-pet-idle
+
+Over 40.5 seconds of the same nominal animation, the old timer fires 90
+times and the new scheduler fires 40 times, at the same 40 pose changes.
+The raster test compares every frame pixel-for-pixel at integer scales 3–10.
+At 100% DPI its nine-frame fixture counts 329,280 pixel writes before and
+173,796 after, including the 4,256-byte temporary logical canvas per draw.
+The fixture is not a whole-process CPU, RAM, GPU, or battery measurement.
+
+On an older real Windows device, compare private working set, idle CPU,
+window/GDI object count, and visible responsiveness for: app open/no pet,
+app hidden to tray/no pet, pet visible, pet paused, then pet hidden again.
+Confirm that chat delivery, tray restore, mixed-DPI drag, and quit work under
+each mode; in particular, showing the pet again should preserve its settings.

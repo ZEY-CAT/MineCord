@@ -29,6 +29,8 @@ class DesktopCompanion final {
 
   bool EnsureWindow(HWND owner);
   bool Draw();
+  void ArmIdleTimer(bool reported_shown = false);
+  void StopIdleTimer();
   void StopDrag();
   void ClampToMonitor(POINT proposed, POINT monitor_hint);
   void ClampToCursor(POINT cursor);
@@ -46,6 +48,7 @@ class DesktopCompanion final {
   int scale_ = 4;
   int drag_start_scale_ = 4;
   unsigned int frame_ = 0;
+  ULONGLONG idle_due_ = 0;
 };
 
 #endif  // RUNNER_DESKTOP_COMPANION_H_

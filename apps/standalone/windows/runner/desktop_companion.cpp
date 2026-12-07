@@ -1,8 +1,9 @@
 #include "desktop_companion.h"
 
+#include "desktop_pet_animation.h"
 #include "desktop_pet_placement.h"
+#include "desktop_pet_raster.h"
 
-#include <algorithm>
 #include <cstdint>
 
 namespace {
@@ -15,14 +16,6 @@ using desktop_pet_placement::kRows;
 constexpr int kMargin = 12;
 constexpr DWORD kStyle = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
 
-constexpr std::uint32_t Color(std::uint8_t r, std::uint8_t g, std::uint8_t b,
-                              std::uint8_t a = 255) {
-  return (static_cast<std::uint32_t>(a) << 24) |
-         (static_cast<std::uint32_t>(r) * a / 255 << 16) |
-         (static_cast<std::uint32_t>(g) * a / 255 << 8) |
-         (static_cast<std::uint32_t>(b) * a / 255);
-}
-
 RECT MonitorWorkArea(POINT hint) {
   MONITORINFO monitor{};
   monitor.cbSize = sizeof(monitor);
@@ -33,97 +26,6 @@ RECT MonitorWorkArea(POINT hint) {
   RECT area{};
   if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0)) return area;
   return {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
-}
-
-class PixelArt {
- public:
-  PixelArt(std::uint32_t* pixels, int scale)
-      : pixels_(pixels), scale_(scale), width_(kColumns * scale) {}
-
-  void Rect(int x, int y, int w, int h, std::uint32_t color) {
-    const int left = std::max(0, x);
-    const int right = std::min(x + w, kColumns);
-    const int top = std::max(0, y);
-    const int bottom = std::min(y + h, kRows);
-    if (left >= right || top >= bottom) return;
-    for (int row = top * scale_; row < bottom * scale_; ++row) {
-      auto* scan = pixels_ + row * width_;
-      std::fill(scan + left * scale_, scan + right * scale_, color);
-    }
-  }
-
-  void Ellipse(int x, int y, int rx, int ry, std::uint32_t color) {
-    for (int dy = -ry; dy <= ry; ++dy) {
-      for (int dx = -rx; dx <= rx; ++dx) {
-        if (dx * dx * ry * ry + dy * dy * rx * rx <= rx * rx * ry * ry) {
-          Rect(x + dx, y + dy, 1, 1, color);
-        }
-      }
-    }
-  }
-
- private:
-  std::uint32_t* pixels_;
-  int scale_;
-  int width_;
-};
-
-void DrawTabby(PixelArt& art, unsigned int frame) {
-  constexpr auto outline = Color(46, 38, 41);
-  constexpr auto fur = Color(156, 130, 109);
-  constexpr auto light = Color(198, 170, 145);
-  constexpr auto stripe = Color(91, 73, 65);
-  constexpr auto chin = Color(227, 205, 177);
-  constexpr auto ear = Color(193, 127, 125);
-  constexpr auto iris = Color(148, 182, 112);
-  constexpr auto highlight = Color(247, 245, 224);
-  const int tail_y = frame == 3 || frame == 4 ? 13 : 15;
-  art.Ellipse(18, 25, 16, 2, Color(10, 12, 13, 65));
-  art.Ellipse(29, 22, 6, 3, outline);
-  art.Rect(31, tail_y + 1, 5, 9 - (tail_y - 13), outline);
-  art.Ellipse(33, tail_y, 2, 2, outline);
-  art.Rect(32, tail_y + 1, 3, 7 - (tail_y - 13), stripe);
-  art.Rect(32, tail_y + 2, 3, 2, fur);
-  art.Ellipse(24, 19, 9, 5, outline);
-  art.Ellipse(24, 19, 8, 4, fur);
-  art.Rect(21, 20, 3, 4, stripe);
-  art.Rect(26, 16, 2, 5, stripe);
-  art.Rect(30, 18, 2, 3, stripe);
-  art.Ellipse(24, 23, 4, 2, outline);
-  art.Rect(21, 22, 7, 2, light);
-  art.Ellipse(11, 23, 4, 2, outline);
-  art.Rect(8, 22, 7, 2, light);
-  art.Ellipse(14, 15, 10, 8, outline);
-  art.Ellipse(14, 15, 9, 7, fur);
-  // Square-pixel ears, the tabby forehead and cheek markings, then muzzle.
-  art.Rect(5, 4, 4, 7, outline);
-  art.Rect(6, 5, 4, 5, fur);
-  art.Rect(6, 6, 2, 3, ear);
-  art.Rect(19, 4, 4, 7, outline);
-  art.Rect(18, 5, 4, 5, fur);
-  art.Rect(20, 6, 2, 3, ear);
-  art.Rect(11, 9, 2, 3, stripe);
-  art.Rect(15, 9, 2, 3, stripe);
-  art.Rect(13, 10, 2, 3, stripe);
-  art.Rect(5, 15, 3, 2, stripe);
-  art.Rect(20, 15, 3, 2, stripe);
-  art.Ellipse(14, 19, 5, 2, chin);
-  art.Rect(13, 17, 3, 1, ear);
-  art.Rect(14, 18, 1, 2, outline);
-  art.Rect(12, 20, 5, 1, stripe);
-  art.Rect(3, 18, 5, 1, chin);
-  art.Rect(21, 18, 5, 1, chin);
-  if (frame == 7) {
-    art.Rect(8, 15, 4, 1, outline);
-    art.Rect(17, 15, 4, 1, outline);
-  } else {
-    art.Rect(8, 13, 4, 3, outline);
-    art.Rect(17, 13, 4, 3, outline);
-    art.Rect(9, 14, 2, 2, iris);
-    art.Rect(18, 14, 2, 2, iris);
-    art.Rect(10, 13, 1, 1, highlight);
-    art.Rect(19, 13, 1, 1, highlight);
-  }
 }
 
 }  // namespace
@@ -146,7 +48,8 @@ bool DesktopCompanion::EnsureWindow(HWND owner) {
   // This is an independent tool window, deliberately not an owned popup.
   // Windows hides owned popups when their owner minimizes. Keep the desktop
   // pet independent of the MineCord window and destroy it explicitly on exit.
-  window_ = CreateWindowExW(kStyle, kWindowClass, L"MineCord desktop pet",
+  const DWORD style = kStyle | (click_through_ ? WS_EX_TRANSPARENT : 0);
+  window_ = CreateWindowExW(style, kWindowClass, L"MineCord desktop pet",
                            WS_POPUP, 0, 0, 0, 0, nullptr, nullptr,
                            wc.hInstance, this);
   if (!window_) owner_ = nullptr;
@@ -205,7 +108,7 @@ bool DesktopCompanion::Show(HWND owner) {
     return false;
   }
   visible_ = true;
-  if (!animation_paused_) SetTimer(window_, kIdleTimer, 450, nullptr);
+  ArmIdleTimer();
   return true;
 }
 
@@ -213,19 +116,20 @@ void DesktopCompanion::Hide() {
   visible_ = false;
   if (!window_) return;
   StopDrag();
-  KillTimer(window_, kIdleTimer);
-  ShowWindow(window_, SW_HIDE);
+  StopIdleTimer();
+  // Release the native window and its compositor surface. Only the position
+  // and session choices stay in memory; the next explicit Show recreates it.
+  if (!DestroyWindow(window_)) ShowWindow(window_, SW_HIDE);
 }
 
 void DesktopCompanion::Shutdown() {
   Hide();
-  if (window_) DestroyWindow(window_);
   window_ = nullptr;
   owner_ = nullptr;
   positioned_ = false;
   click_through_ = false;
   animation_paused_ = false;
-  frame_ = 0;
+  frame_ = desktop_pet_animation::kInitialRest;
 }
 
 void DesktopCompanion::SetClickThrough(bool enabled) {
@@ -247,14 +151,31 @@ void DesktopCompanion::SetClickThrough(bool enabled) {
 void DesktopCompanion::SetAnimationPaused(bool paused) {
   if (animation_paused_ == paused) return;
   animation_paused_ = paused;
-  if (!window_ || !visible_) return;
   if (paused) {
-    KillTimer(window_, kIdleTimer);
-    frame_ = 0;
-    Draw();
+    StopIdleTimer();
+    const bool repaint = frame_ == desktop_pet_animation::kTailUp ||
+                         frame_ == desktop_pet_animation::kBlink;
+    frame_ = desktop_pet_animation::kInitialRest;
+    if (repaint && window_ && visible_ && IsWindowVisible(window_)) Draw();
   } else {
-    SetTimer(window_, kIdleTimer, 450, nullptr);
+    ArmIdleTimer();
   }
+}
+
+void DesktopCompanion::ArmIdleTimer(bool reported_shown) {
+  if (!window_ || !desktop_pet_animation::CanArm(
+          visible_, reported_shown || IsWindowVisible(window_),
+          animation_paused_, idle_due_ != 0)) return;
+  const auto next = desktop_pet_animation::Next(frame_);
+  const auto due = GetTickCount64() + next.delay_ms;
+  if (SetTimer(window_, kIdleTimer, next.delay_ms, nullptr) != 0) {
+    idle_due_ = due;
+  }
+}
+
+void DesktopCompanion::StopIdleTimer() {
+  if (window_) KillTimer(window_, kIdleTimer);
+  idle_due_ = 0;
 }
 
 void DesktopCompanion::StopDrag() {
@@ -284,10 +205,8 @@ bool DesktopCompanion::Draw() {
   if (bitmap && pixels) {
     const auto original = SelectObject(buffer, bitmap);
     if (original && original != HGDI_ERROR) {
-      auto* colors = static_cast<std::uint32_t*>(pixels);
-      std::fill_n(colors, size.cx * size.cy, 0);
-      PixelArt art(colors, scale);
-      DrawTabby(art, frame_);
+      desktop_pet_raster::DrawScaledTabby(
+          static_cast<std::uint32_t*>(pixels), scale, frame_);
       POINT source{};
       BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
       painted = UpdateLayeredWindow(window_, screen, &position_, &size, buffer,
@@ -322,6 +241,15 @@ LRESULT DesktopCompanion::HandleMessage(HWND window, UINT message,
       return MA_NOACTIVATE;
     case WM_NCHITTEST:
       return click_through_ ? HTTRANSPARENT : HTCLIENT;
+    case WM_SHOWWINDOW:
+      if (wparam == FALSE) {
+        StopIdleTimer();
+        StopDrag();
+      } else {
+        // WM_SHOWWINDOW can precede the style visible bit being updated.
+        ArmIdleTimer(true);
+      }
+      break;
     case WM_LBUTTONDOWN: {
       POINT cursor{};
       if (!click_through_ && GetCursorPos(&cursor)) {
@@ -355,10 +283,16 @@ LRESULT DesktopCompanion::HandleMessage(HWND window, UINT message,
                          SWP_NOZORDER);
         return 0;
       }
-      if (wparam == kIdleTimer && !animation_paused_ && visible_ &&
-          IsWindowVisible(window)) {
-        frame_ = (frame_ + 1) % 9;
-        if (frame_ == 3 || frame_ == 5 || frame_ == 7 || frame_ == 8) Draw();
+      if (wparam == kIdleTimer) {
+        if (idle_due_ == 0 || GetTickCount64() < idle_due_) return 0;
+        // WM_TIMER is repeating by default. Kill it before painting and
+        // schedule the next actual pose change, with no catch-up on restore.
+        StopIdleTimer();
+        if (!animation_paused_ && visible_ && IsWindowVisible(window)) {
+          frame_ = desktop_pet_animation::Next(frame_).frame;
+          Draw();
+          ArmIdleTimer();
+        }
         return 0;
       }
       break;
@@ -394,13 +328,13 @@ LRESULT DesktopCompanion::HandleMessage(HWND window, UINT message,
       break;
     case WM_NCDESTROY:
       KillTimer(window, kIdleTimer);
+      idle_due_ = 0;
       KillTimer(window, kDragTimer);
       SetWindowLongPtrW(window, GWLP_USERDATA, 0);
       window_ = nullptr;
       owner_ = nullptr;
       visible_ = false;
       dragging_ = false;
-      click_through_ = false;
       break;
   }
   return DefWindowProcW(window, message, wparam, lparam);
