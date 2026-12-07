@@ -788,10 +788,28 @@ function setChatTransportState(state) {
   if (window.renderMineCordOwnPresence) window.renderMineCordOwnPresence();
   else $('meStatus').textContent = { connecting: 'Connecting…', reconnecting: 'Reconnecting…', offline: 'Offline' }[state] || 'Online';
 }
+function catchUpMineCordChat() {
+  // Recover missed messages for the current view without reopening a room,
+  // changing the draft, marking another chat read, or replaying pending sends.
+  if (currentGroupDm?.id) {
+    if (groupDms.some(group => group.id === currentGroupDm.id)) {
+      send({type:'group_dm_history',groupId:currentGroupDm.id});
+    }
+    return;
+  }
+  if (currentDM) {
+    send({type:'dm_history',username:currentDM});
+    return;
+  }
+  const server = servers.find(item => item.id === currentServer?.id);
+  const channel = server?.channels?.find(item => item.id === currentChannel?.id);
+  if (channel?.type === 'text') send({type:'history',scope:`${server.id}:${channel.id}`});
+}
 function connect({ retry = false } = {}) {
   if (!me || ws?.readyState === WebSocket.CONNECTING || ws?.readyState === WebSocket.OPEN) return;
   const socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
   const accountId = me.id;
+  let catchUpOnReady = retry;
   ws = socket;
   setChatTransportState(retry ? 'reconnecting' : 'connecting');
   socket.onmessage = event => {
@@ -803,6 +821,10 @@ function connect({ retry = false } = {}) {
       handle(message);
       if (message.type === 'ready') {
         setChatTransportState('connected');
+        if (catchUpOnReady) {
+          catchUpOnReady = false;
+          catchUpMineCordChat();
+        }
         // Warm the relay for future calls without delaying chat or presence.
         window.warmMineCordVoice?.();
       }
