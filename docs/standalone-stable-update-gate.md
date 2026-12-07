@@ -31,7 +31,10 @@ verified files or reuse approvals after changing a byte.
 Use one `<platform>.pub.pem`, `<platform>.json` and raw 64-byte
 `<platform>.sig` per Windows, Android, macOS, Linux and web reviewer. The pin
 file contains exactly those five lowercase names and their approved Ed25519
-public-key SPKI DER SHA-256 values in lowercase hex. Keep it outside staging;
+public-key SPKI DER SHA-256 values in lowercase hex. Each platform must use a
+distinct reviewer key; the gate rejects a shared key even if all receipts
+otherwise verify. Distinct keys do not replace separate control. Keep the pin
+file outside staging;
 the local public keys in evidence are trustworthy only when pinned. Review
 each signer through the protected release procedure. A receipt is compact JSON
 (with a single final LF) with exactly the following keys:

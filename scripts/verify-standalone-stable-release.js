@@ -67,6 +67,12 @@ async function gate({ stage, evidence, commit, version, keys }) {
   requireThat(COMMIT.test(commit), 'Pass the independently approved full source commit.');
   requireThat(VERSION.test(version) && version.split('.').every(n => +n <= 65535), 'Expected a stable version from 1.0.0 with no preview suffix.');
   const platforms = requirements(version);
+  requireThat(exactKeys(keys, Object.keys(platforms)), 'Need independently provisioned reviewer SPKI pins for Windows, Android, macOS, Linux and web.');
+  const pins = Object.values(keys);
+  requireThat(pins.every(pin => typeof pin === 'string' && HEX.test(pin)),
+    'Every reviewer Ed25519 public-key pin must be a lowercase SHA-256 digest.');
+  requireThat(new Set(pins).size === pins.length,
+    'Each platform must have a distinct reviewer Ed25519 key; do not reuse a signing key across platforms.');
   const failures = [];
   const exactFiles = new Set(Object.values(platforms).flatMap(p => p.files));
   const index = 'apt/dists/minecord/main/binary-amd64/';
@@ -94,7 +100,6 @@ async function gate({ stage, evidence, commit, version, keys }) {
     }
   }
   stagedFiles(stage);
-  requireThat(exactKeys(keys, Object.keys(platforms)), 'Need independently provisioned reviewer SPKI pins for Windows, Android, macOS, Linux and web.');
   for (const [platform, requirements] of Object.entries(platforms)) {
     const report = message => failures.push(platform + ': ' + message);
     const actual = new Map();
@@ -103,7 +108,6 @@ async function gate({ stage, evidence, commit, version, keys }) {
       catch (error) { report(error.message); }
     }
     try {
-      requireThat(typeof keys[platform] === 'string' && HEX.test(keys[platform]), 'Reviewer Ed25519 public-key pin missing or malformed.');
       const pem = fs.readFileSync(regular(evidence, platform + '.pub.pem', 8192));
       requireThat(/^-----BEGIN PUBLIC KEY-----\r?\n[A-Za-z0-9+/=\r\n]+-----END PUBLIC KEY-----\r?\n?$/.test(pem.toString('ascii')),
         'Expected a reviewer public key only.');
