@@ -38,7 +38,7 @@ function availablePort() {
   });
 }
 
-async function startServer(port, ownerUserId = '', developerLoginsPath = '', ringTimeout = '', nitroGrantUsername = '', questsFilename = '') {
+async function startServer(port, ownerUserId = '', developerLoginsPath = '', ringTimeout = '', nitroGrantUsername = '', questsFilename = '', questRewardsMode = '') {
   const origin = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ['server/server.js'], {
     cwd: path.resolve(__dirname, '..'),
@@ -51,6 +51,7 @@ async function startServer(port, ownerUserId = '', developerLoginsPath = '', rin
       DATABASE_URL: databaseFile,
       MINECORD_DEV_LOGINS_PATH: developerLoginsPath,
       MINECORD_QUESTS_FILE: questsFilename,
+      MINECORD_QUEST_REWARDS_MODE: questRewardsMode,
       APP_OWNER_USER_ID: ownerUserId,
       APP_OWNER_USERNAME: '',
       APP_OWNER_NITRO_USERNAME: nitroGrantUsername,
@@ -192,7 +193,7 @@ test('server-verified friendship automatically credits each quest once and marks
       completion: { type: 'friend-accepted', startsAt: new Date(Date.now() - 1000).toISOString() } },
     { id: 'outside-game', title: 'Build a castle', description: 'Build a castle in any world.', rewardCredits: 70 }
   ] }));
-  const running = await startServer(await availablePort(), '', '', '', '', questFile);
+  const running = await startServer(await availablePort(), '', '', '', '', questFile, 'automatic');
   let a, b;
   try {
     const aliceCookie = await createAccount(running.origin, 'quest_alice');

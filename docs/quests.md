@@ -6,6 +6,15 @@ outside the repository and public directories. For example, on Windows use
 file. A hosted server needs its own private copy; the PC copy does not change
 the public site.
 
+The deployed server keeps the previous quest behavior unless you explicitly set
+`MINECORD_QUEST_REWARDS_MODE=automatic`. Before switching, audit the actual
+hosted definitions with the read-only command below and add verified completion
+rules to the objectives that can be detected. Keep the same quest IDs so nobody
+is paid twice. In automatic mode nobody needs a key. If an objective cannot be
+verified, it can remain visible but will not pay until a detector is added.
+To pause automatic rewards, leave this setting unset at the next restart;
+already-earned credits and receipts remain preserved.
+
 ```json
 {
   "quests": [

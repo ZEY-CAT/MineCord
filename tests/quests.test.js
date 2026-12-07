@@ -197,3 +197,28 @@ test('trusted dated actions are credited automatically once, atomically, without
   assert.equal(row(await get(player), 'freeform').completionStatus, 'rewarded');
   assert.equal(row(await get(player), 'freeform').autoCredited, undefined);
 });
+
+test('one transaction pass builds the quest list and account-scoped badge', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'mc-quest-scan-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const filename = path.join(directory, 'quests.json');
+  const quests = Array.from({ length: 50 }, (_, i) => ({ ...quest, id: 'quest-' + i }));
+  await fs.writeFile(filename, JSON.stringify({ quests }));
+  let transactionReads = 0;
+  const transactions = Array.from({ length: 500 }, () => ({
+    get kind() { transactionReads++; return 'purchase'; },
+  }));
+  transactions.push(
+    { get kind() { transactionReads++; return 'quest_reward'; }, userId: 'another', itemId: 'quest:quest-0', automatic: true, amount: 75 },
+    { get kind() { transactionReads++; return 'quest_reward'; }, userId: 'fixture', itemId: 'quest:quest-1', automatic: true, amount: 15 },
+    { get kind() { transactionReads++; return 'quest_reward'; }, userId: 'fixture', itemId: 'quest:quest-1', automatic: true, amount: 99 },
+  );
+  const handler = createQuestsHandler({ filename, data: { shop: { transactions } }, logger });
+  const body = await new Promise(resolve => handler({ minecordUser: { id: 'fixture' } }, {
+    set() {}, status() { return this; }, json: resolve,
+  }));
+  assert.equal(transactionReads, transactions.length);
+  assert.equal(body.hasNewRewards, true);
+  assert.equal(body.quests[0].claimedReward, undefined);
+  assert.equal(body.quests[1].claimedReward, 15);
+});

@@ -129,12 +129,24 @@ function rewardTransaction(data, accountId, questId) {
     row.userId === accountId && row.itemId === itemIdFor(questId));
 }
 
+function questReceipts(data, accountId) {
+  const receipts = new Map();
+  if (!accountId) return receipts;
+  for (const row of data?.shop?.transactions || []) {
+    if (row?.kind !== QUEST_REWARD || row.userId !== accountId ||
+        typeof row.itemId !== 'string' || !row.itemId.startsWith('quest:')) continue;
+    const id = row.itemId.slice('quest:'.length);
+    if (!receipts.has(id)) receipts.set(id, row);
+  }
+  return receipts;
+}
+
 function hasUnseenReward(receipt) {
   return receipt?.automatic === true && receipt.amount > 0 && !receipt.seenAt;
 }
 
-function visibleRewards(data, user, config) {
-  return config.quests.some(quest => hasUnseenReward(rewardTransaction(data, user?.id, quest.id)));
+function visibleRewards(receipts, config) {
+  return config.quests.some(quest => hasUnseenReward(receipts.get(quest.id)));
 }
 
 function createQuestsHandler({ logger = console, data, canClaim = () => false, ...fileOptions } = {}) {
@@ -146,8 +158,9 @@ function createQuestsHandler({ logger = console, data, canClaim = () => false, .
       const user = req.minecordUser;
       const eligible = canClaim(user);
       const now = Date.now();
+      const receipts = config.quests.length ? questReceipts(data, user?.id) : new Map();
       const quests = config.quests.map(quest => {
-        const prior = rewardTransaction(data, user?.id, quest.id);
+        const prior = receipts.get(quest.id);
         if (prior) {
           if (!prior.amount && prior.automatic === true) return { ...quest, completionStatus: 'completed' };
           return { ...quest, completionStatus: 'rewarded', claimedReward: prior.amount,
@@ -159,7 +172,7 @@ function createQuestsHandler({ logger = console, data, canClaim = () => false, .
           : eligible && completedFromMineCord(data, user, rule, now) ? 'completed' : 'pending';
         return { ...quest, completionStatus };
       });
-      return res.json({ quests, autoClaims: true, hasNewRewards: visibleRewards(data, user, config) });
+      return res.json({ quests, autoClaims: true, hasNewRewards: visibleRewards(receipts, config) });
     } catch {
       logger.warn('MineCord quests configuration could not be loaded.');
       return res.status(503).json({ error: 'Quests are temporarily unavailable.' });
@@ -181,12 +194,14 @@ function mountQuestRoutes(app, { requireAuth, originAllowed, data, save, createI
       const config = await readConfig();
       const user = data.users[account.username];
       if (user?.id !== account.id || !canClaim(user)) return empty;
+      if (!config.quests.length) return empty;
+      const receipts = questReceipts(data, user.id);
       const now = Date.now();
       const awards = config.quests.filter(quest => {
         const rule = config.rules.get(quest.id);
-        return rule && !rewardTransaction(data, user.id, quest.id) && completedFromMineCord(data, user, rule, now);
+        return rule && !receipts.has(quest.id) && completedFromMineCord(data, user, rule, now);
       });
-      if (!awards.length) return { ...empty, hasNewRewards: visibleRewards(data, user, config) };
+      if (!awards.length) return { ...empty, hasNewRewards: visibleRewards(receipts, config) };
       const shop = data.shop;
       const hadBalance = Object.hasOwn(shop.balances, user.id);
       const before = hadBalance ? shop.balances[user.id] : 0;
@@ -206,9 +221,10 @@ function mountQuestRoutes(app, { requireAuth, originAllowed, data, save, createI
         else delete shop.balances[user.id];
         throw error;
       }
+      for (const row of transactions) receipts.set(row.itemId.slice('quest:'.length), row);
       return { ok: true, newRewards: awards.filter(quest => quest.rewardCredits > 0).map(quest => ({
         questId: quest.id, claimedReward: quest.rewardCredits
-      })), hasNewRewards: visibleRewards(data, user, config) };
+      })), hasNewRewards: visibleRewards(receipts, config) };
     } catch {
       logger.warn('MineCord automatic quests could not be evaluated or saved.');
       return { ...empty, ok: false };
@@ -242,7 +258,7 @@ function mountQuestRoutes(app, { requireAuth, originAllowed, data, save, createI
     const user = req.minecordUser;
     const published = new Set(config.quests.map(quest => quest.id));
     const marked = new Set(ids.filter(id => published.has(id)));
-    const outcome = () => ({ ok: true, hasNewRewards: visibleRewards(data, user, config) });
+    const outcome = () => ({ ok: true, hasNewRewards: visibleRewards(questReceipts(data, user.id), config) });
     const receipts = (data.shop?.transactions || []).filter(row => row?.userId === req.minecordUser.id &&
       row.kind === QUEST_REWARD && hasUnseenReward(row) && typeof row.itemId === 'string' &&
       row.itemId.startsWith('quest:') && marked.has(row.itemId.slice('quest:'.length)));

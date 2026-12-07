@@ -399,13 +399,16 @@ accountLinks.accountLinkRoutes(app,{data,save,authUser,requireAuth,setSession,ap
 accountMerge.ensureMergeState(data);
 shopModule.initializeShop(data);
 companionPreferenceRoutes(app,{data,save,requireAuth,originAllowed,companionCosmetics:shopModule.companionCosmetics,onError:()=>console.warn('[companion] Could not persist companion preferences.')});
-const questRewards=require('./quests').mountQuestRoutes(app,{
+const claimableQuestAccount=user=>Boolean(user&&!user.isBot&&Object.hasOwn(data.users,user.username)&&data.users[user.username].id===user.id&&!roles.needsGuidelines(user,APP_OWNER_USER_ID)&&!bans.activeBan(data,user));
+const questRewards=require('./quest-rollout').mountQuestRollout(app,{
  publicDir:PUBLIC,requireAuth,originAllowed,data,save,createId:id,
- canClaim:user=>Boolean(user&&!user.isBot&&Object.hasOwn(data.users,user.username)&&data.users[user.username].id===user.id&&!roles.needsGuidelines(user,APP_OWNER_USER_ID)&&!bans.activeBan(data,user))
+ isOwner:user=>Boolean(APP_OWNER_USER_ID&&user?.id===APP_OWNER_USER_ID),
+ canClaim:claimableQuestAccount,
+ canClaimLegacy:user=>Boolean(APP_OWNER_USER_ID)&&claimableQuestAccount(user)
 });
 const queuedQuestUsers=new Set();
 function scheduleQuestEvaluation(user){
- if(!user?.id||queuedQuestUsers.has(user.id))return;
+ if(!questRewards.automatic||!user?.id||queuedQuestUsers.has(user.id))return;
  queuedQuestUsers.add(user.id);
  void questRewards.evaluateForUser(user).then(result=>{
    if(result.ok&&result.newRewards.length&&data.users[user.username]?.id===user.id){
