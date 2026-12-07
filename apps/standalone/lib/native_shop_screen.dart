@@ -16,7 +16,12 @@ final class _NativeShopScreenState extends State<NativeShopScreen> {
   Future<NativeShopSnapshot>? _result;
   bool _inventory = false;
 
-  void _open() => setState(() => _result = widget.shop.fetch());
+  void _open() {
+    final next = widget.shop.fetch();
+    setState(() {
+      _result = next;
+    });
+  }
 
   @override
   void didUpdateWidget(covariant NativeShopScreen oldWidget) {

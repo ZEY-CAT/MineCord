@@ -15,7 +15,12 @@ final class NativeQuestsScreen extends StatefulWidget {
 final class _NativeQuestsScreenState extends State<NativeQuestsScreen> {
   late Future<List<NativeQuest>> _results = widget.quests.fetch();
 
-  void _reload() => setState(() => _results = widget.quests.fetch());
+  void _reload() {
+    final next = widget.quests.fetch();
+    setState(() {
+      _results = next;
+    });
+  }
 
   @override
   void didUpdateWidget(covariant NativeQuestsScreen oldWidget) {
