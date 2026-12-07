@@ -1,0 +1,88 @@
+name: Standalone iPhone and iPad tester IPA
+
+on:
+  push:
+    branches: [feature/minecord-client-next]
+    paths:
+      - 'apps/standalone/**'
+      - '.github/workflows/standalone-ios-device-tester.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: standalone-ios-device-tester-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.44.0'
+  FLUTTER_COMMIT: '559ffa3f75e7402d65a8def9c28389a9b2e6fe42'
+  FLUTTER_SUPPRESS_ANALYTICS: 'true'
+  DART_SUPPRESS_ANALYTICS: 'true'
+
+jobs:
+  unsigned-ios-device-tester:
+    if: github.ref == 'refs/heads/feature/minecord-client-next'
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/standalone
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the exact verified Flutter SDK
+        run: |
+          set -euo pipefail
+          case "$(uname -m):$FLUTTER_VERSION" in
+            arm64:3.44.0)
+              file="flutter_macos_arm64_${FLUTTER_VERSION}-stable.zip"
+              digest=0d4d1d3f379d18aff392291be6871d63bf090a9e81078d4c4bc84e6208603dca ;;
+            x86_64:3.44.0)
+              file="flutter_macos_${FLUTTER_VERSION}-stable.zip"
+              digest=2e9efb651b333b201487c2ac213f910c717338483ca24cbf497a067b05f048e5 ;;
+            *) echo "Unsupported macOS architecture or unpinned Flutter release" >&2; exit 1 ;;
+          esac
+          archive="$RUNNER_TEMP/$file"
+          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+            --retry 3 --retry-all-errors --connect-timeout 30 --max-time 600 --output "$archive" \
+            "https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/$file"
+          printf '%s  %s\n' "$digest" "$archive" | shasum -a 256 --check --status
+          ditto -x -k "$archive" "$RUNNER_TEMP"
+          test "$(git -C "$RUNNER_TEMP/flutter" rev-parse HEAD)" = "$FLUTTER_COMMIT"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: Allocate monotonic tester build number
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_NUMBER" =~ ^[1-9][0-9]{0,3}$ ]]
+          # This lane owns its sequence. A rerun produces the same build number,
+          # not another release; never reuse a published tester tag.
+          echo "MINECORD_TESTER_BUILD_NUMBER=$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+      - name: Build native iOS for physical devices, with no signing account
+        run: |
+          set -euo pipefail
+          flutter pub get --enforce-lockfile
+          flutter build ios --release --no-codesign \
+            --build-number "$MINECORD_TESTER_BUILD_NUMBER" \
+            --dart-define=MINECORD_IOS_TEST_UPDATE_NOTICES=true \
+            --dart-define=MINECORD_PREVIEW_NATIVE_CALLS=true
+      - name: Verify and package unsigned tester-only IPA
+        run: |
+          set -euo pipefail
+          bash ios/tools/package_unsigned_tester.sh \
+            "$PWD/build/ios/iphoneos/Runner.app" "$RUNNER_TEMP/minecord-ios-tester" \
+            "$MINECORD_TESTER_BUILD_NUMBER" "$GITHUB_SHA"
+          {
+            echo '### Standalone iPhone and iPad tester input'
+            echo 'This unsigned IPA needs your own personal signing before it can install. This job does not publish a release.'
+            echo 'Daily new-build notices are not automatic installation. Real device tests are still required.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: minecord-ios-ipados-personal-tester-${{ github.run_number }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/minecord-ios-tester/*
+          if-no-files-found: error
+          retention-days: 7
