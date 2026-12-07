@@ -1663,16 +1663,27 @@ $('inviteGenerateBtn')?.addEventListener('click', () => {
 });
 $('inviteSearchInput')?.addEventListener('input', renderInviteFriends);
 
-function syncDrawers(){
-  const pairs=[['servers','drawerServers'],['channels','drawerChannels'],['dms','drawerDms'],['groupDms','drawerGroupDms'],['friendList','drawerFriendList'],['people','drawerPeople'],['activityList','drawerActivityList'],['worldsList','drawerWorldsList'],['worldsGrid','drawerWorldsList']];
+function installDrawerMirrors(){
+  const worldsSource=$('worldsList')?'worldsList':'worldsGrid';
+  const pairs=[['servers','drawerServers'],['channels','drawerChannels'],['dms','drawerDms'],['groupDms','drawerGroupDms'],['friendList','drawerFriendList'],['people','drawerPeople'],['activityList','drawerActivityList'],[worldsSource,'drawerWorldsList']];
   for(const [src,dst] of pairs){
     const a=$(src),b=$(dst);
-    if(!a||!b)continue;
-    if(src==='worldsGrid'&&$('worldsList'))continue;
-    b.innerHTML=a.innerHTML;
+    if(!a||!b||a===b)continue;
+    let mirrored=b.innerHTML;
+    const sync=()=>{
+      const markup=a.innerHTML;
+      if(markup===mirrored)return;
+      const top=b.scrollTop,left=b.scrollLeft;
+      b.innerHTML=markup;
+      mirrored=markup;
+      // Don't reset scroll for the list that actually changed.
+      if(top)b.scrollTop=top;
+      if(left)b.scrollLeft=left;
+    };
+    new MutationObserver(sync).observe(a,{childList:true,subtree:true,characterData:true,attributes:true});
+    sync();
   }
 }
-setTimeout(syncDrawers,0);
 
 // Escape key to close game page
 document.addEventListener('keydown', (e) => {
@@ -1764,10 +1775,11 @@ function renderDMHeader(name){
 }
 renderDMs=function(){
   const names=[...new Set(dmPeers.filter(name=>name&&name!==me?.username))];
+  const onlineNames=new Set(online);
+  const labels={online:'Online',away:'Away',dnd:'Do Not Disturb',in_call:'In Call',offline:'Offline'};
   let html='';
   for(const name of names){
-    const presence=memberDirectory[name]?.presence||(online.includes(name)?'online':'offline');
-    const labels={online:'Online',away:'Away',dnd:'Do Not Disturb',in_call:'In Call',offline:'Offline'};
+    const presence=memberDirectory[name]?.presence||(onlineNames.has(name)?'online':'offline');
     const status=labels[presence]||labels.offline;
     const last=dmLastMessages[name],preview=last?`${last.from===me?.username?'You: ':''}${esc(last.text)}`:'No messages yet';
     html+=`<div class="navItem ${currentDM===name?'active':''}" onclick="openDM('${esc(name)}')"><svg class="uiIcon"><use href="#icon-dm"></use></svg><span class="dmInfo"><span class="dmHeader"><span class="dot ${presence}" title="${status}" aria-label="Status: ${status}"></span>${esc(name)} <small class="muted">${status}</small></span><span class="dmPreview">${preview}</span></span>${unread[name]?'<span class="count">'+unread[name]+'</span>':''}</div>`;
@@ -4029,22 +4041,9 @@ function closeDrawer(side) {
   }
 }
 
-// Wrap the final renderer implementations (some are redefined by later scripts)
-// so the mobile drawers always mirror the desktop sidebars.
-(function wrapRenderers(){
-  const names=['renderServers','renderChannels','renderDMs','renderPeople','renderActivities','renderFriends','renderGroupDms','renderWorlds'];
-  for(const name of names){
-    const original=window[name];
-    if(typeof original!=='function'||original.__drawerWrapped)continue;
-    const wrapped=function(...args){
-      const result=original.apply(this,args);
-      const sync=()=>{try{syncDrawers()}catch(error){console.warn('Drawer sync failed:',error.message)}};
-      if(result&&typeof result.then==='function')result.then(sync,sync);else sync();
-      return result;
-    };
-    wrapped.__drawerWrapped=true;
-    window[name]=wrapped;
-  }
+// Observe canonical lists after creating the drawer nodes. One renderer can
+// update several lists and one socket frame can trigger several renderers.
+(function wireDrawers(){
   for(const id of ['drawerPeople','drawerFriendList']){
     const node=$(id);
     if(node)node.addEventListener('click',event=>{
@@ -4059,7 +4058,7 @@ function closeDrawer(side) {
       if(event.target.closest('.navItem,.serverIcon,[data-user]'))closeDrawer(side);
     });
   }
-  syncDrawers();
+  installDrawerMirrors();
 })();
 </script>
 <script>

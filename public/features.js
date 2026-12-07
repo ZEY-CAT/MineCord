@@ -631,23 +631,70 @@
     }
   };
 
+  const peopleLists = new WeakMap();
   renderPeople = function () {
-    $('people').innerHTML = '';
-    for (const username of online) {
+    const list = $('people');
+    if (!list) return;
+    const viewer = me?.username;
+    let state = peopleLists.get(list);
+    if (!state || state.viewer !== viewer) {
+      state = { viewer, rows: new Map(), empty: null };
+      peopleLists.set(list, state);
+      list.replaceChildren();
+    }
+    const names = new Set(online);
+    for (const [username, entry] of state.rows) {
+      if (names.has(username)) continue;
+      entry.row.remove();
+      state.rows.delete(username);
+    }
+    if (names.size && state.empty) {
+      state.empty.remove();
+      state.empty = null;
+    }
+    const doc = list.ownerDocument;
+    let next = list.firstChild;
+    for (const username of names) {
       const profile = memberProfiles[username] || { username, role: 'member' };
-      const row = document.createElement('div');
-      row.className = 'person';
-      row.dataset.user = username;
-      if (username !== me?.username) row.onclick = () => openDM(username);
+      let entry = state.rows.get(username);
+      if (!entry) {
+        const row = doc.createElement('div');
+        row.className = 'person';
+        row.dataset.user = username;
+        if (username !== viewer) row.onclick = () => openDM(username);
+        // Preserve the profile button/handlers appended beside the display.
+        const details = doc.createElement('span');
+        details.style.display = 'contents';
+        row.appendChild(details);
+        entry = { row, details, html: null };
+        state.rows.set(username, entry);
+      }
+      const { row, details } = entry;
       const status = statusFor(username);
       const presenceText = richPresenceLabel(username, profile, status);
-      row.title = presenceText;
-      row.innerHTML = `${presenceDot(status)}${identityAvatar(profile)}<span class="personInfo"><span class="row" style="gap:5px">${identityName(profile, username)}${username === me?.username ? ' (you)' : ''}${badge(profile.role)}${cosmeticBadge(profile.cosmetics?.badge)}${titleBadge(profile.title)}${nitroTag(profile)}</span><span class="activityLine">${esc(presenceText)}</span></span>`;
-      $('people').appendChild(row);
+      const html = `${presenceDot(status)}${identityAvatar(profile)}<span class="personInfo"><span class="row" style="gap:5px">${identityName(profile, username)}${username === viewer ? ' (you)' : ''}${badge(profile.role)}${cosmeticBadge(profile.cosmetics?.badge)}${titleBadge(profile.title)}${nitroTag(profile)}</span><span class="activityLine">${esc(presenceText)}</span></span>`;
+      if (row.title !== presenceText) row.title = presenceText;
+      if (entry.html !== html) {
+        details.innerHTML = html;
+        entry.html = html;
+      }
+      if (row !== next) list.insertBefore(row, next);
+      next = row.nextSibling;
     }
-    if (!online.length) $('people').innerHTML = '<div class="muted" style="padding:10px">Nobody online.</div>';
+    if (!names.size && !state.empty) {
+      const empty = doc.createElement('div');
+      empty.className = 'muted';
+      empty.style.padding = '10px';
+      empty.textContent = 'Nobody online.';
+      list.appendChild(empty);
+      state.empty = empty;
+    }
     renderActivities();
   };
+  let messageTimeFormat;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') messageTimeFormat = undefined;
+  });
   createMessageRow = function (message) {
     const element = document.createElement('div');
     const profile = memberProfiles[message.from] || (message.from === me?.username ? me : { username: message.from, displayName: message.from });
@@ -655,7 +702,9 @@
     element.className = 'msg';
     element.dataset.shopAuthor = message.from || '';
     if (message.id) element.dataset.messageId = message.id;
-    const when = new Date(message.at || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const at = new Date(message.at || Date.now());
+    const when = Number.isNaN(at.getTime()) ? 'Invalid Date'
+      : (messageTimeFormat ||= new Intl.DateTimeFormat([], { hour: '2-digit', minute: '2-digit' })).format(at);
     const canDelete = Boolean(message.id && currentChannel?.type === 'text' && currentServer && typeof currentServerPerms === 'function' && currentServerPerms().manageMessages);
     element.innerHTML = `<div class="avatar${lookClass('decoration', profile.cosmetics?.decoration)}">${avatar(profile)}</div><div class="msgBody"><div class="meta"><span class="name${lookClass('nameplate', profile.cosmetics?.nameplate)}">${esc(message.botName ? message.botName + ' (BOT)' : profile.displayName || profile.username)}</span>${badge(effectiveRole)}<span class="messageCosmetics">${cosmeticBadge(profile.cosmetics?.badge)}${titleBadge(profile.title)}${nitroTag(profile)}</span><span class="time">${when}</span></div><div class="bubble">${esc(message.text || '')}${canDelete ? `<button type="button" class="msgDelete" onclick="deleteMessage('${esc(message.id)}')" title="Delete message" aria-label="Delete message" style="margin-left:8px;background:none;border:0;color:var(--muted);cursor:pointer;font-size:12px">Delete</button>` : ''}</div></div>`;
     applyIdentityColor(element.querySelector('.name'), message.botName ? null : profile, message.botName ? null : effectiveRole);
