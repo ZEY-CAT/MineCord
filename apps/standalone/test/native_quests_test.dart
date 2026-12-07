@@ -12,6 +12,107 @@ Map<String, dynamic> quest(String id) => {
 };
 
 void main() {
+  test(
+    'validates claimed reward, balance, quest ID and replay status',
+    () async {
+      final sent = <String>[];
+      var status = 201;
+      var reply = <String, dynamic>{
+        'questId': 'hunt',
+        'claimedReward': 80,
+        'balance': 1080,
+        'replayed': false,
+      };
+      final api = NativeQuests(
+        load: () async => (
+          200,
+          {
+            'quests': [
+              {...quest('hunt'), 'canClaim': true},
+              quest('build'),
+            ],
+          },
+        ),
+        submitClaim: (id) async {
+          sent.add(id);
+          return (status, reply);
+        },
+      );
+      final quests = await api.fetch();
+      await expectLater(
+        api.claim(quests.last),
+        throwsA(isA<NativeQuestError>()),
+      );
+      expect(sent, isEmpty);
+      final receipt = await api.claim(quests.first);
+      expect(
+        (receipt.questId, receipt.reward, receipt.balance, receipt.replayed),
+        ('hunt', 80, 1080, false),
+      );
+      final base = reply;
+      for (final bad in [
+        {...base, 'questId': 'build'},
+        {...base, 'balance': 70},
+        {...base, 'claimedReward': 10},
+        {...base, 'replayed': true},
+      ]) {
+        reply = bad;
+        await expectLater(
+          api.claim(quests.first),
+          throwsA(isA<NativeQuestError>()),
+        );
+      }
+      status = 200;
+      reply = {...base, 'replayed': true};
+      expect((await api.claim(quests.first)).replayed, isTrue);
+      expect(sent, List.filled(6, 'hunt'));
+    },
+  );
+
+  testWidgets('claim needs confirmation and a lost reply only reloads status', (
+    tester,
+  ) async {
+    var loads = 0;
+    var claims = 0;
+    final api = NativeQuests(
+      load: () async {
+        loads++;
+        return (
+          200,
+          {
+            'quests': [
+              {...quest('hunt'), 'canClaim': true},
+            ],
+          },
+        );
+      },
+      submitClaim: (id) async {
+        claims++;
+        throw StateError('Lost confirmation');
+      },
+    );
+    await tester.pumpWidget(MaterialApp(home: NativeQuestsScreen(quests: api)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Claim'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(claims, 0);
+    expect(loads, 1);
+    await tester.tap(find.text('Claim'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Confirm claim'));
+    await tester.pumpAndSettle();
+    expect(claims, 1);
+    expect(loads, 2);
+    expect(
+      find.text('Claim was not confirmed. Check the refreshed quest status.'),
+      findsOneWidget,
+    );
+    expect(find.text('Claim'), findsNothing);
+    expect(find.text('Claim confirmed: 80 MineCreds.'), findsNothing);
+  });
+
   test('parses bounded quest metadata, not owner-only data', () async {
     final api = NativeQuests(
       load: () async => (

@@ -1,10 +1,13 @@
-/// Authenticated, read-only view of MineCord's available quests.
+/// Authenticated view of MineCord's available quests and optional claims.
 ///
-/// The binding supplies a session-bound GET /api/quests. This interface
-/// accepts no URL, credentials, user ID, or request body.
+/// The binding supplies a session-bound GET /api/quests and optional POST
+/// /api/quests/claim. No client price, balance or account ID is passed.
 final class NativeQuests {
-  const NativeQuests({required this.load});
+  const NativeQuests({required this.load, this.submitClaim});
   final Future<(int, Map<String, dynamic>)> Function() load;
+  final Future<(int, Map<String, dynamic>)> Function(String)? submitClaim;
+
+  bool get canSubmitClaims => submitClaim != null;
 
   Future<List<NativeQuest>> fetch() async {
     final (status, response) = await load();
@@ -28,6 +31,49 @@ final class NativeQuests {
       }),
     );
   }
+
+  Future<NativeQuestReceipt> claim(NativeQuest quest) async {
+    final send = submitClaim;
+    if (send == null ||
+        !quest.available ||
+        quest.reward <= 0 ||
+        quest.claimedReward != null) {
+      throw const NativeQuestError('This reward is not available to claim.');
+    }
+
+    // Exactly one attempt for the confirmation. Never resubmit after a lost
+    // or malformed response; the screen re-reads status independently.
+    final (status, data) = await send(quest.id);
+    final replayed = data['replayed'];
+    final reward = data['claimedReward'];
+    final balance = data['balance'];
+    if (data['questId'] != quest.id ||
+        !((status == 200 && replayed == true) ||
+            (status == 201 && replayed == false)) ||
+        reward is! int ||
+        reward != quest.reward ||
+        balance is! int ||
+        balance < reward ||
+        balance > 9007199254740991) {
+      throw const NativeQuestError(
+        'Claim was not confirmed. Check the refreshed quest status.',
+      );
+    }
+    return NativeQuestReceipt._(quest.id, reward, balance, replayed as bool);
+  }
+}
+
+final class NativeQuestReceipt {
+  const NativeQuestReceipt._(
+    this.questId,
+    this.reward,
+    this.balance,
+    this.replayed,
+  );
+  final String questId;
+  final int reward;
+  final int balance;
+  final bool replayed;
 }
 
 const _invalid = NativeQuestError('MineCord returned an invalid quest list.');
