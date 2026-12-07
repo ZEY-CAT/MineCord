@@ -905,9 +905,20 @@ final class HttpMineCordApi
   Future<MineCordRecord> _ready() =>
       _exchange({'type': 'hello'}, (response) => response['type'] == 'ready');
 
-  @override
-  Future<List<MineCordRecord>> fetchFriends() => _enqueue(() async {
+  Future<({List<MineCordRecord> friends, List<MineCordRecord> servers})>
+  fetchDirectory() => _enqueue(() async {
     final ready = await _ready();
+    return (
+      friends: _directoryFriends(ready),
+      servers: _records(ready['servers']),
+    );
+  });
+
+  @override
+  Future<List<MineCordRecord>> fetchFriends() =>
+      _enqueue(() async => _directoryFriends(await _ready()));
+
+  List<MineCordRecord> _directoryFriends(MineCordRecord ready) {
     final members = _record(ready['members']);
     final accepted = _strings(ready['friends']).toSet();
     final names = {...accepted, ..._strings(ready['dmPeers'])};
@@ -925,7 +936,7 @@ final class HttpMineCordApi
         };
       }),
     );
-  });
+  }
 
   @override
   Future<List<MineCordRecord>> fetchServers() =>

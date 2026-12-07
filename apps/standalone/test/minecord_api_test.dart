@@ -382,6 +382,20 @@ void main() {
   });
 
   test(
+    'loads the native directory with one fresh authenticated ready request',
+    () async {
+      await api.login('tester', 'fixture-password');
+      final client = api as HttpMineCordApi;
+      final directory = await client.fetchDirectory();
+      expect(directory.friends.first['username'], 'friend');
+      expect(directory.servers.single['id'], 'srv_fixture');
+      expect(commands.where((value) => value['type'] == 'hello'), hasLength(1));
+      await client.fetchDirectory();
+      expect(commands.where((value) => value['type'] == 'hello'), hasLength(2));
+    },
+  );
+
+  test(
     'uses actual auth and WebSocket contracts for friends, servers, chat and logout',
     () async {
       expect(await api.session(), isNull);

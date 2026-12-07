@@ -48,6 +48,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   List<_Thread> direct = [], channels = [];
   List<Map<String, dynamic>> history = [];
   _Thread? selected;
+  ({_Thread thread, String text})? _pendingSend;
   String? status;
   bool loading = false, signingIn = false, sending = false, showingChat = false;
   bool loadingDirectory = false, openingDirect = false;
@@ -913,8 +914,9 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       status = null;
     });
     try {
-      final friends = await api.fetchFriends();
-      final servers = await api.fetchServers();
+      final snapshot = await transport?.fetchDirectory();
+      final friends = snapshot?.friends ?? await api.fetchFriends();
+      final servers = snapshot?.servers ?? await api.fetchServers();
       final nextDirect = <_Thread>[
         for (final f in friends)
           if (label(f['username']).isNotEmpty)
@@ -982,6 +984,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       requestingAlerts = false;
       changingGameSharing = false;
       sending = false;
+      _pendingSend = null;
       showingChat = false;
       status = null;
     });
@@ -1125,6 +1128,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     final g = generation;
     setState(() {
       sending = true;
+      _pendingSend = (thread: thread, text: raw.trim());
       status = null;
     });
     try {
@@ -1134,6 +1138,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
         await api.sendChannelMessage(thread.serverId!, thread.id, raw.trim());
       }
       if (!mounted || g != generation) return;
+      setState(() => _pendingSend = null);
       if (selected == thread && composer.text == raw) {
         composer.clear();
         drafts.remove(thread);
@@ -1155,7 +1160,12 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
         );
       }
     } finally {
-      if (mounted && g == generation) setState(() => sending = false);
+      if (mounted && g == generation) {
+        setState(() {
+          sending = false;
+          _pendingSend = null;
+        });
+      }
     }
   }
 
@@ -1674,12 +1684,27 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
         if (loading) const LinearProgressIndicator(),
         notice,
         Expanded(
-          child: history.isEmpty && !loading
+          child: history.isEmpty && !loading && _pendingSend?.thread != thread
               ? const Center(child: Text('No messages yet.'))
               : ListView.builder(
                   reverse: true,
-                  itemCount: history.length,
+                  itemCount:
+                      history.length + (_pendingSend?.thread == thread ? 1 : 0),
                   itemBuilder: (context, index) {
+                    final pending = _pendingSend;
+                    if (pending != null && pending.thread == thread) {
+                      if (index == 0) {
+                        return ListTile(
+                          key: const Key('pending-message'),
+                          title: Text(pending.text),
+                          subtitle: Semantics(
+                            liveRegion: true,
+                            child: const Text('Sending… not delivered yet'),
+                          ),
+                        );
+                      }
+                      index--;
+                    }
                     final row = history[history.length - index - 1];
                     return ListTile(
                       title: Text(label(row['from'], 'MineCord')),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minecord_standalone/main.dart';
@@ -5,6 +7,7 @@ import 'package:minecord_standalone/minecord_api.dart';
 
 class FixtureApi implements MineCordApi {
   bool fail = true;
+  Completer<void>? sendGate;
   final sent = <String>[];
   @override
   Future<Map<String, dynamic>> login(String username, String password) async =>
@@ -43,6 +46,7 @@ class FixtureApi implements MineCordApi {
   ];
   @override
   Future<void> sendDirectMessage(String peerId, String text) async {
+    await sendGate?.future;
     if (fail) throw StateError('Offline');
     sent.add(text);
   }
@@ -66,6 +70,40 @@ Future<void> signIn(WidgetTester tester, FixtureApi api) async {
 }
 
 void main() {
+  testWidgets('pending sends appear only in their own thread until ack', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1100, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final gate = Completer<void>();
+    final api = FixtureApi()
+      ..fail = false
+      ..sendGate = gate;
+    await signIn(tester, api);
+    await tester.tap(find.text('Friend'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('composer')),
+      'Waiting for server',
+    );
+    await tester.tap(find.byTooltip('Send message'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sending… not delivered yet'), findsOneWidget);
+    expect(api.sent, isEmpty);
+    await tester.tap(find.text('general'));
+    await tester.pumpAndSettle();
+    expect(find.text('Waiting for server'), findsNothing);
+    await tester.tap(find.text('Friend'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sending… not delivered yet'), findsOneWidget);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('pending-message')), findsNothing);
+    expect(find.text('Waiting for server'), findsOneWidget);
+    expect(api.sent, ['Waiting for server']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('desktop opens native chat and only clears confirmed sends', (
     tester,
   ) async {
