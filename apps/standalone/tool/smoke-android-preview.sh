@@ -16,15 +16,29 @@ screen=/data/local/tmp/minecord-preview-smoke.xml
 actual=$(sha256sum < "$apk")
 [[ ${actual%% *} == "$expected" ]] || { echo "APK checksum mismatch" >&2; exit 1; }
 device() { timeout 45 adb -s "$serial" "$@"; }
-[[ $(device get-state | tr -d '\r') == device &&
-   $(device shell getprop ro.kernel.qemu | tr -d '\r') == 1 &&
-   $(device shell getprop sys.boot_completed | tr -d '\r') == 1 ]] ||
-  { echo "Target must be a booted emulator" >&2; exit 1; }
+prop() { device shell getprop "$1" | tr -d '\r'; }
+state=$(device get-state | tr -d '\r')
+kernel_qemu=$(prop ro.kernel.qemu)
+boot_qemu=$(prop ro.boot.qemu)
+boot_completed=$(prop sys.boot_completed)
+if [[ "$state" != device || "$boot_completed" != 1 ||
+      ( "$kernel_qemu" != 1 && "$boot_qemu" != 1 ) ]]; then
+  printf 'Target must be a booted emulator (state=%s complete=%s kernel_qemu=%s boot_qemu=%s).\n' \
+    "$state" "$boot_completed" "$kernel_qemu" "$boot_qemu" >&2
+  exit 1
+fi
 existing=$(device shell pm list packages "$package" | tr -d '\r')
 [[ -z $existing ]] || { echo "Use a fresh emulator; preview package already exists" >&2; exit 1; }
-device install -t "$apk" | grep -qx 'Success'
+install_report=$(device install -t "$apk" | tr -d '\r') || { echo 'APK installation failed.' >&2; exit 1; }
+if ! grep -qx 'Success' <<< "$install_report"; then
+  printf 'Android did not confirm installation:\n%s\n' "$install_report" >&2
+  exit 1
+fi
 launched=$(device shell am start -W -n "$component" | tr -d '\r')
-grep -qx 'Status: ok' <<< "$launched"
+if ! grep -qx 'Status: ok' <<< "$launched"; then
+  printf 'Android did not confirm launch:\n%s\n' "$launched" >&2
+  exit 1
+fi
 trap 'device shell rm -f "$screen" >/dev/null 2>&1 || true' EXIT
 for ((i=0; i<5; i++)); do
   if device shell uiautomator dump "$screen" >/dev/null && xml=$(device shell cat "$screen"); then
