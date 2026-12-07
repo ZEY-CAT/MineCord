@@ -13,14 +13,14 @@ final class NativeQuestsScreen extends StatefulWidget {
 }
 
 final class _NativeQuestsScreenState extends State<NativeQuestsScreen> {
-  late Future<List<NativeQuest>> _results = widget.quests.fetch();
+  late Future<NativeQuestDirectory> _results = widget.quests.fetchDirectory();
   final _attempted = <String>{};
   bool _claiming = false;
   String? _feedback;
 
   void _reload() {
     if (_claiming) return;
-    final next = widget.quests.fetch();
+    final next = widget.quests.fetchDirectory();
     setState(() {
       _results = next;
     });
@@ -30,7 +30,7 @@ final class _NativeQuestsScreenState extends State<NativeQuestsScreen> {
   void didUpdateWidget(covariant NativeQuestsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.quests, widget.quests)) {
-      _results = widget.quests.fetch();
+      _results = widget.quests.fetchDirectory();
       _attempted.clear();
       _claiming = false;
       _feedback = null;
@@ -76,7 +76,7 @@ final class _NativeQuestsScreenState extends State<NativeQuestsScreen> {
         // An HTTP timeout or malformed reply does not prove the write failed.
       }
       if (!mounted || !identical(widget.quests, adapter)) return;
-      final next = adapter.fetch();
+      final next = adapter.fetchDirectory();
       setState(() {
         _attempted.add(quest.id);
         _feedback = switch (receipt) {
@@ -110,7 +110,7 @@ final class _NativeQuestsScreenState extends State<NativeQuestsScreen> {
       ],
     ),
     body: SafeArea(
-      child: FutureBuilder<List<NativeQuest>>(
+      child: FutureBuilder<NativeQuestDirectory>(
         future: _results,
         builder: (context, snapshot) {
           if (snapshot.connectionState != ConnectionState.done) {
@@ -139,7 +139,8 @@ final class _NativeQuestsScreenState extends State<NativeQuestsScreen> {
               ],
             );
           }
-          final quests = snapshot.requireData;
+          final directory = snapshot.requireData;
+          final quests = directory.quests;
           return ListView.builder(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
             itemCount: quests.length + 1,
@@ -149,8 +150,22 @@ final class _NativeQuestsScreenState extends State<NativeQuestsScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        if (directory.hasNewRewards)
+                          const Row(
+                            children: [
+                              ExcludeSemantics(
+                                child: NativeQuestRewardBadge(
+                                  hasNewRewards: true,
+                                ),
+                              ),
+                              SizedBox(width: 8),
+                              Expanded(child: Text('New quest rewards')),
+                            ],
+                          ),
                         Text(
-                          widget.quests.canSubmitClaims
+                          directory.autoClaims
+                              ? 'MineCord checks quest completion and credits verified rewards automatically.'
+                              : widget.quests.canSubmitClaims
                               ? 'Check your quest rewards and claim eligible MineCreds.'
                               : 'View quests and rewards here. Claims are not available in this native preview.',
                         ),
@@ -163,8 +178,12 @@ final class _NativeQuestsScreenState extends State<NativeQuestsScreen> {
                   )
                 : _QuestCard(
                     quest: quests[index - 1],
+                    autoClaims: directory.autoClaims,
                     attempted: _attempted.contains(quests[index - 1].id),
-                    claim: widget.quests.canSubmitClaims && !_claiming
+                    claim:
+                        !directory.autoClaims &&
+                            widget.quests.canSubmitClaims &&
+                            !_claiming
                         ? () => _confirmClaim(quests[index - 1])
                         : null,
                   ),
@@ -175,10 +194,31 @@ final class _NativeQuestsScreenState extends State<NativeQuestsScreen> {
   );
 }
 
+/// An accessible exclamation marker supplied by the signed-in quest directory.
+final class NativeQuestRewardBadge extends StatelessWidget {
+  const NativeQuestRewardBadge({super.key, required this.hasNewRewards});
+  final bool hasNewRewards;
+
+  @override
+  Widget build(BuildContext context) => hasNewRewards
+      ? const Semantics(
+          label: 'New quest rewards',
+          excludeSemantics: true,
+          child: Badge(label: Text('!')),
+        )
+      : const SizedBox.shrink();
+}
+
 final class _QuestCard extends StatelessWidget {
-  const _QuestCard({required this.quest, required this.attempted, this.claim});
+  const _QuestCard({
+    required this.quest,
+    required this.attempted,
+    required this.autoClaims,
+    this.claim,
+  });
   final NativeQuest quest;
   final bool attempted;
+  final bool autoClaims;
   final VoidCallback? claim;
 
   @override
@@ -196,7 +236,30 @@ final class _QuestCard extends StatelessWidget {
             const SizedBox(height: 12),
             Text('Reward: ${quest.reward} MineCreds'),
             if (claimed != null)
-              Text('Claimed: $claimed MineCreds')
+              Text(
+                quest.autoCredited
+                    ? 'Credited automatically: $claimed MineCreds'
+                    : autoClaims
+                    ? 'Credited: $claimed MineCreds'
+                    : 'Claimed: $claimed MineCreds',
+              )
+            else if (autoClaims)
+              Text(switch (quest.completionStatus) {
+                NativeQuestCompletion.tracked =>
+                  'Tracking progress. Completion is checked automatically.',
+                NativeQuestCompletion.pending =>
+                  'Completion verification pending. No reward credited yet.',
+                NativeQuestCompletion.notConfigured =>
+                  'Automatic verification is not configured for this quest.',
+                NativeQuestCompletion.completed =>
+                  quest.reward == 0
+                      ? 'Completion verified. This quest has no MineCreds reward.'
+                      : 'Completion verified. No reward credited yet.',
+                NativeQuestCompletion.rewarded =>
+                  'This reward was reported, but its credited amount is unavailable.',
+                NativeQuestCompletion.legacy || NativeQuestCompletion.unknown =>
+                  'Automatic verification status is unavailable.',
+              })
             else if (quest.available) ...[
               const Text('Reward available to claim'),
               if (attempted)

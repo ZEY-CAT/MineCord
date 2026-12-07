@@ -13,6 +13,101 @@ Map<String, dynamic> quest(String id) => {
 
 void main() {
   test(
+    'automatic contract fails closed and keeps verified reward evidence',
+    () async {
+      var writes = 0;
+      final api = NativeQuests(
+        load: () async => (
+          200,
+          {
+            'autoClaims': true,
+            'hasNewRewards': true,
+            'quests': [
+              {
+                ...quest('hunt'),
+                'completionStatus': 'rewarded',
+                'claimedReward': 80,
+                'autoCredited': true,
+                'newReward': true,
+              },
+              {...quest('build'), 'canClaim': true},
+              {
+                ...quest('bad'),
+                'completionStatus': 'completed',
+                'autoCredited': true,
+                'newReward': true,
+              },
+              {
+                ...quest('other'),
+                'completionStatus': 'unexpected',
+                'canClaim': true,
+              },
+            ],
+          },
+        ),
+        submitClaim: (_) async {
+          writes++;
+          return (503, <String, dynamic>{});
+        },
+      );
+      final directory = await api.fetchDirectory();
+      expect(directory.autoClaims, isTrue);
+      expect(directory.hasNewRewards, isTrue);
+      expect(directory.unseenRewardIds, ['hunt']);
+      expect(directory.quests[0].autoCredited, isTrue);
+      expect(directory.quests[1].available, isFalse);
+      expect(directory.quests[2].autoCredited, isFalse);
+      expect(
+        directory.quests[3].completionStatus,
+        NativeQuestCompletion.unknown,
+      );
+      await expectLater(
+        api.claim(directory.quests[1]),
+        throwsA(isA<NativeQuestError>()),
+      );
+      expect(writes, 0);
+    },
+  );
+
+  testWidgets('shows server reward and badge without a manual claim', (
+    tester,
+  ) async {
+    final api = NativeQuests(
+      load: () async => (
+        200,
+        {
+          'autoClaims': true,
+          'hasNewRewards': true,
+          'quests': [
+            {
+              ...quest('hunt'),
+              'completionStatus': 'rewarded',
+              'claimedReward': 80,
+              'autoCredited': true,
+              'newReward': true,
+            },
+            {
+              ...quest('build'),
+              'completionStatus': 'unsupported',
+              'canClaim': true,
+            },
+          ],
+        },
+      ),
+      submitClaim: (_) async => throw StateError('Unexpected manual claim'),
+    );
+    await tester.pumpWidget(MaterialApp(home: NativeQuestsScreen(quests: api)));
+    await tester.pumpAndSettle();
+    expect(find.text('!'), findsOneWidget);
+    expect(find.text('Credited automatically: 80 MineCreds'), findsOneWidget);
+    expect(
+      find.text('Automatic verification is not configured for this quest.'),
+      findsOneWidget,
+    );
+    expect(find.text('Claim'), findsNothing);
+  });
+
+  test(
     'validates claimed reward, balance, quest ID and replay status',
     () async {
       final sent = <String>[];

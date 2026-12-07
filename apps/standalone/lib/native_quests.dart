@@ -9,7 +9,9 @@ final class NativeQuests {
 
   bool get canSubmitClaims => submitClaim != null;
 
-  Future<List<NativeQuest>> fetch() async {
+  Future<List<NativeQuest>> fetch() async => (await fetchDirectory()).quests;
+
+  Future<NativeQuestDirectory> fetchDirectory() async {
     final (status, response) = await load();
     if (status == 401 || status == 403) {
       throw const NativeQuestError('Sign in again to view your quests.');
@@ -22,13 +24,26 @@ final class NativeQuests {
     }
     final rows = response['quests'];
     if (rows is! List || rows.length > 50) throw _invalid;
+    final autoClaims =
+        response['autoClaims'] == true ||
+        response.containsKey('hasNewRewards') ||
+        rows.any(
+          (row) =>
+              row is Map<String, dynamic> &&
+              row.containsKey('completionStatus'),
+        );
     final ids = <String>{};
-    return List.unmodifiable(
+    final quests = List<NativeQuest>.unmodifiable(
       rows.map((row) {
-        final quest = NativeQuest._parse(row);
+        final quest = NativeQuest._parse(row, autoClaims: autoClaims);
         if (!ids.add(quest.id)) throw _invalid;
         return quest;
       }),
+    );
+    return NativeQuestDirectory._(
+      quests,
+      response['hasNewRewards'] == true,
+      autoClaims,
     );
   }
 
@@ -37,6 +52,7 @@ final class NativeQuests {
     if (send == null ||
         !quest.available ||
         quest.reward <= 0 ||
+        quest.completionStatus != NativeQuestCompletion.legacy ||
         quest.claimedReward != null) {
       throw const NativeQuestError('This reward is not available to claim.');
     }
@@ -61,6 +77,32 @@ final class NativeQuests {
     }
     return NativeQuestReceipt._(quest.id, reward, balance, replayed as bool);
   }
+}
+
+final class NativeQuestDirectory {
+  const NativeQuestDirectory._(
+    this.quests,
+    this.hasNewRewards,
+    this.autoClaims,
+  );
+
+  final List<NativeQuest> quests;
+  final bool hasNewRewards;
+  final bool autoClaims;
+
+  List<String> get unseenRewardIds => List.unmodifiable(
+    quests.where((quest) => quest.newReward).map((quest) => quest.id),
+  );
+}
+
+enum NativeQuestCompletion {
+  legacy,
+  tracked,
+  notConfigured,
+  pending,
+  completed,
+  rewarded,
+  unknown,
 }
 
 final class NativeQuestReceipt {
@@ -91,6 +133,9 @@ final class NativeQuest {
     required this.reward,
     required this.available,
     required this.claimedReward,
+    required this.completionStatus,
+    required this.autoCredited,
+    required this.newReward,
   });
 
   final String id;
@@ -99,10 +144,13 @@ final class NativeQuest {
   final int reward;
   final bool available;
   final int? claimedReward;
+  final NativeQuestCompletion completionStatus;
+  final bool autoCredited;
+  final bool newReward;
 
   static final _id = RegExp(r'^[a-z0-9][a-z0-9-]{0,47}$');
 
-  static NativeQuest _parse(Object? row) {
+  static NativeQuest _parse(Object? row, {required bool autoClaims}) {
     if (row is! Map<String, dynamic>) throw _invalid;
     final id = row['id'];
     final title = _text(row['title'], 80);
@@ -111,7 +159,17 @@ final class NativeQuest {
     final claimed = row['claimedReward'] == null
         ? null
         : _credits(row['claimedReward']);
-    final available = row['canClaim'];
+    final available = autoClaims ? null : row['canClaim'];
+    final completionStatus = switch (row['completionStatus']) {
+      null when !row.containsKey('completionStatus') =>
+        NativeQuestCompletion.legacy,
+      'tracked' => NativeQuestCompletion.tracked,
+      'not_configured' || 'unsupported' => NativeQuestCompletion.notConfigured,
+      'pending' => NativeQuestCompletion.pending,
+      'completed' => NativeQuestCompletion.completed,
+      'rewarded' => NativeQuestCompletion.rewarded,
+      _ => NativeQuestCompletion.unknown,
+    };
     if (id is! String ||
         !_id.hasMatch(id) ||
         (available != null && available is! bool) ||
@@ -121,13 +179,19 @@ final class NativeQuest {
 
     // Do not fetch configurable third-party artwork or consume owner-only
     // fields; the native client only needs quest text and reward status.
+    final autoCredited =
+        claimed != null && claimed > 0 && row['autoCredited'] == true;
     return NativeQuest._(
       id: id,
       title: title,
       description: description,
       reward: reward,
-      available: available == true,
+      available:
+          available == true && completionStatus == NativeQuestCompletion.legacy,
       claimedReward: claimed,
+      completionStatus: completionStatus,
+      autoCredited: autoCredited,
+      newReward: autoCredited && row['newReward'] == true,
     );
   }
 
