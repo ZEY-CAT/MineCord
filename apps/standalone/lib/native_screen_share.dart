@@ -30,8 +30,8 @@ abstract interface class NativeConsentedDisplayProvider<T extends Object> {
 
 enum NativeScreenShareResult { sharing, unsupported, busy, cancelled, failed }
 
-/// Opt-in seam for a single call's existing video sender. There is deliberately
-/// no installed provider yet. A missing provider is unsupported on every OS.
+/// Opt-in capture for one call's existing video sender or a fixed group
+/// audience. A missing provider is unsupported.
 final class NativeScreenShareController<T extends Object> {
   NativeScreenShareController({
     this.provider,
@@ -58,6 +58,7 @@ final class NativeScreenShareController<T extends Object> {
 
   bool get supported => !_disposed && provider?.isSupported == true;
   bool get busy => _starting || _stopping != null;
+  bool get canStart => supported && !busy && _capture == null;
   bool get sharing => _attached && _capture?.isLive == true;
 
   /// Call this only on the user's Start sharing action in an admitted call.
@@ -65,7 +66,7 @@ final class NativeScreenShareController<T extends Object> {
     final source = provider;
     if (source == null || !supported)
       return NativeScreenShareResult.unsupported;
-    if (_starting || _capture != null || _stopping != null) {
+    if (!canStart) {
       return NativeScreenShareResult.busy;
     }
     _starting = true;
@@ -166,6 +167,82 @@ final class NativeScreenShareController<T extends Object> {
       await capture.stop();
     } catch (_) {
       // Still attempt to restore the outbound camera or detach its sender.
+    }
+  }
+}
+
+/// Applies one captured track to the group members present at consent time.
+/// New members never inherit a prior selection. A membership change stops the
+/// capture and the controller restores all senders touched by that selection.
+final class NativeGroupDisplayAudience<T extends Object> {
+  NativeGroupDisplayAudience(this.cameraTrack);
+
+  final T cameraTrack;
+  final _members = <Object, Future<void> Function(T?)>{};
+  List<Future<void> Function(T?)>? _selection;
+  int _generation = 0;
+  int _opening = 0;
+
+  bool get canSelect => _members.isNotEmpty && _opening == 0;
+  void Function()? onAudienceChanged;
+
+  void openingPeer() {
+    _opening++;
+    _changed();
+  }
+
+  void finishedOpeningPeer() {
+    _opening--;
+    _changed();
+  }
+
+  void add(Object peer, Future<void> Function(T?) replace) {
+    _members[peer] = replace;
+    _changed();
+  }
+
+  void remove(Object peer) {
+    if (_members.remove(peer) != null) _changed();
+  }
+
+  bool selectExistingMembers() {
+    if (!canSelect) return false;
+    _selection = List.of(_members.values);
+    return true;
+  }
+
+  void _changed() {
+    _generation++;
+    onAudienceChanged?.call();
+  }
+
+  Future<void> replaceOutgoingVideo(T? track) async {
+    final snapshot = _selection;
+    if (snapshot == null)
+      throw StateError('No screen share audience selected.');
+    if (identical(track, cameraTrack)) {
+      // A peer that has left can reject the restore. Detach on that sender only,
+      // rather than blanking the successfully restored cameras of other peers.
+      await Future.wait(
+        snapshot.map((replace) async {
+          try {
+            await replace(track);
+          } catch (_) {
+            try {
+              await replace(null);
+            } catch (_) {}
+          }
+        }),
+      );
+      _selection = null;
+      return;
+    }
+    final generation = _generation;
+    for (final replace in snapshot) {
+      if (generation != _generation) {
+        throw StateError('Screen share audience changed.');
+      }
+      await replace(track);
     }
   }
 }

@@ -44,6 +44,7 @@ class _Provider implements NativeConsentedDisplayProvider<String> {
 Future<void> _tick() => Future<void>.delayed(Duration.zero);
 
 void main() {
+  groupAudienceTests();
   test('production native Dart does not call the unaudited display picker', () {
     final unsafe = RegExp(
       r'\b(?:getDisplayMedia|desktopCapturer|requestCapturePermission)\b',
@@ -210,6 +211,107 @@ void main() {
       expect(outbound.first, 'selected screen');
       expect(outbound.last, same(camera));
       expect(camera.toString(), 'muted camera');
+      await controller.dispose();
+    },
+  );
+}
+
+void groupAudienceTests() {
+  test(
+    'group share restores each fixed sender on a membership change',
+    () async {
+      final provider = _Provider();
+      final audience = NativeGroupDisplayAudience('camera');
+      final first = <String?>[], second = <String?>[], newcomer = <String?>[];
+      audience.add('first', (track) async => first.add(track));
+      audience.add('second', (track) async {
+        second.add(track);
+        if (track == 'camera') throw StateError('Peer already closed');
+      });
+      final selection = NativeDisplaySelection();
+      final capture = _Capture(selection);
+      provider.consent.complete(selection);
+      provider.started.complete(capture);
+      final controller = NativeScreenShareController(
+        provider: provider,
+        cameraTrack: 'camera',
+        replaceOutgoingVideo: audience.replaceOutgoingVideo,
+      );
+      audience.onAudienceChanged = () => unawaited(controller.stop());
+      expect(audience.selectExistingMembers(), true);
+      expect(await controller.start(), NativeScreenShareResult.sharing);
+      expect(first, ['selected screen']);
+      expect(second, ['selected screen']);
+      audience.openingPeer();
+      expect(capture.stopped, true);
+      expect(audience.selectExistingMembers(), false);
+      audience.add('newcomer', (track) async => newcomer.add(track));
+      audience.finishedOpeningPeer();
+      await controller.stop();
+      expect(first, ['selected screen', 'camera']);
+      expect(second, ['selected screen', 'camera', null]);
+      expect(newcomer, isEmpty);
+      await controller.dispose();
+    },
+  );
+
+  test(
+    'membership changing while picker is open never starts capture',
+    () async {
+      final provider = _Provider();
+      final audience = NativeGroupDisplayAudience('camera');
+      audience.add('first', (_) async => fail('Unexpected video swap'));
+      final controller = NativeScreenShareController(
+        provider: provider,
+        cameraTrack: 'camera',
+        replaceOutgoingVideo: audience.replaceOutgoingVideo,
+      );
+      audience.onAudienceChanged = () => unawaited(controller.stop());
+      expect(audience.selectExistingMembers(), true);
+      final starting = controller.start();
+      audience.remove('first');
+      provider.consent.complete(NativeDisplaySelection());
+      expect(await starting, NativeScreenShareResult.cancelled);
+      expect(provider.received, isNull);
+      expect(audience.canSelect, false);
+      await controller.dispose();
+    },
+  );
+
+  test(
+    'an audience change during one sender swap blocks all later swaps',
+    () async {
+      final provider = _Provider();
+      final audience = NativeGroupDisplayAudience('camera');
+      final swap = Completer<void>();
+      final first = <String?>[], second = <String?>[];
+      audience.add('first', (track) async {
+        first.add(track);
+        if (track == 'selected screen') await swap.future;
+      });
+      audience.add('second', (track) async => second.add(track));
+      final selection = NativeDisplaySelection();
+      final capture = _Capture(selection);
+      provider.consent.complete(selection);
+      provider.started.complete(capture);
+      final controller = NativeScreenShareController(
+        provider: provider,
+        cameraTrack: 'camera',
+        replaceOutgoingVideo: audience.replaceOutgoingVideo,
+      );
+      audience.onAudienceChanged = () => unawaited(controller.stop());
+      expect(audience.selectExistingMembers(), true);
+      final start = controller.start();
+      await _tick();
+      expect(first, ['selected screen']);
+      expect(second, isEmpty);
+      audience.remove('first');
+      expect(capture.stopped, true);
+      swap.complete();
+      expect(await start, NativeScreenShareResult.cancelled);
+      await controller.stop();
+      expect(first, ['selected screen', 'camera']);
+      expect(second, ['camera']);
       await controller.dispose();
     },
   );

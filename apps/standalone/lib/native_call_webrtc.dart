@@ -9,12 +9,64 @@ import 'native_screen_share.dart';
 
 /// One explicitly acquired camera/microphone stream, shared by all group peers.
 class WebRtcGroupCapture implements NativeCallGroupCapture {
-  WebRtcGroupCapture._(this._local, this._ice, this.localVideo);
+  WebRtcGroupCapture._(this._local, this._ice, this.localVideo) {
+    if (_local.getVideoTracks().firstOrNull case final camera?) {
+      final audience = _audience = NativeGroupDisplayAudience(camera);
+      audience.onAudienceChanged = _audienceChanged;
+      unawaited(_setupDisplay(audience, camera));
+    }
+  }
 
   final MediaStream _local;
   final List<CallFrame> _ice;
   final RTCVideoRenderer? localVideo;
   bool _closed = false;
+  NativeGroupDisplayAudience<MediaStreamTrack>? _audience;
+  MacOsCallDisplayProvider? _displayProvider;
+  NativeScreenShareController<MediaStreamTrack>? displayShare;
+  final displayState = ValueNotifier<int>(0);
+
+  bool get canStartDisplayShare => !_closed && _audience?.canSelect == true;
+
+  void _displayChanged() {
+    if (!_closed) displayState.value++;
+  }
+
+  void _audienceChanged() {
+    final share = displayShare;
+    if (share != null && (share.busy || share.sharing)) {
+      unawaited(share.stop());
+      unawaited(_displayProvider!.cancelPending());
+    }
+    _displayChanged();
+  }
+
+  Future<void> _setupDisplay(
+    NativeGroupDisplayAudience<MediaStreamTrack> audience,
+    MediaStreamTrack camera,
+  ) async {
+    final provider = MacOsCallDisplayProvider();
+    if (!await provider.probe() || _closed) return;
+    _displayProvider = provider;
+    displayShare = NativeScreenShareController(
+      provider: provider,
+      cameraTrack: camera,
+      replaceOutgoingVideo: audience.replaceOutgoingVideo,
+      onChanged: _displayChanged,
+    );
+    _displayChanged();
+  }
+
+  Future<NativeScreenShareResult> startDisplayShare() async {
+    final share = displayShare;
+    if (share == null || !share.supported) {
+      return NativeScreenShareResult.unsupported;
+    }
+    if (!share.canStart || !_audience!.selectExistingMembers()) {
+      return NativeScreenShareResult.busy;
+    }
+    return share.start();
+  }
 
   static Future<NativeCallGroupCapture> create(
     NativeCallMedia kind,
@@ -56,14 +108,23 @@ class WebRtcGroupCapture implements NativeCallGroupCapture {
     void Function(CallFrame) onSignal,
     void Function(bool) onConnection,
     bool Function() isCurrent,
-  ) => WebRtcCallPeer._open(
-    localVideo == null ? NativeCallMedia.audio : NativeCallMedia.video,
-    _ice,
-    onSignal,
-    onConnection,
-    () => !_closed && isCurrent(),
-    shared: _local,
-  );
+  ) async {
+    final audience = _audience;
+    audience?.openingPeer();
+    try {
+      return await WebRtcCallPeer._open(
+        localVideo == null ? NativeCallMedia.audio : NativeCallMedia.video,
+        _ice,
+        onSignal,
+        onConnection,
+        () => !_closed && isCurrent(),
+        shared: _local,
+        audience: audience,
+      );
+    } finally {
+      audience?.finishedOpeningPeer();
+    }
+  }
 
   @override
   void setMicrophoneEnabled(bool enabled) {
@@ -85,12 +146,16 @@ class WebRtcGroupCapture implements NativeCallGroupCapture {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _audience?.onAudienceChanged = null;
+    final stopShare = displayShare?.dispose();
+    final cancel = _displayProvider?.cancelPending();
+    displayState.dispose();
     final stop = WebRtcCallPeer._disposeLocal(_local);
     if (localVideo != null) {
       localVideo!.srcObject = null;
       await WebRtcCallPeer._ignore(localVideo!.dispose);
     }
-    await stop;
+    await Future.wait([stop, ?stopShare, ?cancel]);
   }
 }
 
@@ -105,11 +170,13 @@ class WebRtcCallPeer implements NativeCallPeer, NativeCallIceRecovery {
     this._send,
     this._connection,
     this._ownsLocal,
+    this._groupDisplayAudience,
   );
 
   final RTCPeerConnection _pc;
   final MediaStream _local;
   final bool _ownsLocal;
+  final NativeGroupDisplayAudience<MediaStreamTrack>? _groupDisplayAudience;
   final RTCVideoRenderer? localVideo;
   final RTCVideoRenderer? remoteVideo;
   final void Function(CallFrame) _send;
@@ -161,6 +228,7 @@ class WebRtcCallPeer implements NativeCallPeer, NativeCallIceRecovery {
     void Function(bool) onConnection,
     bool Function() isCurrent, {
     MediaStream? shared,
+    NativeGroupDisplayAudience<MediaStreamTrack>? audience,
   }) async {
     MediaStream? local;
     RTCPeerConnection? pc;
@@ -206,6 +274,7 @@ class WebRtcCallPeer implements NativeCallPeer, NativeCallIceRecovery {
         onSignal,
         onConnection,
         shared == null,
+        audience,
       );
       pc.onIceCandidate = connection._onLocalIce;
       pc.onTrack = (event) {
@@ -224,8 +293,12 @@ class WebRtcCallPeer implements NativeCallPeer, NativeCallIceRecovery {
       };
       for (final track in local.getTracks()) {
         final sender = await pc.addTrack(track, local);
-        if (video && shared == null && track.kind == 'video') {
-          unawaited(connection._setupDisplay(sender, track));
+        if (video && track.kind == 'video') {
+          if (audience != null) {
+            audience.add(connection, sender.replaceTrack);
+          } else if (shared == null) {
+            unawaited(connection._setupDisplay(sender, track));
+          }
         }
         if (!isCurrent()) throw const NativeCallException('Call canceled.');
       }
@@ -400,6 +473,7 @@ class WebRtcCallPeer implements NativeCallPeer, NativeCallIceRecovery {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+    _groupDisplayAudience?.remove(this);
     final stoppingShare = displayShare?.dispose() ?? Future<void>.value();
     await _displayProvider?.cancelPending();
     displayState.dispose();

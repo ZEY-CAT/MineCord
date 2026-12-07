@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
@@ -6,28 +7,42 @@ import 'native_calls.dart';
 import 'native_screen_share.dart';
 
 class _NativeScreenShareButton extends StatelessWidget {
-  const _NativeScreenShareButton({required this.peer});
-  final WebRtcCallPeer peer;
+  const _NativeScreenShareButton({
+    required this.state,
+    required this.controller,
+    required this.canBegin,
+    required this.begin,
+    this.group = false,
+  });
+  final ValueListenable<int> state;
+  final NativeScreenShareController<MediaStreamTrack>? Function() controller;
+  final bool Function() canBegin;
+  final Future<NativeScreenShareResult> Function() begin;
+  final bool group;
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
-    valueListenable: peer.displayState,
+    valueListenable: state,
     builder: (context, _, child) {
-      final share = peer.displayShare;
+      final share = controller();
       if (share == null || !share.supported) return const SizedBox.shrink();
       return IconButton(
-        tooltip: share.sharing ? 'Stop sharing screen' : 'Share screen',
+        tooltip: share.sharing
+            ? 'Stop sharing screen'
+            : group
+            ? 'Share screen with current group'
+            : 'Share screen',
         icon: Icon(
           share.sharing ? Icons.stop_screen_share : Icons.screen_share,
         ),
-        onPressed: share.busy
+        onPressed: !share.sharing && (!share.canStart || !canBegin())
             ? null
             : () async {
                 if (share.sharing) {
                   await share.stop();
                   return;
                 }
-                final result = await share.start();
+                final result = await begin();
                 if (context.mounted &&
                     result == NativeScreenShareResult.failed) {
                   ScaffoldMessenger.of(context).showSnackBar(
@@ -181,10 +196,28 @@ class NativeCallPanel extends StatelessWidget {
                       ),
                     if (!incoming &&
                         active.admitted &&
-                        active.phase == NativeCallPhase.connected &&
                         active.kind == NativeCallMedia.video &&
                         peer is WebRtcCallPeer)
-                      _NativeScreenShareButton(peer: peer),
+                      _NativeScreenShareButton(
+                        state: peer.displayState,
+                        controller: () => peer.displayShare,
+                        canBegin: () =>
+                            active.phase == NativeCallPhase.connected,
+                        begin: () => peer.displayShare!.start(),
+                      ),
+                    if (!incoming &&
+                        active.admitted &&
+                        active.kind == NativeCallMedia.video &&
+                        capture is WebRtcGroupCapture)
+                      _NativeScreenShareButton(
+                        state: capture.displayState,
+                        controller: () => capture.displayShare,
+                        canBegin: () =>
+                            active.phase == NativeCallPhase.connected &&
+                            capture.canStartDisplayShare,
+                        begin: capture.startDisplayShare,
+                        group: true,
+                      ),
                     TextButton(
                       onPressed: calls.end,
                       child: Text(
