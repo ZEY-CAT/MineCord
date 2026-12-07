@@ -2,6 +2,8 @@
 (() => {
   'use strict';
 
+  // Bound CPU and encoder pressure during initial negotiation on low-end PCs.
+  const initialCallPeerConcurrency = 3;
   const cameraConstraints = { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' };
   let callParticipantLimit = (() => {
     const value = Number(window.maxCallParticipants);
@@ -447,7 +449,9 @@
 
   async function makeCallPeer(user, init) {
     if (!activeCall || !me?.username || user === me.username || callPeers.has(user)) return callPeers.get(user) || null;
+    const callId = activeCall.id;
     const pc = new RTCPeerConnection(rtcConfig);
+    const current = () => activeCall?.id === callId && callPeers.get(user) === pc;
     pc._polite = !shouldInitiatePeer(user);
     pc._makingOffer = false;
     pc._ignoreOffer = false;
@@ -466,10 +470,11 @@
       }
     }
     pc.onicecandidate = event => {
-      if (!event.candidate || !activeCall) return;
-      send({ type: 'call_signal', callId: activeCall.id, to: user, data: { candidate: event.candidate } });
+      if (!event.candidate || !current()) return;
+      send({ type: 'call_signal', callId, to: user, data: { candidate: event.candidate } });
     };
     pc.ontrack = event => {
+      if (!current()) return;
       let stream = callUi.remoteStreams.get(user);
       if (!stream) {
         stream = event.streams[0] || new MediaStream();
@@ -478,13 +483,13 @@
       if (!stream.getTracks().includes(event.track)) stream.addTrack(event.track);
       ensureRemoteAudio(user, stream);
       if (event.track.kind === 'video') renderCallBar();
-      event.track.onended = () => renderCallBar();
+      event.track.onended = () => { if (current()) renderCallBar(); };
       renderCallBar();
     };
     if (init && shouldInitiatePeer(user)) {
       await createCallOffer(user, pc).catch(error => {
         console.warn('Could not offer call media:', error.message);
-        setVoiceStatus(`Could not start media with ${displayName(user)}.`, 'error');
+        if (current()) setVoiceStatus(`Could not start media with ${displayName(user)}.`, 'error');
       });
     }
     return pc;
@@ -555,11 +560,28 @@
         callUi.acquiring = false;
       }
     }
-    if (activeCall?.id !== callId || callUi.mediaGeneration !== generation) return;
+    const current = () => activeCall?.id === callId && callUi.mediaGeneration === generation;
+    if (!current()) return;
     startCallTimer();
-    for (const user of activeCall.participants) {
-      if (user !== me?.username) await makeCallPeer(user, shouldInitiatePeer(user));
+    const participants = [...activeCall.participants].filter(user => user !== me?.username);
+    let next = 0;
+    async function negotiate() {
+      while (current() && next < participants.length) {
+        const user = participants[next++];
+        // A member can leave while a previous offer is still being generated.
+        if (!activeCall.participants.has(user)) continue;
+        try {
+          await makeCallPeer(user, shouldInitiatePeer(user));
+        } catch (error) {
+          if (current() && activeCall.participants.has(user)) {
+            console.warn('Could not initialize call peer:', error.message);
+            setVoiceStatus(`Could not start media with ${displayName(user)}.`, 'error');
+          }
+        }
+      }
     }
+    await Promise.all(Array.from({ length: Math.min(initialCallPeerConcurrency, participants.length) }, negotiate));
+    if (!current()) return;
     sendCallMediaState();
     refreshCallAudioDevices();
     renderCallBar();
