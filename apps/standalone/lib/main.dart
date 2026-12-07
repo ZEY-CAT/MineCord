@@ -52,6 +52,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   String? status;
   bool loading = false, signingIn = false, sending = false, showingChat = false;
   bool loadingDirectory = false, openingDirect = false;
+  bool _historyReady = false;
   int generation = 0, historyRequest = 0;
   int _questBadgeRequest = 0;
   bool _newQuestRewards = false;
@@ -61,6 +62,14 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   int _performanceRevision = 0;
   Future<void> _performanceWrites = Future<void>.value();
   ThemeMode mode = ThemeMode.system;
+  late final _lightTheme = ThemeData(
+    colorSchemeSeed: const Color(0xff497d5d),
+    brightness: Brightness.light,
+  );
+  late final _darkTheme = ThemeData(
+    colorSchemeSeed: const Color(0xff82c09a),
+    brightness: Brightness.dark,
+  );
   NativeInboxController? inbox;
   AndroidMessageAlerts? messageAlerts;
   AndroidUpdates? androidUpdates;
@@ -973,6 +982,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       _newQuestRewards = false;
       selected = null;
       history = [];
+      _historyReady = false;
       direct = [];
       acceptedCallPeers = {};
       channels = [];
@@ -1069,10 +1079,25 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   }
 
   void open(_Thread thread, {List<MineCordRecord>? initial}) {
+    if (initial == null && selected == thread) {
+      // The desktop sidebar remains visible next to the active conversation.
+      // Clicking its selected row should not clear history or restart a read.
+      if (showingChat && (loading || _historyReady)) return;
+      final resumeWithHistory = _historyReady;
+      setState(() {
+        showingChat = true;
+        status = null;
+      });
+      // The phone back button only hid this conversation. Reuse that same
+      // in-memory view for the first frame, then reconcile with the server.
+      unawaited(loadHistory(thread, quiet: resumeWithHistory, markRead: true));
+      return;
+    }
     if (selected != null) drafts[selected!] = composer.text;
     setState(() {
       selected = thread;
       history = initial ?? [];
+      _historyReady = initial != null;
       if (initial != null) {
         historyRequest++;
         loading = false;
@@ -1088,7 +1113,11 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> loadHistory(_Thread thread, {bool quiet = false}) async {
+  Future<void> loadHistory(
+    _Thread thread, {
+    bool quiet = false,
+    bool markRead = false,
+  }) async {
     final g = generation, r = ++historyRequest;
     final previousIds = history.map((item) => item['id']).toSet();
     if (!quiet) setState(() => loading = true);
@@ -1107,12 +1136,20 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
             !previousIds.contains(item['id']) &&
             !fetchedIds.contains(item['id']),
       );
-      setState(() => history = [...result, ...arrived]);
-      if (!quiet) markDirectRead(thread);
+      setState(() {
+        history = [...result, ...arrived];
+        _historyReady = true;
+      });
+      if (!quiet || markRead) markDirectRead(thread);
     } catch (_) {
-      if (!quiet && mounted && g == generation && r == historyRequest) {
+      if ((!quiet || markRead) &&
+          mounted &&
+          g == generation &&
+          r == historyRequest) {
         setState(
-          () => status = 'Could not load messages. Use Refresh to retry.',
+          () => status = quiet
+              ? 'Could not refresh messages. Showing previously loaded messages.'
+              : 'Could not load messages. Use Refresh to retry.',
         );
       }
     } finally {
@@ -1189,14 +1226,8 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       ),
     ),
     themeMode: mode,
-    theme: ThemeData(
-      colorSchemeSeed: const Color(0xff497d5d),
-      brightness: Brightness.light,
-    ),
-    darkTheme: ThemeData(
-      colorSchemeSeed: const Color(0xff82c09a),
-      brightness: Brightness.dark,
-    ),
+    theme: _lightTheme,
+    darkTheme: _darkTheme,
     home: SafeArea(
       child: LayoutBuilder(
         builder: (context, constraints) {

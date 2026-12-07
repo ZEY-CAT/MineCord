@@ -8,6 +8,8 @@ import 'package:minecord_standalone/minecord_api.dart';
 class FixtureApi implements MineCordApi {
   bool fail = true;
   Completer<void>? sendGate;
+  Completer<void>? historyGate;
+  int directHistoryReads = 0;
   final sent = <String>[];
   @override
   Future<Map<String, dynamic>> login(String username, String password) async =>
@@ -32,11 +34,15 @@ class FixtureApi implements MineCordApi {
     },
   ];
   @override
-  Future<List<Map<String, dynamic>>> fetchDirectMessages(String peerId) async =>
-      [
-        {'id': 'welcome', 'from': peerId, 'text': 'Hey from the backend'},
-        for (final text in sent) {'id': text, 'from': 'tester', 'text': text},
-      ];
+  Future<List<Map<String, dynamic>>> fetchDirectMessages(String peerId) async {
+    directHistoryReads++;
+    await historyGate?.future;
+    return [
+      {'id': 'welcome', 'from': peerId, 'text': 'Hey from the backend'},
+      for (final text in sent) {'id': text, 'from': 'tester', 'text': text},
+    ];
+  }
+
   @override
   Future<List<Map<String, dynamic>>> fetchChannelMessages(
     String serverId,
@@ -70,6 +76,89 @@ Future<void> signIn(WidgetTester tester, FixtureApi api) async {
 }
 
 void main() {
+  testWidgets(
+    'navigation reuses root theme objects without changing settings',
+    (tester) async {
+      await signIn(tester, FixtureApi());
+      final root = find.byType(MaterialApp);
+      final initial = tester.widget<MaterialApp>(root);
+      await tester.tap(find.text('Friend'));
+      await tester.pumpAndSettle();
+      final next = tester.widget<MaterialApp>(root);
+      expect(next.theme, same(initial.theme));
+      expect(next.darkTheme, same(initial.darkTheme));
+      expect(next.themeMode, initial.themeMode);
+    },
+  );
+
+  testWidgets(
+    'active desktop row re-selection avoids redundant history reads',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1100, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final api = FixtureApi();
+      await signIn(tester, api);
+      for (var i = 0; i < 5; i++) {
+        await tester.tap(find.widgetWithText(ListTile, 'Friend').first);
+        await tester.pumpAndSettle();
+      }
+      expect(api.directHistoryReads, 1);
+      expect(find.text('Hey from the backend'), findsOneWidget);
+      await tester.tap(find.byTooltip('Refresh'));
+      await tester.pumpAndSettle();
+      expect(api.directHistoryReads, 2);
+    },
+  );
+
+  testWidgets('phone reopens the same chat before its server refresh replies', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 844));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = FixtureApi();
+    await signIn(tester, api);
+    await tester.tap(find.text('Friend'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    final gate = Completer<void>();
+    api.historyGate = gate;
+    await tester.tap(find.text('Friend'));
+    await tester.pump();
+    expect(find.text('Hey from the backend'), findsOneWidget);
+    expect(api.directHistoryReads, 2);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    gate.complete();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('sign-out discards the retained conversation view', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1100, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = FixtureApi();
+    await signIn(tester, api);
+    await tester.tap(find.text('Friend'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hey from the backend'), findsOneWidget);
+    await tester.tap(find.byTooltip('Sign out'));
+    await tester.pumpAndSettle();
+    expect(find.text('Hey from the backend'), findsNothing);
+    await tester.enterText(find.byType(TextField).at(0), 'another-account');
+    await tester.enterText(find.byType(TextField).at(1), 'test-password');
+    await tester.tap(find.text('Sign in'));
+    await tester.pumpAndSettle();
+    final gate = Completer<void>();
+    api.historyGate = gate;
+    await tester.tap(find.text('Friend'));
+    await tester.pump();
+    expect(find.text('Hey from the backend'), findsNothing);
+    expect(api.directHistoryReads, 2);
+    gate.complete();
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('pending sends appear only in their own thread until ack', (
     tester,
   ) async {
