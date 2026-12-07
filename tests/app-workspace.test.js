@@ -27,3 +27,26 @@ test('header Nitro action opens only the Nitro listing and cannot confirm a purc
   assert.match(features,/if \(purchase\) preparePurchase\(purchase\.dataset\.buy\)/);
   assert.match(features,/\$\('confirmPurchase'\)\.onclick = confirmPurchase/);
 });
+
+test('desktop and drawer cube buttons return to chat without changing the page or LIVE',()=>{
+  const {runInNewContext}=require('node:vm');
+  const buttons=[...html.matchAll(/<button[^>]*class="serverIcon mcChatHome"[^>]*onclick="([^"]+)"[^>]*>/g)];
+  assert.equal(buttons.length,2);
+  assert.ok(buttons.every(([tag])=>tag.includes('type="button"')&&!tag.includes('href')));
+  assert.doesNotMatch(html,/class="serverIcon" href="\/" aria-label="MineCord homepage"/);
+  assert.match(html,/id="railLiveBtn"[^>]*onclick="showHome\(true\)"/);
+  assert.match(html,/id="drawerHomeNav"[^>]*onclick="showHome\(true\)"/);
+  const handler=html.match(/function returnToMineCordChat\(fromDrawer\) \{[\s\S]*?\n\}/)?.[0];
+  assert.ok(handler);
+  const calls=[];
+  const ctx={
+    setAppPane:pane=>calls.push(pane),
+    closeDrawer:side=>calls.push('close:'+side),
+    $:id=>({focus:()=>calls.push('focus:'+id)})
+  };
+  for (const [index,[,click]] of buttons.entries()) {
+    calls.length=0;
+    runInNewContext(handler+'\n'+click,ctx);
+    assert.deepEqual(calls,['chat','close:side','close:right',...(index===1?['focus:sideDrawerBtn']:[])]);
+  }
+});
