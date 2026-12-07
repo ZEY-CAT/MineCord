@@ -840,6 +840,7 @@ function connect({ retry = false } = {}) {
         chatRetryAttempt = 0;
         chatRetryAllowed = false;
         setChatTransportState('connected');
+        window.minecordQuestSession?.(me?.id);
         if (catchUpOnReady) {
           catchUpOnReady = false;
           catchUpMineCordChat();
@@ -847,12 +848,14 @@ function connect({ retry = false } = {}) {
         // Warm the relay for future calls without delaying chat or presence.
         window.warmMineCordVoice?.();
       }
+      if (message.type === 'quest_reward') window.minecordQuestReward?.(me?.id);
     } catch (error) { console.error(error); }
   };
   socket.onclose = event => {
     if (ws !== socket || me?.id !== accountId) return;
     chatComposer.disconnected();
     setChatTransportState(event.code === 1008 ? 'offline' : 'reconnecting');
+    if (event.code === 1008) window.minecordQuestSession?.(null);
     leaveServerVoice(false);
     finishCall(false);
     hideIncomingCall();

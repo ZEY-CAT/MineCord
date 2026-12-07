@@ -1,6 +1,49 @@
 (() => {
   'use strict';
 
+  let account = null;
+  let hasNewRewards = false;
+  let badgeRequest = 0;
+  let accountRevision = 0;
+
+  function setBadge(value) {
+    hasNewRewards = value === true;
+    for (const button of document.querySelectorAll('.minecordQuestsNav')) {
+      button.querySelector('.minecordQuestBadge').hidden = !hasNewRewards;
+      button.setAttribute('aria-label', hasNewRewards ? 'Quests, new rewards' : 'Quests');
+    }
+  }
+
+  async function refreshBadge() {
+    if (!account) return;
+    const id = ++badgeRequest;
+    try {
+      const res = await fetch('/api/quests', { cache: 'no-store' });
+      if (!res.ok || id !== badgeRequest) return;
+      const result = await res.json();
+      if (id === badgeRequest) setBadge(result?.autoClaims === true && result?.hasNewRewards === true);
+    } catch { /* retain the last server-confirmed state until reconnect */ }
+  }
+
+  window.minecordQuestSession = id => {
+    const next = typeof id === 'string' && id ? id : null;
+    if (next !== account) {
+      account = next;
+      accountRevision++;
+      badgeRequest++;
+      latestLoad++;
+      setBadge(false);
+    }
+    if (account) refreshBadge();
+  };
+
+  window.minecordQuestReward = id => {
+    if (!account || id !== account) return;
+    const panel = document.getElementById('minecordQuests');
+    if (panel?.open) loadQuests(panel);
+    else refreshBadge();
+  };
+
   function showQuests() {
     const panel = document.getElementById('minecordQuests');
     if (!panel.open) panel.showModal();
@@ -14,7 +57,12 @@
     button.id = newId;
     button.type = 'button';
     button.className = 'navItem minecordQuestsNav';
-    button.textContent = 'Quests';
+    const badge = field('span', '!');
+    badge.className = 'minecordQuestBadge';
+    badge.hidden = !hasNewRewards;
+    badge.setAttribute('aria-hidden', 'true');
+    button.append(document.createTextNode('Quests'), badge);
+    button.setAttribute('aria-label', hasNewRewards ? 'Quests, new rewards' : 'Quests');
     button.setAttribute('aria-haspopup', 'dialog');
     button.setAttribute('aria-controls', 'minecordQuests');
     button.addEventListener('click', showQuests);
@@ -27,7 +75,7 @@
     return element;
   }
 
-  function questCard(quest, panel) {
+  function questCard(quest, panel, autoClaims = false) {
     const card = document.createElement('article');
     if (quest.imageUrl) {
       const picture = document.createElement('img');
@@ -42,7 +90,12 @@
     card.append(field('h3', quest.title), field('p', quest.description),
       field('strong', `Listed reward: ${quest.rewardCredits.toLocaleString()} MineCreds`));
     if (Number.isSafeInteger(quest.claimedReward)) {
-      card.append(field('p', `Claimed ${quest.claimedReward.toLocaleString()} MineCreds.`));
+      const label = autoClaims && quest.autoCredited === true ? 'Automatically credited' : 'Claimed';
+      card.append(field('p', `${label} ${quest.claimedReward.toLocaleString()} MineCreds.`));
+    } else if (autoClaims) {
+      if (quest.completionStatus === 'unsupported') card.append(field('p', 'Automatic completion cannot be verified yet.'));
+      else if (quest.completionStatus === 'completed') card.append(field('p', 'Completed. Reward pending.'));
+      else card.append(field('p', 'In progress'));
     } else if (quest.canClaim === true) {
       const button = field('button', 'Claim reward');
       button.type = 'button';
@@ -75,8 +128,23 @@
   }
 
   let latestLoad = 0;
+  async function acknowledgeVisibleRewards(questIds, revision) {
+    if (!account || !questIds.length || revision !== accountRevision) return;
+    try {
+      const res = await fetch('/api/quests/rewards/seen', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ questIds })
+      });
+      if (!res.ok || revision !== accountRevision) return;
+      // Re-read the authoritative badge: another reward can arrive while the
+      // previously displayed receipts are being acknowledged.
+      refreshBadge();
+    } catch { /* leave the server's badge intact */ }
+  }
+
   async function loadQuests(panel) {
     const request = ++latestLoad;
+    const revision = accountRevision;
     const list = panel.querySelector('.minecordQuestList');
     const status = panel.querySelector('.minecordQuestStatus');
     const lookup = panel.querySelector('.minecordQuestAccount');
@@ -90,12 +158,23 @@
       if (request !== latestLoad || !panel.open) return;
       if (res.status === 401) { status.textContent = 'Sign in to see quests.'; return; }
       if (!res.ok) throw new Error();
-      const { quests, canFindApprovalAccount } = await res.json();
+      const { quests, canFindApprovalAccount, autoClaims, hasNewRewards: unseen } = await res.json();
       if (!Array.isArray(quests)) throw new Error();
       if (request !== latestLoad || !panel.open) return;
-      status.textContent = quests.length ? 'You can claim a listed reward after the owner approves it for your account.' : 'No quests are available yet.';
-      list.replaceChildren(...quests.map(quest => questCard(quest, panel)));
-      lookup.hidden = canFindApprovalAccount !== true;
+      status.textContent = quests.length
+        ? autoClaims === true
+          ? 'MineCord adds rewards automatically when it can verify you completed a quest.'
+          : 'You can claim a listed reward after the owner approves it for your account.'
+        : 'No quests are available yet.';
+      list.replaceChildren(...quests.map(quest => questCard(quest, panel, autoClaims === true)));
+      lookup.hidden = autoClaims === true || canFindApprovalAccount !== true;
+      if (autoClaims === true && revision === accountRevision) {
+        setBadge(unseen === true);
+        const displayed = quests.filter(quest => quest.newReward === true && quest.autoCredited === true && Number.isSafeInteger(quest.claimedReward)).map(quest => quest.id);
+        requestAnimationFrame(() => {
+          if (panel.open && request === latestLoad) acknowledgeVisibleRewards(displayed, revision);
+        });
+      }
     } catch {
       if (request === latestLoad && panel.open) status.textContent = 'Could not load quests. Close this page and try again.';
     }
@@ -129,6 +208,7 @@
     document.body.append(panel);
     makeButton('shopNav', 'minecordQuestsNav');
     makeButton('drawerShopNav', 'minecordDrawerQuestsNav');
+    if (typeof me !== 'undefined' && me?.id) window.minecordQuestSession(me.id);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
