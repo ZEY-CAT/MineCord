@@ -123,8 +123,6 @@ void main() {
   testWidgets(
     'desktop video call offers an explicit browser or clipboard handoff',
     (tester) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-      addTearDown(() => debugDefaultTargetPlatformOverride = null);
       const bridge = MethodChannel('net.minecord/browser-auth');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -201,5 +199,6 @@ void main() {
       calls.end();
       await tester.pumpAndSettle();
     },
+    variant: TargetPlatformVariant({TargetPlatform.windows}),
   );
 }
