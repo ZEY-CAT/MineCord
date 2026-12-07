@@ -246,10 +246,10 @@ final class NativeQuestRewardBadge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => hasNewRewards
-      ? const Semantics(
+      ? Semantics(
           label: 'New quest rewards',
           excludeSemantics: true,
-          child: Badge(label: Text('!')),
+          child: const Badge(label: Text('!')),
         )
       : const SizedBox.shrink();
 }
