@@ -21,7 +21,15 @@ const items = document.querySelector('#items');
 const detail = document.querySelector('#detail');
 const controllerStatus = document.querySelector('#controller-status');
 let activeTab = tabs[0];
-let previousInput = '';
+const FIRST_REPEAT_MS = 350;
+const REPEAT_MS = 125;
+const STICK_TRIGGER = 0.65;
+const STICK_RELEASE = 0.45;
+let heldDirection = '';
+let stickDirection = '';
+let repeatAt = 0;
+let primaryHeld = false;
+let secondaryHeld = false;
 let waitForNeutral = true;
 const horizontalTabs = window.matchMedia('(max-width: 480px)');
 let activeController = null;
@@ -96,10 +104,31 @@ function schedulePoll() {
 
 function resetInput() {
   waitForNeutral = true;
-  previousInput = '';
+  heldDirection = '';
+  stickDirection = '';
+  repeatAt = 0;
+  primaryHeld = secondaryHeld = false;
 }
 
-function pollGamepad() {
+function readDirection(gamepad) {
+  const pressed = index => Boolean(gamepad.buttons[index]?.pressed);
+  const x = gamepad.axes[0] || 0;
+  const y = gamepad.axes[1] || 0;
+  const axes = { left: -x, right: x, up: -y, down: y };
+  // Keep the current stick direction through moderate jitter and diagonals.
+  if (!stickDirection || axes[stickDirection] < STICK_RELEASE) {
+    stickDirection = Math.max(Math.abs(x), Math.abs(y)) < STICK_TRIGGER ? ''
+      : Math.abs(x) > Math.abs(y) ? x < 0 ? 'left' : 'right' : y < 0 ? 'up' : 'down';
+  }
+  if ([12, 13, 14, 15].some(pressed)) {
+    if (pressed(12) !== pressed(13)) return pressed(12) ? 'up' : 'down';
+    if (pressed(14) !== pressed(15)) return pressed(14) ? 'left' : 'right';
+    return '';
+  }
+  return stickDirection;
+}
+
+function pollGamepad(now) {
   frame = null;
   if (!canPoll()) {
     resetInput();
@@ -122,18 +151,38 @@ function pollGamepad() {
       : 'Press a button on a connected controller to begin.';
   }
   if (gamepad) {
-    const pressed = index => gamepad.buttons[index]?.pressed;
-    const input = pressed(12) || gamepad.axes[1] < -0.65 ? 'up'
-      : pressed(13) || gamepad.axes[1] > 0.65 ? 'down'
-        : pressed(14) || gamepad.axes[0] < -0.65 ? 'left'
-          : pressed(15) || gamepad.axes[0] > 0.65 ? 'right'
-            : pressed(0) ? 'select' : pressed(1) ? 'back' : '';
-    if (!input && waitForNeutral) {
-      waitForNeutral = false;
-      controllerStatus.textContent = 'Controller connected.';
+    const direction = readDirection(gamepad);
+    const primary = Boolean(gamepad.buttons[0]?.pressed);
+    const secondary = Boolean(gamepad.buttons[1]?.pressed);
+    const selectEdge = primary && !primaryHeld;
+    const backEdge = secondary && !secondaryHeld;
+    primaryHeld = primary;
+    secondaryHeld = secondary;
+    if (waitForNeutral) {
+      const anyDirectionButton = [12, 13, 14, 15].some(index => gamepad.buttons[index]?.pressed);
+      const stickAtRest = gamepad.axes.slice(0, 2).every(axis => Math.abs(axis) < STICK_RELEASE);
+      if (!anyDirectionButton && stickAtRest && !primary && !secondary) {
+        waitForNeutral = false;
+        controllerStatus.textContent = 'Controller connected.';
+      }
+    } else if (primary || secondary) {
+      heldDirection = '';
+      // An overlapping confirmation is discarded, never deferred until release.
+      if (!direction && !(primary && secondary)) {
+        if (selectEdge) move('select');
+        if (backEdge) move('back');
+      }
+    } else if (direction !== heldDirection) {
+      heldDirection = direction;
+      if (direction) {
+        move(direction);
+        repeatAt = now + FIRST_REPEAT_MS;
+      }
+    } else if (direction && now >= repeatAt) {
+      move(direction);
+      // After a slow frame, repeat once, never catch up in a burst.
+      repeatAt = now + REPEAT_MS;
     }
-    if (!waitForNeutral && input && input !== previousInput) move(input);
-    previousInput = input;
   }
   schedulePoll();
 }

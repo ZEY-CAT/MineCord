@@ -12,6 +12,7 @@ function fixture({ compact = false } = {}) {
   const frames = new Map();
   let frameId = 0;
   let calls = 0;
+  let time = 0;
   let pads = [];
   let focused = true;
   const document = { activeElement: null, hidden: false, hasFocus: () => focused };
@@ -60,11 +61,12 @@ function fixture({ compact = false } = {}) {
     get reads() { return calls; },
     get queuedFrames() { return frames.size; },
     setPads(value) { pads = value; },
-    frame() {
+    frame(elapsed = 16) {
+      time += elapsed;
       const next = frames.entries().next().value;
       if (next) {
         frames.delete(next[0]);
-        next[1]();
+        next[1](time);
       }
     },
     hide(value) {
@@ -84,9 +86,10 @@ function fixture({ compact = false } = {}) {
   };
 }
 
-function pad(index, button, id = 'standard test controller') {
-  const buttons = Array.from({ length: 16 }, (_, i) => ({ pressed: i === button }));
-  return { index, id, buttons, connected: true, axes: [0, 0], mapping: 'standard' };
+function pad(index, button, id = 'standard test controller', axes = [0, 0]) {
+  const pressed = Array.isArray(button) ? button : [button];
+  const buttons = Array.from({ length: 16 }, (_, i) => ({ pressed: pressed.includes(i) }));
+  return { index, id, buttons, connected: true, axes, mapping: 'standard' };
 }
 
 test('Switch prototype follows the visible navigation axis and returns focus to its tab', () => {
@@ -174,4 +177,68 @@ test('background pauses polling and resume/blur require release before focus rec
   f.setPads([pad(0, 0)]);
   f.frame();
   assert.equal(f.detail.textContent, 'Sam is away.');
+});
+
+test('holding a direction repeats after a delay, without jumping after a slow frame', () => {
+  const f = fixture();
+  f.tabs[0].focus();
+  f.setPads([pad(0)]);
+  f.frame();
+  f.setPads([pad(0, 13)]);
+  f.frame();
+  assert.equal(f.document.activeElement, f.tabs[1]);
+  f.frame(349);
+  assert.equal(f.document.activeElement, f.tabs[1]);
+  f.frame(1);
+  assert.equal(f.document.activeElement, f.tabs[2]);
+  f.frame(700);
+  assert.equal(f.document.activeElement, f.tabs[0]);
+  f.frame(124);
+  assert.equal(f.document.activeElement, f.tabs[0]);
+  f.frame(1);
+  assert.equal(f.document.activeElement, f.tabs[1]);
+  f.setPads([pad(0)]);
+  f.frame(900);
+  assert.equal(f.document.activeElement, f.tabs[1]);
+});
+
+test('stick waits for a real neutral sample after reconnection and resists direction jitter', () => {
+  const f = fixture({ compact: true });
+  f.tabs[0].focus();
+  const sample = (x, y, elapsed) => {
+    f.setPads([pad(0, null, 'stick', [x, y])]);
+    f.frame(elapsed);
+  };
+  sample(.60, 0);
+  sample(.80, 0);
+  assert.equal(f.document.activeElement, f.tabs[0]);
+  sample(0, 0);
+  sample(.80, .35);
+  assert.equal(f.document.activeElement, f.tabs[1]);
+  sample(.54, .75);
+  assert.equal(f.document.activeElement, f.tabs[1]);
+  sample(.54, .75, 350);
+  assert.equal(f.document.activeElement, f.tabs[2]);
+  assert.equal(f.tabs[0].attrs['aria-current'], 'page');
+});
+
+test('holding select with direction or back cannot activate after the other control releases', () => {
+  const f = fixture();
+  f.tabs[0].focus();
+  f.setPads([pad(0)]);
+  f.frame();
+  for (const overlap of [13, 1]) {
+    f.setPads([pad(0, [0, overlap])]);
+    f.frame();
+    f.setPads([pad(0, 0)]);
+    f.frame(1000);
+    assert.equal(f.document.activeElement, f.tabs[0]);
+    f.setPads([pad(0)]);
+    f.frame();
+  }
+  f.setPads([pad(0, 0)]);
+  f.frame();
+  assert.equal(f.document.activeElement, f.items.firstElementChild);
+  f.frame(1000);
+  assert.equal(f.detail.textContent, '');
 });
