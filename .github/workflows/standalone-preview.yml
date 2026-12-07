@@ -2,7 +2,7 @@ name: Standalone preview
 
 on:
   push:
-    branches: [dev/minecord-standalone]
+    branches: [dev/minecord-standalone, feature/minecord-client-next]
     tags: ['standalone-preview-*']
     paths: ['apps/standalone/**', '.github/workflows/standalone-preview.yml']
   pull_request:
@@ -28,14 +28,15 @@ jobs:
         shell: bash
         env:
           TAG_EVENT: ${{ startsWith(github.ref, 'refs/tags/standalone-preview-') }}
+          DEDICATED_IOS: ${{ github.ref == 'refs/heads/feature/minecord-client-next' }}
         run: |
           set -euo pipefail
-          matrix=$(jq -cn --arg tag "$TAG_EVENT" '{include: ([
+          matrix=$(jq -cn --arg tag "$TAG_EVENT" --arg dedicatedIos "$DEDICATED_IOS" '{include: ([
             {runner:"windows-2025", build:"windows", artifact:"build/windows/x64/runner/Release"},
             {runner:"ubuntu-24.04", build:"linux", artifact:"build/linux/MineCord-linux-x64-preview.tar.gz"},
             {runner:"macos-26", build:"macos", artifact:"build/macos/MineCord-macOS-universal-unsigned.zip"},
             {runner:"ubuntu-24.04", build:"apk", artifact:(if $tag == "true" then "build/app/outputs/flutter-apk/app-release.apk" else "build/app/outputs/flutter-apk/app-debug.apk" end)}
-          ] + (if $tag == "true" then [] else [{runner:"macos-26", build:"ios", artifact:"build/ios/preview-dist/*"}] end))}')
+          ] + (if $tag == "true" or $dedicatedIos == "true" then [] else [{runner:"macos-26", build:"ios", artifact:"build/ios/preview-dist/*"}] end))}')
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
   verify:
     if: ${{ !startsWith(github.ref, 'refs/tags/standalone-preview-') }}
