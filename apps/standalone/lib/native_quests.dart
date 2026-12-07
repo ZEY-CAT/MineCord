@@ -3,13 +3,33 @@
 /// The binding supplies a session-bound GET /api/quests and optional POST
 /// /api/quests/claim. No client price, balance or account ID is passed.
 final class NativeQuests {
-  const NativeQuests({required this.load, this.submitClaim});
+  const NativeQuests({
+    required this.load,
+    this.submitClaim,
+    this.markRewardsSeen,
+  });
   final Future<(int, Map<String, dynamic>)> Function() load;
   final Future<(int, Map<String, dynamic>)> Function(String)? submitClaim;
+  final Future<(int, Map<String, dynamic>)> Function(List<String>)?
+  markRewardsSeen;
 
   bool get canSubmitClaims => submitClaim != null;
 
   Future<List<NativeQuest>> fetch() async => (await fetchDirectory()).quests;
+
+  Future<bool> acknowledgeRewards(NativeQuestDirectory directory) async {
+    final mark = markRewardsSeen;
+    final ids = directory.unseenRewardIds;
+    if (mark == null || !directory.autoClaims || ids.isEmpty) {
+      return directory.hasNewRewards;
+    }
+    final (status, data) = await mark(ids);
+    final remaining = data['hasNewRewards'];
+    if (status != 200 || data['ok'] != true || remaining is! bool) {
+      throw const NativeQuestError('Could not update the quest reward badge.');
+    }
+    return remaining;
+  }
 
   Future<NativeQuestDirectory> fetchDirectory() async {
     final (status, response) = await load();

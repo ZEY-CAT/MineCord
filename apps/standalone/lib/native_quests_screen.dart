@@ -4,9 +4,14 @@ import 'native_quests.dart';
 
 /// Native quest directory. Listing and refreshing do not claim rewards.
 final class NativeQuestsScreen extends StatefulWidget {
-  const NativeQuestsScreen({super.key, required this.quests});
+  const NativeQuestsScreen({
+    super.key,
+    required this.quests,
+    this.onBadgeChanged,
+  });
 
   final NativeQuests quests;
+  final ValueChanged<bool>? onBadgeChanged;
 
   @override
   State<NativeQuestsScreen> createState() => _NativeQuestsScreenState();
@@ -16,10 +21,11 @@ final class _NativeQuestsScreenState extends State<NativeQuestsScreen> {
   late Future<NativeQuestDirectory> _results = widget.quests.fetchDirectory();
   final _attempted = <String>{};
   bool _claiming = false;
+  bool _marking = false;
   String? _feedback;
 
   void _reload() {
-    if (_claiming) return;
+    if (_claiming || _marking) return;
     final next = widget.quests.fetchDirectory();
     setState(() {
       _results = next;
@@ -33,7 +39,38 @@ final class _NativeQuestsScreenState extends State<NativeQuestsScreen> {
       _results = widget.quests.fetchDirectory();
       _attempted.clear();
       _claiming = false;
+      _marking = false;
       _feedback = null;
+    }
+  }
+
+  Future<void> _markNewRewards(NativeQuestDirectory directory) async {
+    if (_marking || _claiming || directory.unseenRewardIds.isEmpty) return;
+    final adapter = widget.quests;
+    setState(() {
+      _marking = true;
+    });
+    try {
+      final remaining = await adapter.acknowledgeRewards(directory);
+      if (!mounted || !identical(widget.quests, adapter)) return;
+      widget.onBadgeChanged?.call(remaining);
+      final next = adapter.fetchDirectory();
+      setState(() {
+        _results = next;
+        _feedback = null;
+      });
+    } catch (_) {
+      if (mounted && identical(widget.quests, adapter)) {
+        setState(() {
+          _feedback = 'Could not clear the quest reward badge.';
+        });
+      }
+    } finally {
+      if (mounted && identical(widget.quests, adapter)) {
+        setState(() {
+          _marking = false;
+        });
+      }
     }
   }
 
@@ -161,6 +198,14 @@ final class _NativeQuestsScreenState extends State<NativeQuestsScreen> {
                               SizedBox(width: 8),
                               Expanded(child: Text('New quest rewards')),
                             ],
+                          ),
+                        if (directory.unseenRewardIds.isNotEmpty &&
+                            widget.quests.markRewardsSeen != null)
+                          TextButton(
+                            onPressed: _marking
+                                ? null
+                                : () => _markNewRewards(directory),
+                            child: const Text('Mark new rewards as seen'),
                           ),
                         Text(
                           directory.autoClaims

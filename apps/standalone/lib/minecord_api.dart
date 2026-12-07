@@ -414,6 +414,14 @@ final class HttpMineCordApi
           body: {'questId': questId},
         );
       }),
+      markRewardsSeen: (questIds) => _enqueue(() {
+        requireSameSession();
+        return _request(
+          'POST',
+          '/api/quests/rewards/seen',
+          body: {'questIds': questIds},
+        );
+      }),
     );
   }
 
@@ -815,6 +823,7 @@ final class HttpMineCordApi
                     'group_dm_left',
                     'group_dm_message',
                     'group_dm_unread',
+                    'quest_reward',
                     'message',
                   }.contains(response['type']))) {
             _events.add(response);

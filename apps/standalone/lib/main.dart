@@ -50,6 +50,8 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   bool loading = false, signingIn = false, sending = false, showingChat = false;
   bool loadingDirectory = false, openingDirect = false;
   int generation = 0, historyRequest = 0;
+  int _questBadgeRequest = 0;
+  bool _newQuestRewards = false;
   Timer? refreshTimer;
   ThemeMode mode = ThemeMode.system;
   NativeInboxController? inbox;
@@ -181,6 +183,11 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
 
   void onMineCordEvent(MineCordRecord frame) {
     if (!mounted || account == null) return;
+    if (frame['type'] == 'quest_reward' && frame['hasNewRewards'] == true) {
+      _questBadgeRequest++;
+      setState(() => _newQuestRewards = true);
+      return;
+    }
     inbox?.acceptFrame(frame);
     messageAlerts?.acceptFrame(frame);
     final thread = selected;
@@ -538,10 +545,23 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       );
     } else if (section == 'quests' && transport != null) {
       final quests = transport!.quests;
+      final activeGeneration = generation;
       unawaited(
         navigator.currentState?.push<void>(
           MaterialPageRoute(
-            builder: (_) => NativeQuestsScreen(key: accountKey, quests: quests),
+            builder: (_) => NativeQuestsScreen(
+              key: accountKey,
+              quests: quests,
+              onBadgeChanged: (remaining) {
+                if (!mounted ||
+                    activeGeneration != generation ||
+                    account == null)
+                  return;
+                _questBadgeRequest++;
+                setState(() => _newQuestRewards = remaining);
+                unawaited(_refreshQuestBadge());
+              },
+            ),
           ),
         ),
       );
@@ -756,7 +776,11 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     inbox?.startSession(label(result['username']));
     nativeCalls?.setAccount(label(result['username']));
     messageAlerts?.startSession(label(result['username']));
-    setState(() => account = result);
+    setState(() {
+      account = result;
+      _newQuestRewards = false;
+    });
+    unawaited(_refreshQuestBadge());
     refreshTimer?.cancel();
     refreshTimer = Timer.periodic(const Duration(seconds: 8), (_) {
       if (selected != null && !loading && !sending) {
@@ -764,6 +788,26 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       }
     });
     await loadDirectory();
+  }
+
+  Future<void> _refreshQuestBadge() async {
+    final client = transport;
+    if (client == null || account == null) return;
+    final activeGeneration = generation;
+    final request = ++_questBadgeRequest;
+    try {
+      final directory = await client.quests.fetchDirectory();
+      if (!mounted ||
+          generation != activeGeneration ||
+          request != _questBadgeRequest)
+        return;
+      setState(
+        () =>
+            _newQuestRewards = directory.autoClaims && directory.hasNewRewards,
+      );
+    } catch (_) {
+      // Keep the last server-confirmed badge until the next reward or refresh.
+    }
   }
 
   Future<void> signIn() async {
@@ -858,6 +902,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     setState(() {
       signingIn = true;
       account = null;
+      _newQuestRewards = false;
       selected = null;
       history = [];
       direct = [];
@@ -1158,9 +1203,21 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                           child: Text('Minecraft accounts & worlds'),
                         ),
                       if (transport != null)
-                        const PopupMenuItem(
+                        PopupMenuItem(
                           value: 'quests',
-                          child: Text('Quests'),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.assignment_outlined),
+                              const SizedBox(width: 8),
+                              const Text('Quests'),
+                              if (_newQuestRewards) ...[
+                                const SizedBox(width: 8),
+                                const NativeQuestRewardBadge(
+                                  hasNewRewards: true,
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
                       if (transport != null)
                         const PopupMenuItem(
