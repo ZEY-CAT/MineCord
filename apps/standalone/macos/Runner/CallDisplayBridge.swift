@@ -29,7 +29,7 @@ final class CallDisplayBridge: NSObject {
   private func handle(_ call: FlutterMethodCall, _ result: @escaping FlutterResult) {
     switch call.method {
     case "supported":
-      result(FlutterWebRTCPlugin.instance(forMessenger: messenger)?.peerConnectionFactory != nil)
+      result(FlutterWebRTCPlugin.instance(for: messenger)?.peerConnectionFactory != nil)
     case "choose":
       guard let nextOwner = call.arguments as? String,
         choice == nil, starting == nil, capture == nil else {
@@ -56,20 +56,21 @@ final class CallDisplayBridge: NSObject {
     case "start":
       guard let receipt = call.arguments as? String, let selected = selection,
         selected.0 == receipt, starting == nil, capture == nil,
-        let plugin = FlutterWebRTCPlugin.instance(forMessenger: messenger),
-        let factory = plugin.peerConnectionFactory, plugin.localTracks != nil
+        let plugin = FlutterWebRTCPlugin.instance(for: messenger),
+        let factory = plugin.peerConnectionFactory,
+        let tracks = plugin.localTracks
       else { return result(FlutterError(code: "selection", message: nil, details: nil)) }
       selection = nil
       starting = result
       let session = CallDisplayCapture(factory: factory)
       capture = session
       do {
-        try session.start(filter: selected.1) { [weak self, weak session] ok in
+        try session.start(filter: selected.1) { [weak self, weak session] (ok: Bool) in
           guard let self, let session, self.capture === session,
             let completion = self.starting else { return }
           self.starting = nil
           if ok {
-            plugin.localTracks?[session.id] = LocalVideoTrack(track: session.track)
+            tracks.setObject(LocalVideoTrack(track: session.track), forKey: session.id as NSString)
             completion(session.id)
           } else {
             self.stop(session)
@@ -110,8 +111,8 @@ final class CallDisplayBridge: NSObject {
     guard capture === session else { return }
     capture = nil
     session.stop()
-    FlutterWebRTCPlugin.instance(forMessenger: messenger)?
-      .localTracks?.removeValue(forKey: session.id)
+    FlutterWebRTCPlugin.instance(for: messenger)?
+      .localTracks?.removeObject(forKey: session.id)
     let pending = starting
     starting = nil
     pending?(FlutterError(code: "ended", message: nil, details: nil))
