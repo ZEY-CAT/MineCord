@@ -114,7 +114,9 @@ test('Apple downloads distinguish the native app from optional Safari installati
   assert.match(native, /Native app for iPhone and iPad/);
   assert.match(native, /unsigned device IPA/);
   assert.match(native, /signing and provisioning are required before installation/i);
-  assert.match(native, /actions\/workflows\/ios-device-unsigned\.yml/);
+  assert.match(native, /actions\/workflows\/standalone-ios-device-tester\.yml/);
+  assert.match(native, /Earlier unsigned build workflow/);
+  assert.match(native, /iLoader/);
   assert.match(native, /TestFlight and App Store downloads are unavailable/);
   assert.doesNotMatch(native, /href="[^"]+\.ipa(?:[?#"][^\s]*)/i);
   assert.match(web, /Optional Safari installation/);

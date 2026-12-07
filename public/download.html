@@ -63,6 +63,7 @@
   }
   h1 { font-size: clamp(34px, 6vw, 56px); line-height: 1.05; margin: 18px 0 12px; letter-spacing: -1px; }
   .lead { color: var(--muted); font-size: clamp(15px, 2.2vw, 18px); max-width: 640px; margin: 0 auto; }
+  .build-heading { margin: 24px 0 0; font-size: 22px; }
   .grid {
     display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
     gap: 18px; padding: 34px 0 18px;
@@ -171,7 +172,7 @@
 <script src="/public-analytics.js?v=2" defer></script>
 
 
-  <section id="downloadGrid" class="grid" aria-live="polite">
+  <section id="downloadOptions" class="grid" aria-label="Web app and standalone previews">
     <article class="card" id="webCard">
       <div class="card-head">
         <span class="card-icon" aria-hidden="true">
@@ -185,14 +186,24 @@
       <p>The full MineCord experience in your browser with real-time chat, games, and voice.</p>
       <a class="btn primary" href="/app">Open Web App</a>
     </article>
+    <article class="card" id="standalonePreview">
+      <div class="card-head">
+        <img class="card-icon" src="/icons/minecord-icon.svg?v=white-cube-v1" width="42" height="42" alt="">
+        <div><h2>Standalone preview builds</h2><div class="meta">Windows, macOS, Linux, and Android</div></div>
+      </div>
+      <p>These are test builds, not stable releases. Desktop packages are unsigned and the Android APK is a debug build. Use the web app if you do not want to test a preview.</p>
+      <a class="btn ghost" href="https://github.com/ZEY-CAT/MineCord/actions/workflows/standalone-preview.yml?query=branch%3Afeature%2Fminecord-client-next">Find standalone previews</a>
+      <p class="meta">Sign in to GitHub, pick a successful preview run, then download your platform from Artifacts. Artifacts expire.</p>
+    </article>
     <article class="card" id="appleNative">
       <div class="card-head">
         <img class="card-icon" src="/icons/apple-touch-icon.png?v=white-cube-v1" width="48" height="48" alt="">
-        <div><h2>Native app for iPhone and iPad</h2><div class="meta">iOS and iPadOS</div></div>
+        <div><h2>Native app for iPhone and iPad</h2><div class="meta">iOS and iPadOS · Personal testing</div></div>
       </div>
-      <p>The native app has passed simulator testing. For personal testing, download the unsigned device IPA from GitHub Actions and sign it on your computer with your own Apple Account. Physical-device installation still needs verification.</p>
-      <a class="btn" href="https://github.com/ZEY-CAT/MineCord/actions/workflows/ios-device-unsigned.yml">Find unsigned iPhone and iPad builds</a>
-      <p class="meta">Choose a successful run and open its Artifacts section. Artifacts expire after seven days. Apple signing and provisioning are required before installation. TestFlight and App Store downloads are unavailable.</p>
+      <p>For personal testing, download the unsigned device IPA from GitHub Actions and sign it on your computer using iLoader and your own Apple Account.</p>
+      <a class="btn ghost" href="https://github.com/ZEY-CAT/MineCord/actions/workflows/standalone-ios-device-tester.yml?query=branch%3Afeature%2Fminecord-client-next">Find the standalone iPhone and iPad tester</a>
+      <p class="meta">Sign in to GitHub, choose a successful run and open Artifacts. Artifacts expire after seven days. Apple signing and provisioning are required before installation. TestFlight and App Store downloads are unavailable.</p>
+      <p class="alt"><a href="https://github.com/ZEY-CAT/MineCord/actions/workflows/ios-device-unsigned.yml">Earlier unsigned build workflow</a></p>
     </article>
     <article class="card" id="appleInstall">
       <div class="card-head">
@@ -208,18 +219,22 @@
       <a class="btn primary" href="/app">Open MineCord in Safari</a>
       <p>Home Screen notifications are available on iOS and iPadOS 16.4 or later when you enable them in the app.</p>
     </article>
+  </section>
+  <h2 class="build-heading" id="publishedBuilds">Published GitHub release builds</h2>
+  <p>These are separate from the standalone test builds above. See the release notes for each version’s status and signing details.</p>
+  <section id="downloadGrid" class="grid" aria-labelledby="publishedBuilds" aria-live="polite">
     <div class="card" id="loadingCard">
       <div class="card-head">
         <span class="card-icon" aria-hidden="true"><span class="spinner"></span></span>
         <div><h2>Loading builds…</h2><div class="meta">Checking published releases</div></div>
       </div>
-      <p>Fetching the latest verified downloads from GitHub releases.</p>
+      <p>Looking up published release files.</p>
     </div>
   </section>
 
   <p class="release-line" id="releaseLine" hidden></p>
   <div class="notice" id="emptyNotice" hidden>
-    Desktop and mobile builds will appear here as soon as the release workflow publishes them. The web app above is always available.
+    No published release files are showing right now. You can check <a href="https://github.com/ZEY-CAT/MineCord/releases">GitHub Releases</a> directly or use the web app.
   </div>
 </main>
 
@@ -384,10 +399,10 @@
         }
         grid.appendChild(article);
       });
-      if (!assets.length) emptyNotice.hidden = false;
+      if (!keys.length) emptyNotice.hidden = false;
       if (data.release && data.release.tag) {
         releaseLine.hidden = false;
-        releaseLine.innerHTML = 'Latest release: <a></a>';
+        releaseLine.innerHTML = 'GitHub release shown: <a></a>';
         var link = releaseLine.querySelector('a');
         link.href = data.release.url;
         link.textContent = data.release.tag;
