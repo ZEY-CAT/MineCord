@@ -41,3 +41,13 @@ by the plugin; their CI packages must pass even while calling UI is disabled.
    and video on separate networks; require working TURN in a relay-only test
    environment. Do not use a real account's messages or credentials as test data.
 4. Keep the flag disabled until on-device verification and package CI pass.
+
+After a previously connected native media link drops, the native endpoint
+restarts ICE only if it is that link's deterministic SDP offerer. It waits
+briefly for transient outages to clear, uses fresh authenticated relay
+credentials when available, and preserves the existing microphone and camera
+tracks and their mute state. A recovery is scoped to one group peer; a member
+who is still connected is not torn down. Recovery is best-effort and bounded
+to two attempts per link lifetime. The answering endpoint waits for the
+same offerer as normal. Physical network handover and TURN relay validation
+are still required before treating recovery as release-verified.

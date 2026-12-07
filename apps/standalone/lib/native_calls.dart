@@ -49,11 +49,25 @@ abstract interface class NativeCallGroupCapture {
   Future<void> close();
 }
 
+// Recovery belongs to a peer link, not the lifetime of group capture.
+class _IceRecovery {
+  Timer? timer;
+  int generation = 0;
+  int attempts = 0;
+
+  void cancel() {
+    generation++;
+    timer?.cancel();
+    timer = null;
+  }
+}
+
 class _GroupCallLink {
   _GroupCallLink(this.name);
   final String name;
   NativeCallPeer? peer;
   bool connected = false;
+  final recovery = _IceRecovery();
   Future<void> operations = Future.value();
   final pending = <CallFrame>[];
 }
@@ -75,6 +89,15 @@ abstract interface class NativeCallPeer {
   void setMicrophoneEnabled(bool enabled);
   void setCameraEnabled(bool enabled);
   Future<void> close();
+}
+
+/// Optional peer support for refreshing TURN and restarting its ICE agent
+/// without reacquiring local microphone or camera tracks.
+abstract interface class NativeCallIceRecovery {
+  Future<void> restartIce(
+    List<CallFrame> freshServers,
+    bool Function() isStillDisconnected,
+  );
 }
 
 class NativeCallException implements Exception {
@@ -112,6 +135,8 @@ class NativeCallSession {
   bool admitted = false;
   bool offered = false;
   Timer? timer;
+  final _recovery = _IceRecovery();
+  Future<List<CallFrame>>? _refreshingIce;
   Future<void> signals = Future.value();
   final early = <CallFrame>[];
 }
@@ -121,12 +146,14 @@ class NativeCallController extends ChangeNotifier {
     this.transport,
     this.createMedia, {
     this.createGroupMedia,
+    this.iceRecoveryDelay = const Duration(seconds: 3),
   }) {
     _subscription = transport.callFrames.listen(_frame);
   }
 
   final NativeCallTransport transport;
   final NativeCallMediaFactory createMedia;
+  final Duration iceRecoveryDelay;
   final NativeGroupCaptureFactory? createGroupMedia;
   NativeGroupCallTransport? get _groups => transport is NativeGroupCallTransport
       ? transport as NativeGroupCallTransport
@@ -400,6 +427,18 @@ class NativeCallController extends ChangeNotifier {
         (connected) {
           if (!_linkCurrent(s, link) || link.connected == connected) return;
           link.connected = connected;
+          if (connected) {
+            link.recovery.cancel();
+          } else {
+            _scheduleIceRecovery(
+              s,
+              link.name,
+              link.peer,
+              link.recovery,
+              () => _linkCurrent(s, link) && !link.connected,
+              (operation) => _queueGroup(s, link, operation),
+            );
+          }
           _refreshGroupConnection(s);
         },
         () => _linkCurrent(s, link),
@@ -461,6 +500,7 @@ class NativeCallController extends ChangeNotifier {
 
   void _removeGroupLink(NativeCallSession s, String name) {
     final link = s._groupLinks.remove(name);
+    link?.recovery.cancel();
     link?.pending.clear();
     final device = link?.peer;
     if (device != null) unawaited(_release(device));
@@ -671,13 +711,78 @@ class NativeCallController extends ChangeNotifier {
     }
   }
 
+  Future<List<CallFrame>> _refreshIce(NativeCallSession s) async {
+    final existing = s._refreshingIce;
+    if (existing != null) return existing;
+    final request = transport.callIceServers();
+    s._refreshingIce = request;
+    try {
+      return await request;
+    } finally {
+      if (identical(s._refreshingIce, request)) s._refreshingIce = null;
+    }
+  }
+
+  void _scheduleIceRecovery(
+    NativeCallSession s,
+    String partner,
+    NativeCallPeer? peer,
+    _IceRecovery recovery,
+    bool Function() stillDisconnected,
+    void Function(Future<void> Function()) enqueue,
+  ) {
+    // Follow the existing browser/native deterministic offerer convention.
+    // The answering side keeps listening and never starts a competing offer.
+    if (peer is! NativeCallIceRecovery ||
+        _account == null ||
+        _account!.compareTo(partner) >= 0 ||
+        recovery.timer != null ||
+        recovery.attempts >= 2) {
+      return;
+    }
+    final restartable = peer as NativeCallIceRecovery;
+    final generation = recovery.generation;
+    bool current() =>
+        _current(s) && recovery.generation == generation && stillDisconnected();
+    recovery.timer = Timer(iceRecoveryDelay, () async {
+      recovery.timer = null;
+      if (!current()) return;
+      recovery.attempts++;
+      var freshServers = <CallFrame>[];
+      try {
+        freshServers = await _refreshIce(s).timeout(const Duration(seconds: 5));
+      } catch (_) {
+        // Keep the pinned peer configuration if relay refresh is unavailable.
+      }
+      if (!current()) return;
+      enqueue(() async {
+        if (!current()) return;
+        try {
+          await restartable.restartIce(freshServers, current);
+        } catch (_) {
+          // A failed recovery attempt doesn't remove a group member or bypass
+          // the existing call-level timeout. Other links are unaffected.
+        }
+      });
+    });
+  }
+
   void _setConnected(NativeCallSession s, bool connected) {
     if (connected && s.phase == NativeCallPhase.connecting) {
+      s._recovery.cancel();
       s.timer?.cancel();
       s.phase = NativeCallPhase.connected;
       notifyListeners();
     } else if (!connected && s.phase == NativeCallPhase.connected) {
       s.phase = NativeCallPhase.connecting;
+      _scheduleIceRecovery(
+        s,
+        s.peer,
+        s.device,
+        s._recovery,
+        () => s.phase == NativeCallPhase.connecting,
+        (operation) => _queue(s, operation),
+      );
       _schedule(s, null, fallback: const Duration(seconds: 25));
       notifyListeners();
     }
@@ -784,6 +889,7 @@ class NativeCallController extends ChangeNotifier {
   }) {
     if (!identical(s, _session)) return;
     _session = null;
+    s._recovery.cancel();
     s.timer?.cancel();
     s.early.clear();
     s._groupEarly.clear();

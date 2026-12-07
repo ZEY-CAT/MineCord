@@ -91,7 +91,7 @@ class WebRtcGroupCapture implements NativeCallGroupCapture {
 
 /// The native plugin captures actual microphone/camera tracks and exchanges
 /// standard WebRTC descriptions and ICE candidates with MineCord's web client.
-class WebRtcCallPeer implements NativeCallPeer {
+class WebRtcCallPeer implements NativeCallPeer, NativeCallIceRecovery {
   WebRtcCallPeer._(
     this._pc,
     this._local,
@@ -258,6 +258,35 @@ class WebRtcCallPeer implements NativeCallPeer {
       return;
     final description = await _pc.createOffer({'iceRestart': iceRestart});
     if (!_closed) await _publish(description);
+  }
+
+  @override
+  Future<void> restartIce(
+    List<CallFrame> freshServers,
+    bool Function() isStillDisconnected,
+  ) async {
+    bool current() => !_closed && isStillDisconnected();
+    if (!current() ||
+        await _pc.getSignalingState() !=
+            RTCSignalingState.RTCSignalingStateStable ||
+        !current()) {
+      return;
+    }
+    if (freshServers.isNotEmpty) {
+      try {
+        await _pc.setConfiguration({
+          ..._pc.getConfiguration,
+          'iceServers': freshServers,
+        });
+      } catch (_) {
+        // Some platform implementations reject changes mid-call. A restart
+        // with the original configuration is still worth trying.
+      }
+    }
+    if (!current()) return;
+    final description = await _pc.createOffer({'iceRestart': true});
+    if (!current()) return;
+    await _publish(description);
   }
 
   @override
