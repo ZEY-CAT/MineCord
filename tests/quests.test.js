@@ -5,6 +5,26 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
+const { inspectQuestDefinitions } = require('../scripts/inspect-quest-json');
+
+test('quest audit suggests only narrow known titles and never emits old approval records', () => {
+  const result = inspectQuestDefinitions({
+    approvedClaims: [{ accountId: 'secret-approval-id' }],
+    quests: [
+      { id:'java', title:'Link Minecraft Java', description:'Link Java.', rewardCredits:25 },
+      { id:'levels', title:'Link Java and build a castle', description:'Do both.', rewardCredits:45 },
+      { id:'friend', title:'Make a friend', description:'Use friends.', rewardCredits:10,
+        completion:{type:'friend-accepted', startsAt:'2026-12-08T00:00:00Z'} },
+      { id:'draft', published:false, ownerNote:'private draft' }
+    ]
+  });
+  assert.equal(result[0].suggestedDetector, 'minecraft-java-linked');
+  assert.equal(result[0].state, 'published-unverified');
+  assert.equal(result[1].suggestedDetector, undefined);
+  assert.equal(result[2].state, 'tracked');
+  assert.equal(result[3].state, 'draft');
+  assert.doesNotMatch(JSON.stringify(result), /secret-approval-id|private draft/);
+});
 const { createQuestsHandler, publicQuests } = require('../server/quests');
 
 const quest = { id: 'starter', title: 'Build a cabin', description: 'Bring a friend.', imageUrl: 'https://images.example.com/cabin.png', rewardCredits: 150 };

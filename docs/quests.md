@@ -59,3 +59,8 @@ the public site.
 If the file path is unset, the list is empty. If JSON or published display
 fields are invalid, the list is temporarily unavailable. Never upload
 credentials or commit the actual private list to source control.
+
+Use `node scripts/inspect-quest-json.js "D:\MinecordPrivateData\quests.json"`
+to audit the file locally. It lists draft, tracked, and published-but-unverified
+quest IDs and may suggest a detector for a narrowly matching title. It never
+changes the file, declares activities completed, or prints private approval IDs.

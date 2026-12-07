@@ -273,4 +273,4 @@ function mountQuestRoutes(app, { requireAuth, originAllowed, data, save, createI
   return { evaluateForUser };
 }
 
-module.exports = { createQuestsHandler, mountQuestRoutes, publicQuests };
+module.exports = { completionRule, createQuestsHandler, mountQuestRoutes, publicQuests };
