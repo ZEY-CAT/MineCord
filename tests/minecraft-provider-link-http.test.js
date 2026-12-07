@@ -6,6 +6,8 @@ const { createServer } = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { test } = require('node:test');
+const { createHash } = require('node:crypto');
+const { DatabaseSync } = require('node:sqlite');
 
 const root = path.resolve(__dirname, '..');
 const javaUuid = '0123456789abcdef0123456789abcdef';
@@ -90,7 +92,7 @@ async function setup(t) {
   });
   for (let tries = 0; tries < 50 && child.exitCode === null; tries++) {
     const status = await fetch(`${origin}/api/config`).catch(() => null);
-    if (status?.ok) return { origin, requests };
+    if (status?.ok) return { origin, requests, dbPath: path.join(directory, 'test.sqlite') };
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   throw new Error('Minecraft provider test server did not start: ' + errorLog);
@@ -152,4 +154,86 @@ test('Java and Xbox OAuth callbacks link provider-verified profiles through the 
   assert.equal(mismatch.headers.get('location'), '/app?bedrock_link_error=no_gamertag');
   const otherState = await fetch(`${origin}/api/games/accounts`, { headers: { Cookie: other } });
   assert.equal((await otherState.json()).accounts.some(a => a.edition === 'bedrock'), false);
+});
+
+test('native handoff needs the same independently signed-in browser account and both original sessions', async t => {
+  const { origin, dbPath } = await setup(t);
+  const native = await register(origin, 'native_linker');
+  const other = await register(origin, 'another_linker');
+  const path = '/api/games/accounts/native-link';
+  const loginBrowser = async () => {
+    const login = await fetch(origin + '/api/auth/login', {
+      method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: 'native_linker', password: 'A long synthetic passphrase.' }),
+    });
+    assert.equal(login.status, 200);
+    return cookieFor(login, 'mc_session');
+  };
+  const browser = await loginBrowser();
+  assert.notEqual(browser, native);
+  const issueResponse = (edition, options = {}) => fetch(origin + path, {
+    method: 'POST',
+    headers: { Cookie: native, Origin: origin, 'Content-Type': 'application/json', ...options.headers },
+    body: JSON.stringify(edition),
+  });
+  const issue = async edition => {
+    const response = await issueResponse({ edition });
+    assert.equal(response.status, 201);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    const result = await response.json();
+    assert.deepEqual(Object.keys(result), ['ticket']);
+    assert.match(result.ticket, /^[\w-]{43}$/);
+    assert.ok(!result.ticket.includes(native));
+    return result.ticket;
+  };
+  const start = (ticket, cookie, extra = '') => fetch(
+    origin + '/auth/minecraft/native-link?ticket=' + ticket + extra,
+    { redirect: 'manual', headers: cookie ? { Cookie: cookie } : {} },
+  );
+  const complete = async (started, cookie, code) => {
+    const params = new URL(started.headers.get('location')).searchParams;
+    const bound = cookieFor(started, 'mc_oauth_state');
+    assert.ok(bound);
+    return fetch(origin + '/auth/microsoft/callback?' + new URLSearchParams({ state: params.get('state'), code }),
+      { redirect: 'manual', headers: { Cookie: cookie + '; ' + bound } });
+  };
+  assert.deepEqual(await (await fetch(origin + path, { headers: { Cookie: native } })).json(), { available: true });
+  assert.equal((await issueResponse({ edition: 'java' }, { headers: { Origin: 'https://wrong.example' } })).status, 403);
+  assert.equal((await issueResponse({ edition: 'java', userId: 'fixture' })).status, 400);
+  assert.equal((await issueResponse({ edition: 'eaglercraft' })).status, 400);
+
+  const java = await issue('java');
+  for (const cookie of [undefined, other]) {
+    const rejected = await start(java, cookie);
+    assert.equal(rejected.status, cookie ? 403 : 401);
+    assert.equal(rejected.headers.get('location'), null);
+    assert.doesNotMatch(await rejected.text(), /native_linker|another_linker|[\w-]{43}/);
+  }
+  assert.equal((await start(java, browser, '&ticket=' + java)).status, 400);
+  const authorized = await start(java, browser);
+  assert.equal(authorized.status, 302);
+  assert.equal(new URL(authorized.headers.get('location')).origin, 'https://login.live.com');
+  assert.equal(authorized.headers.get('referrer-policy'), 'no-referrer');
+  assert.ok(!authorized.headers.get('location').includes(java));
+  assert.equal((await start(java, browser)).status, 400);
+  assert.equal((await complete(authorized, browser, 'fixture-java')).headers.get('location'), '/app?minecraft_link=success');
+
+  const expiring = await issue('bedrock');
+  const db = new DatabaseSync(dbPath);
+  try {
+    const hash = createHash('sha256').update(expiring).digest('hex');
+    assert.equal(db.prepare('UPDATE oauth_states SET expires_at=0 WHERE state=?').run(hash).changes, 1);
+  } finally { db.close(); }
+  assert.equal((await start(expiring, browser)).status, 400);
+
+  const xbox = await issue('bedrock');
+  const xboxStart = await start(xbox, browser);
+  const differentBrowserSession = await loginBrowser();
+  assert.equal((await complete(xboxStart, differentBrowserSession, 'fixture-xbox')).status, 401);
+  const validXbox = await start(await issue('bedrock'), browser);
+  assert.equal((await complete(validXbox, browser, 'fixture-xbox')).headers.get('location'), '/app?bedrock_link=success');
+
+  const revoked = await start(await issue('bedrock'), browser);
+  assert.equal((await fetch(origin + '/api/auth/logout', { method: 'POST', headers: { Cookie: native, Origin: origin } })).status, 200);
+  assert.equal((await complete(revoked, browser, 'fixture-xbox')).status, 401);
 });

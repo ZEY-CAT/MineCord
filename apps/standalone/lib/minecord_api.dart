@@ -47,6 +47,7 @@ final class HttpMineCordApi
     implements
         MineCordApi,
         MinecraftHubApi,
+        MinecraftLinkApi,
         MessagingPrivacyApi,
         NativeCallTransport,
         NativeGroupCallTransport {
@@ -466,6 +467,52 @@ final class HttpMineCordApi
       _records(response[key]).map(parse).whereType<T>(),
     );
   });
+
+  static const _minecraftLinkApi = '/api/games/accounts/native-link';
+
+  @override
+  Future<bool> supportsMinecraftLink() => _enqueue(() async {
+    if (_sessionCookie == null) return false;
+    try {
+      final (status, response) = await _request(
+        'GET',
+        _minecraftLinkApi,
+        optionalEndpoint: true,
+      );
+      return status == HttpStatus.ok && response['available'] == true;
+    } on MineCordException {
+      return false;
+    }
+  });
+
+  @override
+  Future<Uri> prepareMinecraftLink(MinecraftEdition edition) =>
+      _enqueue(() async {
+        if (_sessionCookie == null) throw _signedOut;
+        if (edition == MinecraftEdition.eaglercraft) {
+          throw const MineCordException(
+            'Choose Java or Bedrock for secure linking.',
+          );
+        }
+        final (status, response) = await _request(
+          'POST',
+          _minecraftLinkApi,
+          body: {'edition': edition.name},
+          optionalEndpoint: true,
+        );
+        final ticket = response['ticket'];
+        if (status != HttpStatus.created ||
+            ticket is! String ||
+            !RegExp(r'^[-_A-Za-z0-9]{43}$').hasMatch(ticket)) {
+          throw const MineCordException(
+            'Could not prepare secure Minecraft linking. Try again.',
+          );
+        }
+        return _origin.replace(
+          path: '/auth/minecraft/native-link',
+          queryParameters: {'ticket': ticket},
+        );
+      });
 
   Future<MineCordRecord> fetchCompanion() => _companion('GET');
 

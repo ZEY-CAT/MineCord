@@ -117,3 +117,8 @@ abstract interface class MinecraftHubApi {
   Future<List<MinecraftWorld>> fetchMinecraftWorlds();
   Future<List<MinecraftLinkedAccount>> fetchMinecraftAccounts();
 }
+
+abstract interface class MinecraftLinkApi {
+  Future<bool> supportsMinecraftLink();
+  Future<Uri> prepareMinecraftLink(MinecraftEdition edition);
+}

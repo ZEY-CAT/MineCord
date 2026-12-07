@@ -28,6 +28,17 @@ class MainActivity : FlutterActivity() {
             uri.fragment != null || uri.encodedPath !in setOf("/auth/google", "/auth/microsoft", "/auth/github") ||
             uri.getQueryParameters("native") != listOf("1") ||
             uri.getQueryParameters("native_client") != listOf("standalone")) return false
+        return openBrowserUri(uri)
+    }
+
+    private fun openMinecraftLink(raw: String?): Boolean {
+        val prefix = "https://minecord-8vg2.onrender.com/auth/minecraft/native-link?ticket="
+        if (raw == null || raw.length != prefix.length + 43 || !raw.startsWith(prefix) ||
+            !Regex("[A-Za-z0-9_-]{43}").matches(raw.substring(prefix.length))) return false
+        return openBrowserUri(Uri.parse(raw))
+    }
+
+    private fun openBrowserUri(uri: Uri): Boolean {
         return try {
             startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
             true
@@ -54,8 +65,12 @@ class MainActivity : FlutterActivity() {
         releaseUpdates = AndroidReleaseUpdates(this, flutterEngine.dartExecutor.binaryMessenger)
         browserAuth = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "net.minecord/browser-auth")
         browserAuth?.setMethodCallHandler { call, result ->
-            if (call.method == "open") result.success(openAuthorization(call.arguments as? String))
-            else result.notImplemented()
+            when (call.method) {
+                "open" -> result.success(openAuthorization(call.arguments as? String))
+                "supportsMinecraftLink" -> result.success(true)
+                "openMinecraftLink" -> result.success(openMinecraftLink(call.arguments as? String))
+                else -> result.notImplemented()
+            }
         }
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "net.minecord/alerts")
         channel?.setMethodCallHandler { call, result ->

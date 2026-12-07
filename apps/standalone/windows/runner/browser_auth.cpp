@@ -41,8 +41,7 @@ std::wstring ExecutablePath(DWORD pid) {
   return std::wstring(path.data(), length);
 }
 
-bool OpenBrowser(HWND owner, const std::string& url) {
-  if (!IsBrowserStart(url) || !IsRegisteredForThisExecutable()) return false;
+bool OpenValidatedBrowserUrl(HWND owner, const std::string& url) {
   // The validated URL is ASCII, with no whitespace, escapes, shell syntax
   // except query delimiters, or arbitrary host. ShellExecute takes the URL
   // as a verb target, not a shell command or command argument.
@@ -132,11 +131,21 @@ BrowserAuth::BrowserAuth(flutter::BinaryMessenger* messenger, HWND owner)
               owner_, L"open", L"https://minecord-8vg2.onrender.com/app",
               nullptr, nullptr, SW_SHOWNORMAL));
           result->Success(Value(opened > 32));
+        } else if (call.method_name() == "supportsMinecraftLink") {
+          result->Success(Value(true));
+        } else if (call.method_name() == "openMinecraftLink") {
+          const auto* url = call.arguments()
+                                ? std::get_if<std::string>(call.arguments())
+                                : nullptr;
+          result->Success(Value(url && IsMinecraftLink(*url) &&
+                                OpenValidatedBrowserUrl(owner_, *url)));
         } else if (call.method_name() == "open") {
           const auto* url = call.arguments()
                                 ? std::get_if<std::string>(call.arguments())
                                 : nullptr;
-          result->Success(Value(url && OpenBrowser(owner_, *url)));
+          result->Success(Value(url && IsBrowserStart(*url) &&
+                                IsRegisteredForThisExecutable() &&
+                                OpenValidatedBrowserUrl(owner_, *url)));
         } else {
           result->NotImplemented();
         }

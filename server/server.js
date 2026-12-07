@@ -844,10 +844,76 @@ for (const provider of ['google', 'microsoft', 'github']) {
   app.get(`/auth/${provider}`, (req, res) => oauthStart(provider, req, res));
 }
 function saveOAuthState(key,value){database.createOAuthState(key,value,value.createdAt+10*60*1000)}
-app.get('/auth/minecraft/link',requireAuth,(q,r)=>{const clientId=process.env.MICROSOFT_CLIENT_ID,clientSecret=process.env.MICROSOFT_CLIENT_SECRET;if(!clientId||!clientSecret)return r.status(503).send('Microsoft sign-in is not configured on this MINECORD server.');const state=crypto.randomBytes(24).toString('hex'),returnTo=accountLinks.safeAppReturnTo(q.query.returnTo),origin=oauthOrigin(q),redirectUri=oauthRedirectUri('microsoft',origin);saveOAuthState(state,{provider:'microsoft',purpose:'minecraft-link',userId:q.minecordUser.id,returnTo,origin,redirectUri,createdAt:Date.now()});oauthStateCookie.bindBrowserToOAuthState(r,'microsoft',state,origin);const authorize=new URL('https://login.live.com/oauth20_authorize.srf');authorize.search=new URLSearchParams({client_id:clientId,response_type:'code',redirect_uri:redirectUri,scope:'XboxLive.signin offline_access',prompt:'select_account',state}).toString();r.redirect(authorize.toString())});
+const NATIVE_MINECRAFT_LINK_PROVIDER='native-minecraft-link';
+const NATIVE_MINECRAFT_LINK_PATH='/auth/minecraft/native-link';
+function minecraftSessionHash(req){
+  const token=cookieToken(req);
+  return token?crypto.createHash('sha256').update(token).digest('hex'):null;
+}
+function minecraftSessionMatches(hash,userId){
+  return typeof hash==='string'&&database.findSession(hash)?.user_id===userId;
+}
+function nativeMinecraftLinkSessionsMatch(req,userId,binding){
+  return minecraftSessionHash(req)===binding.browserSessionHash
+    &&minecraftSessionMatches(binding.browserSessionHash,userId)
+    &&minecraftSessionMatches(binding.nativeSessionHash,userId);
+}
+function minecraftLinkNoStore(res){
+  return res.set({'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'});
+}
+function minecraftLinkConfigured(){
+  return Boolean(process.env.MICROSOFT_CLIENT_ID&&process.env.MICROSOFT_CLIENT_SECRET);
+}
+function startMinecraftLink(q,r,purpose,nativeBinding=null){
+  if(!minecraftLinkConfigured())return r.status(503).send('Microsoft sign-in is not configured on this MineCord server.');
+  const state=crypto.randomBytes(24).toString('hex');
+  const returnTo=nativeBinding?'/app':accountLinks.safeAppReturnTo(q.query.returnTo);
+  const origin=oauthOrigin(q),redirectUri=oauthRedirectUri('microsoft',origin);
+  saveOAuthState(state,{provider:'microsoft',purpose,userId:q.minecordUser.id,returnTo,origin,redirectUri,createdAt:Date.now(),...(nativeBinding&&{nativeBinding})});
+  oauthStateCookie.bindBrowserToOAuthState(r,'microsoft',state,origin);
+  const authorize=new URL('https://login.live.com/oauth20_authorize.srf');
+  authorize.search=new URLSearchParams({client_id:process.env.MICROSOFT_CLIENT_ID,response_type:'code',redirect_uri:redirectUri,scope:'XboxLive.signin offline_access',prompt:'select_account',state}).toString();
+  return minecraftLinkNoStore(r).redirect(authorize.toString());
+}
+app.get('/auth/minecraft/link',requireAuth,(q,r)=>startMinecraftLink(q,r,'minecraft-link'));
+app.get('/auth/bedrock/link',requireAuth,(q,r)=>startMinecraftLink(q,r,'bedrock-link'));
 
-// Bedrock (Xbox) account linking - mirrors Java linking but retrieves Xbox profile
-app.get('/auth/bedrock/link',requireAuth,(q,r)=>{const clientId=process.env.MICROSOFT_CLIENT_ID,clientSecret=process.env.MICROSOFT_CLIENT_SECRET;if(!clientId||!clientSecret)return r.status(503).send('Microsoft sign-in is not configured on this MINECORD server.');const state=crypto.randomBytes(24).toString('hex'),returnTo=accountLinks.safeAppReturnTo(q.query.returnTo),origin=oauthOrigin(q),redirectUri=oauthRedirectUri('microsoft',origin);saveOAuthState(state,{provider:'microsoft',purpose:'bedrock-link',userId:q.minecordUser.id,returnTo,origin,redirectUri,createdAt:Date.now()});oauthStateCookie.bindBrowserToOAuthState(r,'microsoft',state,origin);const authorize=new URL('https://login.live.com/oauth20_authorize.srf');authorize.search=new URLSearchParams({client_id:clientId,response_type:'code',redirect_uri:redirectUri,scope:'XboxLive.signin offline_access',prompt:'select_account',state}).toString();r.redirect(authorize.toString())});
+app.get('/api/games/accounts/native-link',requireAuth,(_q,r)=>
+  minecraftLinkNoStore(r).json({available:minecraftLinkConfigured()}));
+app.post('/api/games/accounts/native-link',requireAuth,(q,r)=>{
+  minecraftLinkNoStore(r);
+  if(!originAllowed(q))return r.status(403).json({error:'Request origin is not allowed.'});
+  const edition=q.body?.edition;
+  if(!['java','bedrock'].includes(edition)||Object.keys(q.body).length!==1)
+    return r.status(400).json({error:'Choose Java or Bedrock.'});
+  if(!minecraftLinkConfigured())return r.status(503).json({error:'Minecraft linking is unavailable on this server.'});
+  const ticket=crypto.randomBytes(32).toString('base64url'),createdAt=Date.now();
+  const ticketHash=crypto.createHash('sha256').update(ticket).digest('hex');
+  database.createOAuthState(ticketHash,{
+    provider:NATIVE_MINECRAFT_LINK_PROVIDER,userId:q.minecordUser.id,edition,origin:oauthOrigin(q),
+    nativeSessionHash:minecraftSessionHash(q),createdAt
+  },createdAt+2*60*1000);
+  return r.status(201).json({ticket});
+});
+app.get(NATIVE_MINECRAFT_LINK_PATH,(q,r,next)=>{minecraftLinkNoStore(r); next()},(q,r,next)=>{
+  if(!authUser(q))return r.status(401).type('text').send('Sign in to the same MineCord account in this browser. Then return to the app and start linking again.');
+  next();
+},requireAuth,(q,r)=>{
+  const ticket=q.query.ticket;
+  if(typeof ticket!=='string'||!/^[-_A-Za-z0-9]{43}$/.test(ticket)||Object.keys(q.query).length!==1)
+    return r.status(400).type('text').send('This Minecraft linking request is invalid.');
+  const ticketHash=crypto.createHash('sha256').update(ticket).digest('hex');
+  const intent=database.getOAuthState(ticketHash);
+  if(intent?.provider!==NATIVE_MINECRAFT_LINK_PROVIDER||intent.origin!==oauthOrigin(q)
+    ||!['java','bedrock'].includes(intent.edition))
+    return r.status(400).type('text').send('This Minecraft linking request has expired or was already used.');
+  if(intent.userId!==q.minecordUser.id||!minecraftSessionMatches(intent.nativeSessionHash,intent.userId))
+    return r.status(403).type('text').send('Sign in to the same MineCord account in this browser. Then return to the app and start linking again.');
+  if(!database.consumeOAuthState(ticketHash,NATIVE_MINECRAFT_LINK_PROVIDER))
+    return r.status(400).type('text').send('This Minecraft linking request has already been used.');
+  return startMinecraftLink(q,r,intent.edition==='java'?'minecraft-link':'bedrock-link',
+    {browserSessionHash:minecraftSessionHash(q),nativeSessionHash:intent.nativeSessionHash});
+});
 async function microsoftJson(url,options){const response=await fetch(url,{...options,signal:AbortSignal.timeout(15000)});let result;try{result=await response.json()}catch{throw new Error('The identity service returned an invalid response.')}if(!response.ok){if(response.status===404&&url.endsWith('/minecraft/profile'))throw new Error('No Minecraft Java profile found.');throw new Error('The identity service rejected the authorization.')}return result}
 async function finishMinecraftLink(code,redirectUri){const token=await microsoftJson('https://login.live.com/oauth20_token.srf',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:process.env.MICROSOFT_CLIENT_ID,client_secret:process.env.MICROSOFT_CLIENT_SECRET,code,redirect_uri:redirectUri,grant_type:'authorization_code',scope:'XboxLive.signin offline_access'})});if(typeof token.access_token!=='string')throw new Error('Microsoft did not return an access token.');
  const xbox=await microsoftJson('https://user.auth.xboxlive.com/user/authenticate',{method:'POST',headers:{'content-type':'application/json','accept':'application/json'},body:JSON.stringify({Properties:{AuthMethod:'RPS',SiteName:'user.auth.xboxlive.com',RpsTicket:`d=${token.access_token}`},RelyingParty:'http://auth.xboxlive.com',TokenType:'JWT'})});if(typeof xbox.Token!=='string')throw new Error('Xbox authentication failed.');
@@ -898,12 +964,16 @@ app.get('/auth/microsoft/callback',async(q,r)=>{
     return r.redirect(`${target.pathname}${target.search}${target.hash}`);
   };
   if(q.query.error)return linkPurpose?redirectResult(`${linkPurpose}_link_error`,q.query.error==='access_denied'?'cancelled':'authorization_failed'):redirectResult('auth_error','Microsoft sign-in was not completed.');
+  if(state.nativeBinding&&!nativeMinecraftLinkSessionsMatch(q,state.userId,state.nativeBinding))
+    return minecraftLinkNoStore(r).status(401).type('text').send('Your MineCord session changed. Restart account linking from the app.');
   if(typeof q.query.code!=='string'||!q.query.code)return linkPurpose?redirectResult(`${linkPurpose}_link_error`,'missing_code'):redirectResult('auth_error','Microsoft did not return an authorization code.');
   if(state.purpose==='minecraft-link'){
     const authenticated=authUser(q);
     if(!authenticated||authenticated.id!==state.userId)return r.status(401).send('Sign in to the same MINECORD account before linking Minecraft.');
     try{
       const profile=await finishMinecraftLink(q.query.code,redirectUri);
+      if(state.nativeBinding&&(!nativeMinecraftLinkSessionsMatch(q,state.userId,state.nativeBinding)||bans.activeBan(data,authenticated)))
+        return minecraftLinkNoStore(r).status(401).type('text').send('Your MineCord session changed. Restart account linking from the app.');
       const duplicate=Object.values(data.users).some(user=>user.id!==authenticated.id&&user.minecraft?.uuid===profile.uuid);
       if(duplicate)return redirectResult('minecraft_link_error','already_linked');
       authenticated.minecraft=profile;save();
@@ -918,6 +988,8 @@ app.get('/auth/microsoft/callback',async(q,r)=>{
     if(!authenticated||authenticated.id!==state.userId)return r.status(401).send('Sign in to the same MINECORD account before linking Bedrock.');
     try{
       const profile=await finishBedrockLink(q.query.code,redirectUri);
+      if(state.nativeBinding&&(!nativeMinecraftLinkSessionsMatch(q,state.userId,state.nativeBinding)||bans.activeBan(data,authenticated)))
+        return minecraftLinkNoStore(r).status(401).type('text').send('Your MineCord session changed. Restart account linking from the app.');
       linkVerifiedBedrockAccount(data,authenticated,profile);
       save();
       return redirectResult('bedrock_link','success');

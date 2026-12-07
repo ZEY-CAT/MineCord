@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:minecord_standalone/minecraft_hub.dart';
 import 'package:minecord_standalone/minecraft_hub_screen.dart';
@@ -24,6 +25,24 @@ class TestHubApi implements MinecraftHubApi {
           .toList();
 }
 
+class TestLinkApi extends TestHubApi implements MinecraftLinkApi {
+  bool available = true;
+  final requested = <MinecraftEdition>[];
+
+  @override
+  Future<bool> supportsMinecraftLink() async => available;
+
+  @override
+  Future<Uri> prepareMinecraftLink(MinecraftEdition edition) async {
+    requested.add(edition);
+    return Uri.https(
+      'minecord-8vg2.onrender.com',
+      '/auth/minecraft/native-link',
+      {'ticket': 'a' * 43},
+    );
+  }
+}
+
 void main() {
   testWidgets(
     'displays account status and join instructions without exposing external links',
@@ -45,6 +64,44 @@ void main() {
       await tester.tap(find.byTooltip('Refresh Minecraft'));
       await tester.pumpAndSettle();
       expect(api.requests, 2);
+    },
+  );
+
+  testWidgets(
+    'links only after explicit confirmation and never displays the ticket',
+    (tester) async {
+      final api = TestLinkApi();
+      const channel = MethodChannel('net.minecord/browser-auth');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final opened = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'supportsMinecraftLink') return true;
+        expect(call.method, 'openMinecraftLink');
+        opened.add(call.arguments as String);
+        return true;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(MaterialApp(home: MinecraftHubScreen(api: api)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Link Bedrock'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('this same MineCord account'), findsOneWidget);
+      expect(api.requested, isEmpty);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(opened, isEmpty);
+      await tester.tap(find.text('Link Java'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Continue in browser'));
+      await tester.pumpAndSettle();
+      expect(api.requested, [MinecraftEdition.java]);
+      expect(opened.single, endsWith('?ticket=${'a' * 43}'));
+      expect(find.textContaining('a' * 43), findsNothing);
+      api.available = false;
+      await tester.tap(find.byTooltip('Refresh Minecraft'));
+      await tester.pumpAndSettle();
+      expect(find.text('Link Java'), findsNothing);
+      expect(find.textContaining('Use MineCord on the web'), findsOneWidget);
     },
   );
 }

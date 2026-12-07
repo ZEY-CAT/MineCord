@@ -67,6 +67,13 @@ inline bool IsBrowserStart(std::string_view url) {
          IsToken(values[2]) && IsToken(values[3]);
 }
 
+inline bool IsMinecraftLink(std::string_view url) {
+  constexpr std::string_view prefix =
+      "https://minecord-8vg2.onrender.com/auth/minecraft/native-link?ticket=";
+  return url.substr(0, prefix.size()) == prefix &&
+         IsToken(url.substr(prefix.size()));
+}
+
 inline bool IsBrowserReturn(std::string_view url) {
   constexpr std::string_view origin = "com.onrender.minecord-8vg2://oauth/";
   if (url.size() > 2048 || url.substr(0, origin.size()) != origin) return false;
