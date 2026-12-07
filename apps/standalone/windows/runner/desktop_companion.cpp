@@ -1,6 +1,5 @@
 #include "desktop_companion.h"
 
-#include "desktop_pet_animation.h"
 #include "desktop_pet_placement.h"
 #include "desktop_pet_raster.h"
 
@@ -84,6 +83,7 @@ void DesktopCompanion::ClampToCursor(POINT cursor) {
 
 bool DesktopCompanion::Show(HWND owner) {
   if (!EnsureWindow(owner)) return false;
+  RefreshMotionPreference();
   if (!positioned_) {
     scale_ = desktop_pet_placement::PixelScale(GetDpiForWindow(owner));
     position_ = StartingPosition();
@@ -129,6 +129,8 @@ void DesktopCompanion::Shutdown() {
   positioned_ = false;
   click_through_ = false;
   animation_paused_ = false;
+  reduced_motion_ = true;
+  mode_ = desktop_pet_animation::Mode::kBalanced;
   frame_ = desktop_pet_animation::kInitialRest;
 }
 
@@ -151,7 +153,41 @@ void DesktopCompanion::SetClickThrough(bool enabled) {
 void DesktopCompanion::SetAnimationPaused(bool paused) {
   if (animation_paused_ == paused) return;
   animation_paused_ = paused;
-  if (paused) {
+  RefreshIdleAnimation();
+}
+
+void DesktopCompanion::SetPerformanceMode(desktop_pet_animation::Mode mode) {
+  if (mode_ == mode) return;
+  const bool pace_changed =
+      (mode_ == desktop_pet_animation::Mode::kPerformance) !=
+      (mode == desktop_pet_animation::Mode::kPerformance);
+  mode_ = mode;
+  if (pace_changed && !IsAnimationPaused()) {
+    // Let an already-visible action finish at its original deadline.
+    if (frame_ == desktop_pet_animation::kTailUp ||
+        frame_ == desktop_pet_animation::kBlink) return;
+    StopIdleTimer();
+    ArmIdleTimer();
+  }
+}
+
+bool DesktopCompanion::IsAnimationPaused() const {
+  return desktop_pet_animation::IsPaused(animation_paused_, reduced_motion_);
+}
+
+void DesktopCompanion::RefreshMotionPreference() {
+  BOOL animations_enabled = FALSE;
+  const bool reduced_motion =
+      !SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0,
+                             &animations_enabled, 0) ||
+      !animations_enabled;
+  if (reduced_motion_ == reduced_motion) return;
+  reduced_motion_ = reduced_motion;
+  RefreshIdleAnimation();
+}
+
+void DesktopCompanion::RefreshIdleAnimation() {
+  if (IsAnimationPaused()) {
     StopIdleTimer();
     const bool repaint = frame_ == desktop_pet_animation::kTailUp ||
                          frame_ == desktop_pet_animation::kBlink;
@@ -165,8 +201,8 @@ void DesktopCompanion::SetAnimationPaused(bool paused) {
 void DesktopCompanion::ArmIdleTimer(bool reported_shown) {
   if (!window_ || !desktop_pet_animation::CanArm(
           visible_, reported_shown || IsWindowVisible(window_),
-          animation_paused_, idle_due_ != 0)) return;
-  const auto next = desktop_pet_animation::Next(frame_);
+          IsAnimationPaused(), idle_due_ != 0)) return;
+  const auto next = desktop_pet_animation::Next(frame_, mode_);
   const auto due = GetTickCount64() + next.delay_ms;
   if (SetTimer(window_, kIdleTimer, next.delay_ms, nullptr) != 0) {
     idle_due_ = due;
@@ -288,8 +324,8 @@ LRESULT DesktopCompanion::HandleMessage(HWND window, UINT message,
         // WM_TIMER is repeating by default. Kill it before painting and
         // schedule the next actual pose change, with no catch-up on restore.
         StopIdleTimer();
-        if (!animation_paused_ && visible_ && IsWindowVisible(window)) {
-          frame_ = desktop_pet_animation::Next(frame_).frame;
+        if (!IsAnimationPaused() && visible_ && IsWindowVisible(window)) {
+          frame_ = desktop_pet_animation::Next(frame_, mode_).frame;
           Draw();
           ArmIdleTimer();
         }
@@ -319,6 +355,8 @@ LRESULT DesktopCompanion::HandleMessage(HWND window, UINT message,
     }
     case WM_DISPLAYCHANGE:
     case WM_SETTINGCHANGE:
+      // The independent popup gets broadcasts even while MineCord is in the tray.
+      if (message == WM_SETTINGCHANGE) RefreshMotionPreference();
       if (visible_ &&
           (message == WM_DISPLAYCHANGE || wparam == SPI_SETWORKAREA)) {
         StopDrag();

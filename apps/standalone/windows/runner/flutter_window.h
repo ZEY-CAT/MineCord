@@ -3,6 +3,7 @@
 
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
+#include <flutter/method_channel.h>
 
 #include <memory>
 
@@ -31,6 +32,8 @@ class FlutterWindow : public Win32Window {
   SystemTray system_tray_;
   std::unique_ptr<minecraft_presence::MinecraftPresence> minecraft_presence_;
   std::unique_ptr<browser_auth::BrowserAuth> browser_auth_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      performance_channel_;
 
   // The project to run.
   flutter::DartProject project_;

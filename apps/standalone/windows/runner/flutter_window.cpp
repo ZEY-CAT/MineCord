@@ -1,6 +1,10 @@
 #include "flutter_window.h"
 
+#include <flutter/standard_method_codec.h>
+
 #include <optional>
+#include <string>
+#include <variant>
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -29,6 +33,28 @@ bool FlutterWindow::OnCreate() {
       flutter_controller_->engine()->messenger());
   browser_auth_ = std::make_unique<browser_auth::BrowserAuth>(
       flutter_controller_->engine()->messenger(), GetHandle());
+  performance_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "net.minecord/performance",
+          &flutter::StandardMethodCodec::GetInstance());
+  performance_channel_->SetMethodCallHandler(
+      [this](const auto& call, auto result) {
+        if (call.method_name() != "setMode") {
+          result->NotImplemented();
+          return;
+        }
+        const auto* value = call.arguments()
+                                ? std::get_if<std::string>(call.arguments())
+                                : nullptr;
+        const auto mode = value ? desktop_pet_animation::ParseMode(*value)
+                                : std::nullopt;
+        if (!mode) {
+          result->Error("invalid_mode", "Expected performance, balanced or quality.");
+          return;
+        }
+        companion_.SetPerformanceMode(*mode);
+        result->Success();
+      });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -45,6 +71,10 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (performance_channel_) {
+    performance_channel_->SetMethodCallHandler(nullptr);
+    performance_channel_.reset();
+  }
   minecraft_presence_.reset();
   browser_auth_.reset();
   system_tray_.Shutdown();

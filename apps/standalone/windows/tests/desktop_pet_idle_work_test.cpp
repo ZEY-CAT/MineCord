@@ -10,6 +10,18 @@
 int main() {
   using desktop_pet_animation::CanArm;
   using desktop_pet_animation::Next;
+  using desktop_pet_animation::IsPaused;
+  using desktop_pet_animation::Mode;
+  using desktop_pet_animation::ParseMode;
+  assert(ParseMode("performance") == Mode::kPerformance);
+  assert(ParseMode("balanced") == Mode::kBalanced);
+  assert(ParseMode("quality") == Mode::kQuality);
+  assert(!ParseMode("Performance"));
+  assert(!ParseMode(""));
+  assert(!IsPaused(false, false));
+  assert(IsPaused(true, false));
+  assert(IsPaused(false, true));
+  assert(IsPaused(true, true));
   using Event = std::pair<unsigned, unsigned>;
   assert(CanArm(true, true, false, false));
   assert(!CanArm(false, true, false, false));  // User hid the desktop pet.
@@ -40,6 +52,34 @@ int main() {
   std::cout << duration << "ms timer callbacks: "
             << baseline_callbacks << " to " << next_pose.size()
             << "; same " << next_pose.size() << " pose changes\n";
+
+  const auto events_for = [](Mode mode, bool manual, bool reduced) {
+    std::vector<Event> events;
+    unsigned elapsed = 0;
+    for (unsigned frame = 0;
+         CanArm(true, true, IsPaused(manual, reduced), false);) {
+      const auto next = Next(frame, mode);
+      elapsed += next.delay_ms;
+      if (elapsed > 40500) break;
+      frame = next.frame;
+      events.emplace_back(elapsed, frame);
+    }
+    return events;
+  };
+  for (auto mode : {Mode::kBalanced, Mode::kQuality, Mode::kPerformance}) {
+    assert(events_for(mode, true, false).empty());
+    assert(events_for(mode, false, true).empty());
+    assert(events_for(mode, true, true).empty());
+  }
+  assert(events_for(Mode::kBalanced, false, false) == baseline);
+  assert(events_for(Mode::kQuality, false, false) == baseline);
+  const auto performance = events_for(Mode::kPerformance, false, false);
+  assert(performance.size() == 16);
+  for (std::size_t i = 0; i < performance.size(); ++i) {
+    assert(performance[i].second == baseline[i].second);
+  }
+  std::cout << duration << "ms transitions/renders in Performance vs Balanced: "
+            << performance.size() << " vs " << baseline.size() << '\n';
 
   using desktop_pet_raster::DrawScaledTabby;
   using desktop_pet_raster::DrawTabby;

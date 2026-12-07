@@ -3,6 +3,8 @@
 
 #include <windows.h>
 
+#include "desktop_pet_animation.h"
+
 // A local, in-process Win32 desktop pet. No web content or account access.
 class DesktopCompanion final {
  public:
@@ -16,6 +18,7 @@ class DesktopCompanion final {
   void Shutdown();
   void SetClickThrough(bool enabled);
   void SetAnimationPaused(bool paused);
+  void SetPerformanceMode(desktop_pet_animation::Mode mode);
 
   bool visible() const { return visible_; }
   bool click_through() const { return click_through_; }
@@ -31,6 +34,9 @@ class DesktopCompanion final {
   bool Draw();
   void ArmIdleTimer(bool reported_shown = false);
   void StopIdleTimer();
+  void RefreshMotionPreference();
+  void RefreshIdleAnimation();
+  bool IsAnimationPaused() const;
   void StopDrag();
   void ClampToMonitor(POINT proposed, POINT monitor_hint);
   void ClampToCursor(POINT cursor);
@@ -45,6 +51,8 @@ class DesktopCompanion final {
   bool click_through_ = false;
   bool dragging_ = false;
   bool animation_paused_ = false;
+  bool reduced_motion_ = true;
+  desktop_pet_animation::Mode mode_ = desktop_pet_animation::Mode::kBalanced;
   int scale_ = 4;
   int drag_start_scale_ = 4;
   unsigned int frame_ = 0;

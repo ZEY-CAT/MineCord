@@ -1,7 +1,23 @@
 #ifndef RUNNER_DESKTOP_PET_ANIMATION_H_
 #define RUNNER_DESKTOP_PET_ANIMATION_H_
 
+#include <optional>
+#include <string_view>
+
 namespace desktop_pet_animation {
+
+enum class Mode { kPerformance, kBalanced, kQuality };
+
+constexpr std::optional<Mode> ParseMode(std::string_view value) {
+  if (value == "performance") return Mode::kPerformance;
+  if (value == "balanced") return Mode::kBalanced;
+  if (value == "quality") return Mode::kQuality;
+  return std::nullopt;
+}
+
+constexpr bool IsPaused(bool manually_paused, bool os_reduced_motion) {
+  return manually_paused || os_reduced_motion;
+}
 
 // These are the original visible poses, not the intermediate 450 ms ticks.
 // Timeline: rest (1350 ms initially), tail up (900 ms), rest (900 ms),
@@ -22,7 +38,7 @@ constexpr bool CanArm(bool requested_visible, bool window_visible,
   return requested_visible && window_visible && !paused && !already_armed;
 }
 
-constexpr Transition Next(unsigned frame) {
+constexpr Transition FullRateNext(unsigned frame) {
   switch (frame) {
     case kTailUp: return {kRestAfterTail, 900};
     case kRestAfterTail: return {kBlink, 900};
@@ -30,6 +46,17 @@ constexpr Transition Next(unsigned frame) {
     case kRestAfterBlink: return {kTailUp, 1800};
     default: return {kTailUp, 1350};
   }
+}
+
+constexpr Transition Next(unsigned frame, Mode mode = Mode::kBalanced) {
+  auto next = FullRateNext(frame);
+  // Preserve every pose and its full native artwork. Performance spends
+  // longer in the rest poses rather than making active poses linger.
+  if (mode == Mode::kPerformance && next.frame != kRestAfterTail &&
+      next.frame != kRestAfterBlink) {
+    next.delay_ms *= 3;
+  }
+  return next;
 }
 
 }  // namespace desktop_pet_animation
