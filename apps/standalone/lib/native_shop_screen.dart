@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 
 import 'native_shop.dart';
 
-/// Native catalog and owned inventory. There is no purchase, claim or equip
-/// operation in this preview, and no load is started by opening the route.
+/// Native catalog and owned inventory. Equipment is opt-in and never spends
+/// MineCreds. There is no purchase, and opening the route does not load Shop.
 final class NativeShopScreen extends StatefulWidget {
   const NativeShopScreen({super.key, required this.shop});
   final NativeShop shop;
@@ -15,6 +15,8 @@ final class NativeShopScreen extends StatefulWidget {
 final class _NativeShopScreenState extends State<NativeShopScreen> {
   Future<NativeShopSnapshot>? _result;
   bool _inventory = false;
+  bool _changing = false;
+  String? _feedback;
 
   void _open() {
     final next = widget.shop.fetch();
@@ -29,6 +31,8 @@ final class _NativeShopScreenState extends State<NativeShopScreen> {
     if (!identical(oldWidget.shop, widget.shop)) {
       _result = null;
       _inventory = false;
+      _changing = false;
+      _feedback = null;
     }
   }
 
@@ -62,6 +66,7 @@ final class _NativeShopScreenState extends State<NativeShopScreen> {
             return ListView(
               padding: const EdgeInsets.all(24),
               children: [
+                if (_feedback case final feedback?) Text(feedback),
                 Text(
                   error is NativeShopError
                       ? error.message
@@ -81,6 +86,70 @@ final class _NativeShopScreenState extends State<NativeShopScreen> {
     ),
   );
 
+  Future<void> _confirmEquipment(
+    NativeShopSnapshot snapshot,
+    NativeShopInventoryItem entry,
+  ) async {
+    if (_changing) return;
+    final shop = widget.shop;
+    final item = entry.item;
+    if (item?.slot == null) return;
+    final name = item!.name;
+    final enable = !entry.equipped;
+    final action = enable ? 'Equip' : 'Unequip';
+    setState(() {
+      _changing = true;
+    });
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('$action $name?'),
+          content: Text(
+            enable
+                ? 'This can replace a cosmetic in the same slot. No MineCreds will be spent.'
+                : 'This only removes the cosmetic from its slot. It stays in your inventory.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(action),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted || !identical(widget.shop, shop))
+        return;
+      String feedback;
+      try {
+        await shop.changeEquipment(snapshot, entry, equipped: enable);
+        feedback = enable ? '$name equipped.' : '$name unequipped.';
+      } catch (error) {
+        feedback = error is NativeShopError
+            ? error.message
+            : 'Equipment change was not confirmed. Check your refreshed inventory.';
+      }
+      if (!mounted || !identical(widget.shop, shop)) return;
+      final refreshed = shop.fetch();
+      setState(() {
+        _feedback = feedback;
+        // Never assume a failed acknowledgement means the mutation failed.
+        // Disable controls via the pending FutureBuilder until a fresh GET.
+        _result = refreshed;
+      });
+    } finally {
+      if (mounted && identical(widget.shop, shop)) {
+        setState(() {
+          _changing = false;
+        });
+      }
+    }
+  }
+
   Widget _contents(NativeShopSnapshot data) {
     final owned = {for (final entry in data.inventory) entry.id};
     return ListView(
@@ -93,9 +162,13 @@ final class _NativeShopScreenState extends State<NativeShopScreen> {
           style: Theme.of(context).textTheme.titleMedium,
         ),
         if (data.hasNitro) const Text('MineCord Nitro is active permanently.'),
-        const Text(
-          'Browse only. This preview can’t buy, claim, or equip items.',
+        Text(
+          widget.shop.canChangeEquipment
+              ? 'You can equip owned cosmetics. Buying and claiming are not available here.'
+              : 'Browse only. This preview can’t buy, claim, or equip items.',
         ),
+        if (_feedback case final feedback?)
+          Semantics(liveRegion: true, child: Text(feedback)),
         if (!data.canPurchase)
           const Text('Finish onboarding before buying or equipping cosmetics.'),
         const SizedBox(height: 12),
@@ -112,7 +185,10 @@ final class _NativeShopScreenState extends State<NativeShopScreen> {
               selected: _inventory,
               onSelected: (_) => setState(() => _inventory = true),
             ),
-            TextButton(onPressed: _open, child: const Text('Refresh Shop')),
+            TextButton(
+              onPressed: _changing ? null : _open,
+              child: const Text('Refresh Shop'),
+            ),
           ],
         ),
         const SizedBox(height: 8),
@@ -131,6 +207,17 @@ final class _NativeShopScreenState extends State<NativeShopScreen> {
                         ? 'Equipped'
                         : 'Not equipped',
                   ),
+                  trailing:
+                      widget.shop.canChangeEquipment &&
+                          !entry.isNitro &&
+                          entry.item?.slot != null
+                      ? TextButton(
+                          onPressed: _changing || !data.canPurchase
+                              ? null
+                              : () => _confirmEquipment(data, entry),
+                          child: Text(entry.equipped ? 'Unequip' : 'Equip'),
+                        )
+                      : null,
                 ),
               ),
         ] else if (data.catalog.isEmpty)

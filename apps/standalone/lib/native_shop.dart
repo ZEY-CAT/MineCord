@@ -1,9 +1,12 @@
-/// Read-only Shop adapter. Its sole operation is the signed-in GET /api/shop;
+/// Signed-in Shop adapter. GET /api/shop
 /// the server can record an eligible account's one-time starter credit grant
 /// when first opened. Call only after the user chooses to open the Shop.
 final class NativeShop {
-  const NativeShop({required this.load});
+  const NativeShop({required this.load, this.setEquipped});
   final Future<(int, Map<String, dynamic>)> Function() load;
+  final Future<(int, Map<String, dynamic>)> Function(String, bool)? setEquipped;
+
+  bool get canChangeEquipment => setEquipped != null;
 
   Future<NativeShopSnapshot> fetch() async {
     final (status, data) = await load();
@@ -18,6 +21,42 @@ final class NativeShop {
     }
     return NativeShopSnapshot._parse(data);
   }
+
+  Future<void> changeEquipment(
+    NativeShopSnapshot snapshot,
+    NativeShopInventoryItem ownerEntry, {
+    required bool equipped,
+  }) async {
+    final update = setEquipped;
+    if (update == null ||
+        !snapshot.canPurchase ||
+        !snapshot.inventory.contains(ownerEntry) ||
+        ownerEntry.item?.slot == null ||
+        ownerEntry.isNitro ||
+        ownerEntry.equipped == equipped) {
+      throw const NativeShopError('This item cannot be changed.');
+    }
+    // Submit desired state once. Do not retry on timeout or ambiguous replies.
+    // The UI always re-reads the server inventory before enabling another action.
+    final (status, data) = await update(ownerEntry.id, equipped);
+    if (status == 401 || status == 403) {
+      throw const NativeShopError(
+        'Sign in and finish onboarding to equip items.',
+      );
+    }
+    if (status != 200) throw _equipmentUnconfirmed;
+    final List<NativeShopInventoryItem> updated;
+    try {
+      updated = _inventory(data['inventory']);
+    } on NativeShopError {
+      throw _equipmentUnconfirmed;
+    }
+    if (!updated.any(
+      (item) => item.id == ownerEntry.id && item.equipped == equipped,
+    )) {
+      throw _equipmentUnconfirmed;
+    }
+  }
 }
 
 final class NativeShopError implements Exception {
@@ -26,7 +65,18 @@ final class NativeShopError implements Exception {
 }
 
 const _invalid = NativeShopError('MineCord returned invalid Shop information.');
+const _equipmentUnconfirmed = NativeShopError(
+  'Equipment change was not confirmed. Check your refreshed inventory.',
+);
 const _nitro = 'minecord-nitro';
+const _cosmeticSlots = {
+  'decoration',
+  'nameplate',
+  'theme',
+  'badge',
+  'pet-accessory',
+  'title',
+};
 final _itemId = RegExp(r'^[a-z0-9][a-z0-9-]{0,79}$');
 
 final class NativeShopSnapshot {
@@ -57,11 +107,7 @@ final class NativeShopSnapshot {
       NativeShopItem._parse,
       (item) => item.id,
     );
-    final inventory = _unique(
-      data['inventory'],
-      NativeShopInventoryItem._parse,
-      (item) => item.id,
-    );
+    final inventory = _inventory(data['inventory']);
     return NativeShopSnapshot._(
       balance: _credits(data['balance']),
       unlimitedCredits: _boolean(data['unlimitedCredits']),
@@ -81,6 +127,7 @@ final class NativeShopItem {
     required this.price,
     required this.rebate,
     required this.freeClaim,
+    required this.slot,
   });
 
   final String id;
@@ -90,6 +137,7 @@ final class NativeShopItem {
   final int price;
   final int rebate;
   final bool freeClaim;
+  final String? slot;
   bool get isNitro => id == _nitro;
 
   factory NativeShopItem._parse(Object? row) {
@@ -98,6 +146,7 @@ final class NativeShopItem {
     final price = _credits(record['price']);
     final rebate = _credits(record['rebate'] ?? 0);
     final freeClaim = _boolean(record['freeClaim'] ?? false);
+    final slot = record['slot'];
     if ((freeClaim && (id != _nitro || price != 0 || rebate != 0)) ||
         rebate > price) {
       throw _invalid;
@@ -110,9 +159,13 @@ final class NativeShopItem {
       price: price,
       rebate: rebate,
       freeClaim: freeClaim,
+      slot: slot is String && _cosmeticSlots.contains(slot) ? slot : null,
     );
   }
 }
+
+List<NativeShopInventoryItem> _inventory(Object? data) =>
+    _unique(data, NativeShopInventoryItem._parse, (item) => item.id);
 
 final class NativeShopInventoryItem {
   const NativeShopInventoryItem._(this.id, this.item, this.equipped);

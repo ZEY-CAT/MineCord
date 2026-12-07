@@ -13,6 +13,21 @@ const nitro = <String, dynamic>{
   'preview': 'http://third-party.invalid/',
 };
 
+const badge = <String, dynamic>{
+  'id': 'demo-badge-builder',
+  'name': 'Builder Badge',
+  'category': 'Badges',
+  'description': 'Profile flair.',
+  'price': 90,
+  'slot': 'badge',
+};
+
+Map<String, dynamic> ownedBadge(bool equipped) => {
+  'itemId': badge['id'],
+  'item': badge,
+  'equipped': equipped,
+};
+
 Map<String, dynamic> catalog({
   List<Map<String, dynamic>> items = const [nitro],
   List<Map<String, dynamic>> owned = const [],
@@ -26,6 +41,77 @@ Map<String, dynamic> catalog({
 };
 
 void main() {
+  test(
+    'equipment action sends only owned supported cosmetic and desired state',
+    () async {
+      final sent = <(String, bool)>[];
+      final shop = NativeShop(
+        load: () async =>
+            (200, catalog(items: [badge], owned: [ownedBadge(false)])),
+        setEquipped: (id, enabled) async {
+          sent.add((id, enabled));
+          return (
+            200,
+            {
+              'inventory': [ownedBadge(enabled)],
+            },
+          );
+        },
+      );
+      final snapshot = await shop.fetch();
+      final entry = snapshot.inventory.single;
+      await expectLater(
+        shop.changeEquipment(snapshot, entry, equipped: false),
+        throwsA(isA<NativeShopError>()),
+      );
+      expect(sent, isEmpty);
+      await shop.changeEquipment(snapshot, entry, equipped: true);
+      expect(sent, [(badge['id'], true)]);
+    },
+  );
+
+  testWidgets('cancel sends nothing; ambiguous response only refreshes once', (
+    tester,
+  ) async {
+    var loads = 0;
+    var writes = 0;
+    final shop = NativeShop(
+      load: () async {
+        loads++;
+        return (200, catalog(items: [badge], owned: [ownedBadge(writes > 0)]));
+      },
+      setEquipped: (id, enabled) async {
+        writes++;
+        return (503, {'error': 'private provider message'});
+      },
+    );
+    await tester.pumpWidget(MaterialApp(home: NativeShopScreen(shop: shop)));
+    await tester.tap(find.text('Open Shop'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Inventory'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Equip'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(writes, 0);
+    expect(loads, 1);
+    await tester.tap(find.text('Equip'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Equip'));
+    await tester.pumpAndSettle();
+    expect(writes, 1);
+    expect(loads, 2);
+    expect(
+      find.text(
+        'Equipment change was not confirmed. Check your refreshed inventory.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('private provider message'), findsNothing);
+    expect(find.text('Unequip'), findsOneWidget);
+  });
+
   test(
     'keeps server authoritative in-game prices and Nitro membership',
     () async {
