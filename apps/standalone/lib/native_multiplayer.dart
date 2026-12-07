@@ -34,6 +34,59 @@ final class ChessInvite {
 
 typedef ChessSquare = ({int row, int col});
 
+String chessSquareName(ChessSquare square) =>
+    '${String.fromCharCode(97 + square.col)}${8 - square.row}';
+
+final class ChessHistoryMove {
+  const ChessHistoryMove._(this.ply, this.from, this.to, this.label);
+
+  final int ply;
+  final ChessSquare from, to;
+  final String label;
+
+  static ChessSquare? _square(Object? raw) {
+    if (raw is! Map) return null;
+    final row = raw['row'], col = raw['col'];
+    if (row is! int ||
+        col is! int ||
+        row < 0 ||
+        row > 7 ||
+        col < 0 ||
+        col > 7) {
+      return null;
+    }
+    return (row: row, col: col);
+  }
+
+  static ChessHistoryMove? decode(Object? raw, int ply) {
+    if (raw is! Map) return null;
+    final from = _square(raw['from']), to = _square(raw['to']);
+    final piece = raw['piece'], captured = raw['captured'];
+    if (from == null ||
+        to == null ||
+        from == to ||
+        piece is! String ||
+        !ChessSnapshot._piece.hasMatch(piece) ||
+        (captured != null &&
+            (captured is! String ||
+                !ChessSnapshot._piece.hasMatch(captured)))) {
+      return null;
+    }
+    final promotion = raw['promotion'];
+    if (promotion != null && !const {'q', 'r', 'b', 'n'}.contains(promotion)) {
+      return null;
+    }
+    final castle = raw['castle'];
+    final label =
+        castle == true && piece.endsWith('k') && (from.col - to.col).abs() == 2
+        ? (to.col > from.col ? 'O-O' : 'O-O-O')
+        : '${chessSquareName(from)}${captured == null ? '–' : '×'}${chessSquareName(to)}'
+              '${promotion == null ? '' : '=${(promotion as String).toUpperCase()}'}'
+              '${raw['enPassant'] == true ? ' e.p.' : ''}';
+    return ChessHistoryMove._(ply, from, to, label);
+  }
+}
+
 final class ChessSnapshot {
   const ChessSnapshot._(
     this.gameId,
@@ -44,12 +97,15 @@ final class ChessSnapshot {
     this.winner,
     this.reason,
     this.clock,
+    this.history,
   );
   final String gameId, color, turn;
   final List<List<String?>> board;
   final bool finished;
   final String? winner, reason;
   final ChessClock? clock;
+  final List<ChessHistoryMove> history;
+  ChessHistoryMove? get lastMove => history.lastOrNull;
   bool get yourTurn => !finished && (color == 'white' ? 'w' : 'b') == turn;
 
   static final _piece = RegExp(r'^[wb][prnbqk]$');
@@ -81,6 +137,25 @@ final class ChessSnapshot {
     final winner = frame['winner'], reason = frame['reason'];
     if (winner != null && !const {'white', 'black', 'draw'}.contains(winner))
       return null;
+    // Parse only the latest entries. Moves are display-only; the server still
+    // validates all commands and the board always comes from its snapshot.
+    final history = <ChessHistoryMove>[];
+    final rawHistory = data['moveHistory'];
+    if (rawHistory is List) {
+      for (
+        var i = rawHistory.length > 12 ? rawHistory.length - 12 : 0;
+        i < rawHistory.length;
+        i++
+      ) {
+        final move = ChessHistoryMove.decode(rawHistory[i], i + 1);
+        // Never mark an earlier move as most recent if the latest is invalid.
+        if (move == null && i == rawHistory.length - 1) {
+          history.clear();
+        } else if (move != null) {
+          history.add(move);
+        }
+      }
+    }
     return ChessSnapshot._(
       gameId,
       color as String,
@@ -90,6 +165,7 @@ final class ChessSnapshot {
       winner as String?,
       reason is String && reason.length <= 100 ? reason : null,
       ChessClock.fromData(data, turn, playing: state == 'playing'),
+      List.unmodifiable(history),
     );
   }
 

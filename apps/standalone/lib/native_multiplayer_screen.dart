@@ -192,21 +192,21 @@ class _NativeMultiplayerScreenState extends State<NativeMultiplayerScreen> {
     'p': 'pawn',
   };
   ChessSquare? _selected;
-  String? _selectionGame;
+  ChessSnapshot? _selectionSnapshot;
   late Future<List<MineCordRecord>> _friends = widget.controller.api
       .fetchFriends();
 
   Future<void> _pick(ChessSnapshot game, ChessSquare square) async {
     final ctrl = widget.controller;
-    if (ctrl.busy || !game.yourTurn) return;
+    if (!identical(ctrl.game, game) || ctrl.busy || !game.yourTurn) return;
     if (game.owns(square)) {
       setState(() {
-        _selectionGame = game.gameId;
+        _selectionSnapshot = game;
         _selected = square;
       });
       return;
     }
-    final from = _selectionGame == game.gameId ? _selected : null;
+    final from = identical(_selectionSnapshot, game) ? _selected : null;
     if (from == null || !game.owns(from)) return;
     String? promotion;
     if (game.pieceAt(from)?.endsWith('p') == true &&
@@ -255,7 +255,7 @@ class _NativeMultiplayerScreenState extends State<NativeMultiplayerScreen> {
 
   Widget _board(ChessSnapshot game) {
     final ctrl = widget.controller;
-    final selected = _selectionGame == game.gameId && game.yourTurn
+    final selected = identical(_selectionSnapshot, game) && game.yourTurn
         ? _selected
         : null;
     return ConstrainedBox(
@@ -271,8 +271,15 @@ class _NativeMultiplayerScreenState extends State<NativeMultiplayerScreen> {
                   children: List.generate(8, (col) {
                     final square = game.squareAt(row * 8 + col);
                     final piece = game.pieceAt(square);
-                    final file = String.fromCharCode(97 + square.col);
-                    final squareName = '$file${8 - square.row}';
+                    final squareName = chessSquareName(square);
+                    final lastMove = game.lastMove;
+                    final wasMoved =
+                        square == lastMove?.from || square == lastMove?.to;
+                    final moveLabel = square == lastMove?.from
+                        ? ', last move origin'
+                        : square == lastMove?.to
+                        ? ', last move destination'
+                        : '';
                     final label = piece == null
                         ? 'empty'
                         : '${piece[0] == 'w' ? 'White' : 'Black'} ${_names[piece[1]]}';
@@ -283,9 +290,11 @@ class _NativeMultiplayerScreenState extends State<NativeMultiplayerScreen> {
                       child: Material(
                         color: selected == square
                             ? const Color(0xffeec85b)
+                            : wasMoved
+                            ? const Color(0xff80a577)
                             : color,
                         child: Semantics(
-                          label: '$squareName, $label',
+                          label: '$squareName, $label$moveLabel',
                           selected: selected == square,
                           button: true,
                           child: InkWell(
@@ -361,6 +370,20 @@ class _NativeMultiplayerScreenState extends State<NativeMultiplayerScreen> {
                 if (game.clock case final clock?)
                   _ChessClockLabel(clock: clock),
                 Center(child: _board(game)),
+                if (game.history.isNotEmpty)
+                  ExpansionTile(
+                    title: Text('Last move: ${game.lastMove!.label}'),
+                    subtitle: const Text('Recent moves'),
+                    children: [
+                      for (final move in game.history.reversed)
+                        ListTile(
+                          dense: true,
+                          title: Text(
+                            '${(move.ply + 1) ~/ 2}. ${move.ply.isOdd ? 'White' : 'Black'} · ${move.label}',
+                          ),
+                        ),
+                    ],
+                  ),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 12,

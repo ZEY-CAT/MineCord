@@ -20,6 +20,7 @@ MineCordRecord snapshot({
   String turn = 'b',
   bool moved = false,
   MineCordRecord? lastAction,
+  List<Object?>? moveHistory,
 }) => {
   'type': 'game_state',
   'gameType': 'chess',
@@ -28,6 +29,7 @@ MineCordRecord snapshot({
   'yourColor': color,
   'gameData': {
     'currentTurn': turn,
+    if (moveHistory != null) 'moveHistory': moveHistory,
     'board': List.generate(
       8,
       (index) => switch (index) {
@@ -195,6 +197,36 @@ void main() {
     },
   );
 
+  test('formats a bounded, immutable history from confirmed server moves', () {
+    final pawn = {
+      'from': {'row': 1, 'col': 0},
+      'to': {'row': 0, 'col': 1},
+      'piece': 'wp',
+      'captured': 'br',
+      'promotion': 'n',
+    };
+    final castle = {
+      'from': {'row': 0, 'col': 4},
+      'to': {'row': 0, 'col': 2},
+      'piece': 'bk',
+      'castle': true,
+    };
+    final moves = [...List.filled(30, pawn), castle];
+    final game = ChessSnapshot.fromFrame(snapshot(moveHistory: moves))!;
+    expect(game.history, hasLength(12));
+    expect(game.history.first.ply, 20);
+    expect(game.history.first.label, 'a7×b8=N');
+    expect(game.lastMove!.label, 'O-O-O');
+    expect(game.lastMove!.to, (row: 0, col: 2));
+    expect(() => game.history.clear(), throwsUnsupportedError);
+    expect(
+      ChessSnapshot.fromFrame(
+        snapshot(moveHistory: [...moves, 'malformed']),
+      )!.lastMove,
+      isNull,
+    );
+  });
+
   testWidgets(
     'invites only accepted friends, cancels the right invite, and ignores non-chess invites',
     (tester) async {
@@ -231,6 +263,8 @@ void main() {
   testWidgets(
     'accepts an incoming game, waits for authoritative move, and handles opponent leave',
     (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 1024));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
       final fixture = Fixture();
       addTearDown(fixture.dispose);
       await tester.pumpWidget(
@@ -249,6 +283,13 @@ void main() {
         'inviteId': 'invite-1',
       });
       expect(find.text('Your turn · You play black'), findsOneWidget);
+      // A fresh authoritative frame invalidates a selection from the old board.
+      await tester.tap(find.byKey(const ValueKey('chess-a7')));
+      fixture.events.add(snapshot());
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('chess-a5')));
+      expect(fixture.commands, hasLength(1));
+
       await tester.tap(find.byKey(const ValueKey('chess-a7')));
       await tester.tap(find.byKey(const ValueKey('chess-a5')));
       await tester.pump();
@@ -271,11 +312,28 @@ void main() {
         turn: 'w',
         moved: true,
         lastAction: {'by': 'tester', 'action': sent['action']},
+        moveHistory: [
+          {
+            'from': {'row': 6, 'col': 4},
+            'to': {'row': 5, 'col': 4},
+            'piece': 'wp',
+          },
+          {
+            'from': {'row': 1, 'col': 0},
+            'to': {'row': 3, 'col': 0},
+            'piece': 'bp',
+          },
+        ],
       );
       fixture.events.add(reply);
       fixture.pending!.complete(reply);
       await tester.pumpAndSettle();
       expect(find.text('Opponent’s turn · You play black'), findsOneWidget);
+      expect(find.text('Last move: a7–a5'), findsOneWidget);
+      await tester.ensureVisible(find.text('Last move: a7–a5'));
+      await tester.tap(find.text('Last move: a7–a5'));
+      await tester.pumpAndSettle();
+      expect(find.text('1. Black · a7–a5'), findsOneWidget);
       expect(fixture.controller.game!.pieceAt((row: 3, col: 0)), 'bp');
       fixture.events.add({'type': 'game_leave', 'gameId': 'other-game'});
       await tester.pumpAndSettle();
