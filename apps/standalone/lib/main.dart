@@ -284,7 +284,9 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _applyDesktopPerformanceMode(MineCordPerformanceMode mode) async {
+  Future<void> _applyDesktopPerformanceMode(
+    MineCordPerformanceMode mode,
+  ) async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.windows) return;
     try {
       await const MethodChannel(
