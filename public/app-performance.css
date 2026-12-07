@@ -1,0 +1,39 @@
+/* Balanced is the default; Quality keeps the original theme effects. */
+:root:not([data-mc-performance="quality"]) :is(.modal, .modalOverlay) {
+  backdrop-filter: blur(4px);
+}
+:root[data-mc-performance="performance"] body {
+  background: var(--canvas);
+}
+:root[data-mc-performance="performance"] :is(.modal, .modalOverlay) {
+  backdrop-filter: none;
+}
+:root[data-mc-performance="performance"] :is(.login, .card, .modalCard, .homeCard, .seasonalBanner, .toast, .incoming, .serverIcon) {
+  box-shadow: none;
+}
+:root[data-mc-performance="performance"] :is(.serverIcon, .homeCard):hover {
+  transform: none;
+}
+:root[data-mc-performance="performance"] .mc-pet-animation-idle svg {
+  animation: none;
+}
+:root[data-mc-reduced-motion="true"] *,
+:root[data-mc-reduced-motion="true"] *::before,
+:root[data-mc-reduced-motion="true"] *::after {
+  scroll-behavior: auto !important;
+  animation-duration: .01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: .01ms !important;
+}
+/* Also honor OS preference before scripts start or if scripts fail. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
+.mcPerformanceSettings p { margin: 6px 0; }
+.mcPerformanceMotion { display: flex; align-items: center; gap: .65em; }
+.mcPerformanceMotion input { width: auto; margin: 0; }
