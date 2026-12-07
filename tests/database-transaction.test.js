@@ -46,3 +46,42 @@ test('state writes roll back completely when normalized persistence fails', () =
     rmSync(tempDir, { recursive: true, force: true });
   }
 });
+
+test('commerce projection only inserts wallets, items and receipts for account IDs in current state', () => {
+  const tempDir = mkdtempSync(path.join(os.tmpdir(), 'minecord-db-projection-'));
+  try {
+    const result = spawnSync(process.execPath, ['-e', `
+      const assert = require('node:assert/strict');
+      const { DatabaseSync } = require('node:sqlite');
+      const database = require('./server/database');
+      const ids = ['account-1', 'account-2', 'Alice', 'removed-account'];
+      const state = {
+        users: {
+          Alice: { id: 'account-1', createdAt: 1 },
+          Renamed: { id: 'account-2', createdAt: 1 },
+          Invalid: { id: 9 }
+        },
+        shop: {
+          balances: Object.fromEntries(ids.map(id => [id, 100])),
+          inventory: Object.fromEntries(ids.map(id => [id, [{itemId:'item', ownedAt:1}]])),
+          transactions: ids.map((userId, i) => ({id:'tx-'+i, userId, amount:5, kind:'quest_reward', createdAt:1}))
+        }
+      };
+      database.writeState(state);
+      const db = new DatabaseSync(process.env.DATABASE_URL);
+      for (const table of ['shop_wallets','shop_inventory','shop_transactions']) {
+        const accounts = db.prepare('SELECT user_id FROM '+table+' ORDER BY user_id').all().map(row => row.user_id);
+        assert.deepEqual(accounts,['account-1','account-2']);
+      }
+      assert.deepEqual(JSON.parse(db.prepare('SELECT value FROM app_state WHERE id = 1').get().value), state);
+      db.close();
+    `], {
+      cwd: path.resolve(__dirname, '..'),
+      env: { PATH: process.env.PATH, DATABASE_URL: path.join(tempDir, 'state.sqlite') },
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});

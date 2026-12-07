@@ -359,11 +359,15 @@ function writeState(state, options = {}) {
     const insertWallet = db.prepare('INSERT INTO shop_wallets(user_id, balance) VALUES(?, ?)');
     const insertInventoryItem = db.prepare('INSERT INTO shop_inventory(user_id, item_id, equipped, owned_at) VALUES(?, ?, ?, ?)');
     const insertTransaction = db.prepare('INSERT INTO shop_transactions(id, user_id, item_id, amount, kind, idempotency_key, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)');
+    // The numeric wallet, inventory and receipt projections refer to account
+    // IDs, not username keys. Index those IDs once instead of scanning every
+    // user for each commerce row in this synchronous transaction.
+    const projectedAccountIds = new Set(userIds.values());
     for (const [userId, balance] of Object.entries(state.shop?.balances || {})) {
-      if (userIdsHasValue(userIds, userId) && Number.isSafeInteger(balance) && balance >= 0) insertWallet.run(userId, balance);
+      if (projectedAccountIds.has(userId) && Number.isSafeInteger(balance) && balance >= 0) insertWallet.run(userId, balance);
     }
     for (const [userId, entries] of Object.entries(state.shop?.inventory || {})) {
-      if (!userIdsHasValue(userIds, userId) || !Array.isArray(entries)) continue;
+      if (!projectedAccountIds.has(userId) || !Array.isArray(entries)) continue;
       for (const item of entries) {
         if (typeof item?.itemId === 'string' && Number.isFinite(item.ownedAt)) {
           insertInventoryItem.run(userId, item.itemId, item.equipped ? 1 : 0, item.ownedAt);
@@ -371,7 +375,7 @@ function writeState(state, options = {}) {
       }
     }
     for (const transaction of state.shop?.transactions || []) {
-      if (transaction?.id && userIdsHasValue(userIds, transaction.userId) && Number.isSafeInteger(transaction.amount) && Number.isFinite(transaction.createdAt)) {
+      if (transaction?.id && projectedAccountIds.has(transaction.userId) && Number.isSafeInteger(transaction.amount) && Number.isFinite(transaction.createdAt)) {
         insertTransaction.run(transaction.id, transaction.userId, String(transaction.itemId || ''), transaction.amount, String(transaction.kind || 'purchase'), transaction.idempotencyKey || null, transaction.createdAt);
       }
     }
@@ -416,10 +420,6 @@ function writeState(state, options = {}) {
     throw error;
   }
 
-  function userIdsHasValue(userIds, value) {
-    for (const userId of userIds.values()) if (userId === value) return true;
-    return false;
-  }
 }
 
 function loadState(legacyFile, fallback) {
