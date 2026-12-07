@@ -4,35 +4,174 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-test('Switch prototype follows the visible navigation axis and returns focus to its tab', () => {
-  const html = fs.readFileSync(path.join(__dirname, '../prototypes/switch/index.html'), 'utf8');
-  const source = fs.readFileSync(path.join(__dirname, '../prototypes/switch/prototype.js'), 'utf8');
-  assert.doesNotMatch(html + source, /eaglercraft/i);
+const html = fs.readFileSync(path.join(__dirname, '../prototypes/switch/index.html'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '../prototypes/switch/prototype.js'), 'utf8');
 
-  const document = { activeElement: null };
-  const node = () => ({ focus() { document.activeElement = this; } });
-  const tabs = [node(), node(), node()];
-  const items = { children: [node(), node()] };
-  items.firstElementChild = items.children[0];
-  items.contains = element => items.children.includes(element);
-  const horizontalTabs = { matches: true };
-  let opened;
-  const start = source.indexOf('function move(input)');
-  const end = source.indexOf('const keys', start);
-  const move = vm.runInNewContext(source.slice(start, end) + 'move', {
-    document, tabs, items, horizontalTabs, activeTab: tabs[1], openScreen(tab) { opened = tab; }
+function fixture({ compact = false } = {}) {
+  const events = new Map();
+  const frames = new Map();
+  let frameId = 0;
+  let calls = 0;
+  let pads = [];
+  let focused = true;
+  const document = { activeElement: null, hidden: false, hasFocus: () => focused };
+  const dispatch = (target, type, event = {}) => events.get(target)?.get(type)?.(event);
+  const record = target => (type, callback) => {
+    if (!events.has(target)) events.set(target, new Map());
+    events.get(target).set(type, callback);
+  };
+  const node = (screen = '') => ({
+    children: [],
+    dataset: { screen },
+    attrs: {},
+    focus() {
+      document.activeElement = this;
+      dispatch('document', 'focusin', { target: this });
+    },
+    click() { this.onclick?.(); },
+    contains(el) { return this.children.includes(el); },
+    setAttribute(key, value) { this.attrs[key] = value; },
+    removeAttribute(key) { delete this.attrs[key]; },
+    replaceChildren(...children) {
+      this.children = children;
+      this.firstElementChild = children[0];
+    }
   });
+  const tabs = ['Friends', 'Channels', 'Activity'].map(node);
+  const items = node();
+  const detail = node();
+  const title = node();
+  const status = node();
+  const selectors = { '#items': items, '#detail': detail, '#screen-title': title, '#controller-status': status };
+  document.querySelectorAll = selector => selector === '[data-screen]' ? tabs : [];
+  document.querySelector = selector => selectors[selector];
+  document.createElement = () => node();
+  document.addEventListener = record('document');
+  const media = { matches: compact };
+  const window = { matchMedia: () => media, addEventListener: record('window') };
+  vm.runInNewContext(source, {
+    document, window,
+    navigator: { getGamepads() { calls++; return pads; } },
+    requestAnimationFrame(cb) { frames.set(++frameId, cb); return frameId; },
+    cancelAnimationFrame(id) { frames.delete(id); }
+  });
+  return {
+    document, tabs, items, detail, status, media,
+    get reads() { return calls; },
+    get queuedFrames() { return frames.size; },
+    setPads(value) { pads = value; },
+    frame() {
+      const next = frames.entries().next().value;
+      if (next) {
+        frames.delete(next[0]);
+        next[1]();
+      }
+    },
+    hide(value) {
+      document.hidden = value;
+      dispatch('document', 'visibilitychange');
+    },
+    focusWindow(value) {
+      focused = value;
+      dispatch('window', value ? 'focus' : 'blur');
+    },
+    disconnect(gamepad) { dispatch('window', 'gamepaddisconnected', { gamepad }); },
+    key(key, extra = {}) {
+      let prevented = false;
+      dispatch('document', 'keydown', { key, preventDefault() { prevented = true; }, ...extra });
+      return prevented;
+    }
+  };
+}
+
+function pad(index, button, id = 'standard test controller') {
+  const buttons = Array.from({ length: 16 }, (_, i) => ({ pressed: i === button }));
+  return { index, id, buttons, connected: true, axes: [0, 0], mapping: 'standard' };
+}
+
+test('Switch prototype follows the visible navigation axis and returns focus to its tab', () => {
+  assert.doesNotMatch(html + source, /eaglercraft/i);
+  const { tabs, items, media, document, key } = fixture({ compact: true });
   tabs[0].focus();
-  move('right');
+  key('ArrowRight');
   assert.equal(document.activeElement, tabs[1]);
-  move('down');
-  assert.equal(opened, tabs[1]);
-  items.firstElementChild.focus();
-  move('up');
+  key('ArrowDown');
+  assert.equal(document.activeElement, items.firstElementChild);
+  assert.equal(tabs[1].attrs['aria-current'], 'page');
+  key('ArrowUp');
   assert.equal(document.activeElement, tabs[1]);
-  horizontalTabs.matches = false;
-  move('down');
+  media.matches = false;
+  key('ArrowDown');
   assert.equal(document.activeElement, tabs[2]);
-  move('right');
-  assert.equal(opened, tabs[2]);
+  key('ArrowRight');
+  assert.equal(tabs[2].attrs['aria-current'], 'page');
+  assert.equal(key('ArrowLeft', { altKey: true }), false);
+  assert.equal(key('ArrowLeft', { isComposing: true }), false);
+  assert.equal(document.activeElement, items.firstElementChild);
+});
+
+test('first connection, controller handoff and same-slot reconnect require a neutral sample', () => {
+  const f = fixture();
+  f.tabs[0].focus();
+  f.frame(); // No connected pad cannot arm navigation.
+  f.setPads([pad(0, 0)]);
+  f.frame();
+  assert.equal(f.document.activeElement, f.tabs[0]);
+  assert.match(f.status.textContent, /Release/);
+  f.setPads([pad(0)]);
+  f.frame();
+  f.setPads([pad(0, 0)]);
+  f.frame();
+  assert.equal(f.document.activeElement, f.items.firstElementChild);
+
+  f.setPads([pad(1, 0)]);
+  f.frame();
+  assert.equal(f.detail.textContent, '');
+  f.setPads([pad(1)]);
+  f.frame();
+  f.setPads([pad(1, 0)]);
+  f.frame();
+  assert.equal(f.detail.textContent, 'Alex is online.');
+
+  const active = pad(1, 13);
+  f.disconnect(active);
+  f.setPads([active]);
+  f.frame();
+  assert.equal(f.document.activeElement, f.items.firstElementChild);
+});
+
+test('background pauses polling and resume/blur require release before focus recovery', () => {
+  const f = fixture();
+  f.tabs[0].focus();
+  f.setPads([pad(0)]);
+  f.frame();
+  f.setPads([pad(0, 0)]);
+  f.frame(); // Open Friends.
+  f.items.children[1].focus();
+  f.document.activeElement = null;
+  const reads = f.reads;
+  f.hide(true);
+  assert.equal(f.queuedFrames, 0);
+  for (let i = 0; i < 10; i++) f.frame();
+  assert.equal(f.reads, reads);
+  f.hide(false);
+  f.focusWindow(false);
+  assert.equal(f.queuedFrames, 0);
+  f.focusWindow(true);
+  assert.equal(f.queuedFrames, 1);
+  f.frame(); // Still held: do not restore or act until after neutral.
+  assert.equal(f.document.activeElement, null);
+  f.setPads([pad(0)]);
+  f.frame();
+  f.setPads([pad(0, 0)]);
+  f.frame(); // First deliberate input recovers focus only.
+  assert.equal(f.document.activeElement, f.items.children[1]);
+  assert.equal(f.detail.textContent, '');
+  f.frame(); // Holding primary must not activate.
+  assert.equal(f.detail.textContent, '');
+  f.setPads([pad(0)]);
+  f.frame();
+  f.setPads([pad(0, 0)]);
+  f.frame();
+  assert.equal(f.detail.textContent, 'Sam is away.');
 });
