@@ -393,12 +393,29 @@ final class HttpMineCordApi
     }),
   );
 
-  NativeQuests get quests => NativeQuests(
-    load: () => _enqueue(() {
-      if (_sessionCookie == null) throw _signedOut;
-      return _request('GET', '/api/quests', optionalEndpoint: true);
-    }),
-  );
+  NativeQuests get quests {
+    final session = _sessionCookie;
+    void requireSameSession() {
+      if (session == null || !identical(_sessionCookie, session)) {
+        throw _signedOut;
+      }
+    }
+
+    return NativeQuests(
+      load: () => _enqueue(() {
+        requireSameSession();
+        return _request('GET', '/api/quests', optionalEndpoint: true);
+      }),
+      submitClaim: (questId) => _enqueue(() {
+        requireSameSession();
+        return _request(
+          'POST',
+          '/api/quests/claim',
+          body: {'questId': questId},
+        );
+      }),
+    );
+  }
 
   NativeShop get shop {
     final session = _sessionCookie;
