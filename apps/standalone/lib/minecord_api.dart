@@ -399,12 +399,29 @@ final class HttpMineCordApi
     }),
   );
 
-  NativeShop get shop => NativeShop(
-    load: () => _enqueue(() {
-      if (_sessionCookie == null) throw _signedOut;
-      return _request('GET', '/api/shop');
-    }),
-  );
+  NativeShop get shop {
+    final session = _sessionCookie;
+    void requireSameSession() {
+      if (session == null || !identical(_sessionCookie, session)) {
+        throw _signedOut;
+      }
+    }
+
+    return NativeShop(
+      load: () => _enqueue(() {
+        requireSameSession();
+        return _request('GET', '/api/shop');
+      }),
+      setEquipped: (itemId, equipped) => _enqueue(() {
+        requireSameSession();
+        return _request(
+          'POST',
+          '/api/shop/equip',
+          body: {'itemId': itemId, 'equipped': equipped},
+        );
+      }),
+    );
+  }
 
   @override
   Future<List<MinecraftWorld>> fetchMinecraftWorlds() => _readMinecraft(
