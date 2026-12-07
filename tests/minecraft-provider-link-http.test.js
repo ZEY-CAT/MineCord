@@ -213,6 +213,7 @@ test('native handoff needs the same independently signed-in browser account and 
   const authorized = await start(java, browser);
   assert.equal(authorized.status, 302);
   assert.equal(new URL(authorized.headers.get('location')).origin, 'https://login.live.com');
+  assert.equal(new URL(authorized.headers.get('location')).searchParams.get('prompt'), 'select_account');
   assert.equal(authorized.headers.get('referrer-policy'), 'no-referrer');
   assert.ok(!authorized.headers.get('location').includes(java));
   assert.equal((await start(java, browser)).status, 400);
