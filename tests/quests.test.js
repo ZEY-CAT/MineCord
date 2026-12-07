@@ -45,7 +45,7 @@ test('quest handler rereads owner edits, rejects repo/public paths, and redacts 
   const filename = path.join(fixture, 'private-quests.json');
   const handler = createQuestsHandler({ filename, repoRoot, publicDir, logger });
   await fs.writeFile(filename, JSON.stringify({ quests: [quest] }));
-  assert.deepEqual(await response(handler), { code: 200, headers: { 'Cache-Control': 'no-store' }, body: { quests: [quest] } });
+  assert.deepEqual(await response(handler), { code: 200, headers: { 'Cache-Control': 'no-store' }, body: { quests: [{ ...quest, completionStatus: 'unsupported' }], autoClaims: true, hasNewRewards: false } });
   await fs.writeFile(filename, JSON.stringify({ quests: [{ ...quest, rewardCredits: 200 }] }));
   assert.equal((await response(handler)).body.quests[0].rewardCredits, 200);
 
@@ -57,17 +57,16 @@ test('quest handler rereads owner edits, rejects repo/public paths, and redacts 
   assert.deepEqual((await response(handler)).body, { error: 'Quests are temporarily unavailable.' });
   await fs.writeFile(filename, ' '.repeat(65 * 1024));
   assert.equal((await response(handler)).code, 503);
-  assert.deepEqual((await response(createQuestsHandler({ filename: '' }))).body, { quests: [] });
+  assert.deepEqual((await response(createQuestsHandler({ filename: '' }))).body, { quests: [], autoClaims: true, hasNewRewards: false });
 });
 
-test('an owner approves by stable account ID and a reward is credited at most once', async t => {
-  const fixture = await fs.mkdtemp(path.join(os.tmpdir(), 'minecord-quest-claim-'));
+test('trusted dated actions are credited automatically once, atomically, without approval keys', async t => {
+  const fixture = await fs.mkdtemp(path.join(os.tmpdir(), 'minecord-auto-quest-'));
   t.after(() => fs.rm(fixture, { recursive: true, force: true }));
   const filename = path.join(fixture, 'private.json');
-  const owner = { id: 'usr-owner-10000000', username: 'Owner' };
-  const approved = { id: 'usr-eligible-20000000', username: 'Eligible' };
-  const other = { id: 'usr-other-30000000', username: 'Other' };
-  const data = { users: { Owner: owner, Eligible: approved, Other: other }, shop: { balances: {}, transactions: [] } };
+  const player = { id: 'usr-player-20000000', username: 'Player' };
+  const buddy = { id: 'usr-buddy-30000000', username: 'Buddy' };
+  const data = { users: { Player: player, Buddy: buddy }, friends: {}, shop: { balances: {}, transactions: [] } };
   const routes = new Map();
   const app = {
     get(path, _auth, route) { routes.set('get:' + path, route); },
@@ -75,55 +74,106 @@ test('an owner approves by stable account ID and a reward is credited at most on
   };
   let failSave = false;
   let persisted;
-  require('../server/quests').mountQuestRoutes(app, {
-    filename, logger, data, save() { if (failSave) throw new Error('fixture private error'); persisted = structuredClone(data.shop); },
-    isOwner: u => u?.id === owner.id,
+  let serial = 0;
+  const { evaluateForUser } = require('../server/quests').mountQuestRoutes(app, {
+    filename, logger, data, save() { if (failSave) throw new Error('fixture private error'); persisted = JSON.parse(JSON.stringify(data.shop)); },
     canClaim: u => !!u && Object.values(data.users).includes(u),
     requireAuth() {}, originAllowed: req => req.trusted,
-    createId: () => 'receipt-' + (data.shop.transactions.length + 1)
+    createId: () => 'receipt-' + (++serial)
   });
   const call = (route, user, args = {}) => response((_req, res) => routes.get(route)({ minecordUser: user, trusted: true, ...args }, res));
-  const claim = (user, args = {}) => call('post:/api/quests/claim', user, { body: { questId: quest.id, amount: 10000 }, ...args });
+  const get = user => call('get:/api/quests', user);
+  const claim = (user, questId) => call('post:/api/quests/claim', user, { body: { questId, amount: 10000 } });
+  const markSeen = (user, questIds, trusted = true) => call('post:/api/quests/rewards/seen', user, { body: { questIds }, trusted });
+  const evaluate = (user, trusted = true) => call('post:/api/quests/evaluate', user, { body: { amount: 10000, verified: true }, trusted });
+  const now = Date.now();
+  const startsAt = new Date(now - 5000).toISOString();
+  const start = type => ({ type, startsAt });
+  const minecraft = { ...quest, id: 'java', completion: start('minecraft-java-linked') };
+  const xbox = { ...quest, id: 'bedrock', completion: start('minecraft-bedrock-linked') };
+  const friendship = { ...quest, id: 'friend', completion: start('friend-accepted') };
+  const zero = { ...quest, id: 'zero', rewardCredits: 0, completion: start('friend-accepted') };
+  const draft = { ...quest, id: 'draft', published: false, completion: start('friend-accepted') };
+  const arbitrary = { ...quest, id: 'bad', completion: { ...start('friend-accepted'), eval: 'return true;' } };
+  const invalidDate = { ...quest, id: 'date', completion: { type: 'friend-accepted', startsAt: '2026-02-31T12:00:00Z' } };
+  const plain = { ...quest, id: 'freeform' };
+  const config = { quests: [minecraft, xbox, friendship, zero, draft, arbitrary, invalidDate, plain],
+    approvedClaims: [{ questId: 'freeform', accountId: player.id }, { broken: 'obsolete keys never parsed' }] };
+  await fs.writeFile(filename, JSON.stringify(config));
+  const row = (view, id) => view.body.quests.find(entry => entry.id === id);
+  const initial = await get(player);
+  assert.equal(initial.body.autoClaims, true);
+  assert.equal(initial.body.hasNewRewards, false);
+  assert.equal(row(initial, 'java').completionStatus, 'pending');
+  assert.equal(row(initial, 'draft'), undefined);
+  assert.equal(row(initial, 'bad').completionStatus, 'unsupported');
+  assert.equal(row(initial, 'date').completionStatus, 'unsupported');
+  assert.equal(row(initial, 'freeform').completionStatus, 'unsupported');
+  assert.equal(row(initial, 'java').completion, undefined);
+  assert.equal(initial.body.canFindApprovalAccount, undefined);
+  assert.equal((await claim(player, 'freeform')).code, 403);
+  assert.equal((await evaluate(player, false)).code, 403);
+  assert.deepEqual((await evaluate(player)).body.newRewards, []);
 
-  await fs.writeFile(filename, JSON.stringify({ quests: [quest] }));
-  assert.deepEqual((await call('get:/api/quests', approved)).body, { quests: [quest] });
-  assert.equal((await claim(approved)).code, 403);
-  assert.equal((await call('get:/api/quests', owner)).body.canFindApprovalAccount, true);
-  assert.equal((await call('get:/api/quests/approval-account', other, { query: { username: 'eligible' } })).code, 403);
-  assert.deepEqual((await call('get:/api/quests/approval-account', owner, { query: { username: 'eligible' } })).body,
-    { username: 'Eligible', accountId: approved.id });
+  // Undated, old, future, fake, or other-account evidence cannot pay.
+  data.friends['pair'] = { a: player.username, b: buddy.username, status: 'accepted' };
+  player.minecraft = { source: 'minecraft-services', username: 'Real', uuid: 'a'.repeat(32), linkedAt: now - 8000 };
+  buddy.minecraft = { source: 'minecraft-services', username: 'Other', uuid: 'b'.repeat(32), linkedAt: now };
+  data.gameAccounts = [{ owner: player.username, edition: 'bedrock', username: 'Fake', xuid: '1'.repeat(16), linkedAt: now, rawData: '{"verified":true}' }];
+  assert.deepEqual((await evaluateForUser(player)).newRewards, []);
+  player.minecraft.linkedAt = now + 1e6;
+  assert.deepEqual((await evaluateForUser(player)).newRewards, []);
+  player.minecraft.linkedAt = now;
+  data.friends.pair.acceptedAt = now;
+  assert.equal(row(await get(player), 'java').completionStatus, 'completed');
+  assert.equal(data.shop.transactions.length, 0, 'GET is read-only');
 
-  const approvedClaims = [{ questId: quest.id, accountId: approved.id }];
-  await fs.writeFile(filename, JSON.stringify({ quests: [quest], approvedClaims }));
-  assert.equal((await call('get:/api/quests', approved)).body.quests[0].canClaim, true);
-  assert.deepEqual((await call('get:/api/quests', other)).body, { quests: [quest] });
-  assert.equal((await claim(other)).code, 403);
-  assert.equal((await claim(approved, { trusted: false })).code, 403);
   failSave = true;
-  assert.equal((await claim(approved)).code, 503);
+  assert.equal((await evaluate(player)).code, 503);
   assert.deepEqual(data.shop, { balances: {}, transactions: [] });
   failSave = false;
-  const claims = await Promise.all([claim(approved), claim(approved)]);
-  assert.deepEqual(claims.map(r => r.code).sort(), [200, 201]);
-  assert.equal(data.shop.balances[approved.id], quest.rewardCredits);
-  assert.equal(data.shop.transactions.length, 1);
-  assert.equal(data.shop.transactions[0].kind, 'quest_reward');
-  assert.equal(data.shop.transactions[0].userId, approved.id);
-  assert.equal(data.shop.transactions[0].itemId, 'quest:' + quest.id);
-  assert.equal(data.shop.transactions[0].amount, quest.rewardCredits);
+  const results = await Promise.all([evaluateForUser(player), evaluate(player)]);
+  assert.equal(results[0].newRewards.length + results[1].body.newRewards.length, 2);
+  assert.equal(data.shop.balances[player.id], 300);
+  assert.equal(data.shop.transactions.length, 3, 'zero-credit completion still has a durable receipt');
+  const rewarded = await get(player);
+  assert.equal(row(rewarded, 'java').claimedReward, 150);
+  assert.equal(row(rewarded, 'java').completionStatus, 'rewarded');
+  assert.equal(row(rewarded, 'java').autoCredited, true);
+  assert.equal(row(rewarded, 'zero').autoCredited, undefined);
+  assert.equal(row(rewarded, 'java').newReward, true);
+  assert.equal(rewarded.body.hasNewRewards, true);
+  assert.equal((await get(buddy)).body.hasNewRewards, false);
+  assert.equal((await markSeen(buddy, ['java'])).code, 200);
+  assert.equal((await markSeen(player, ['java'], false)).code, 403);
+  assert.equal((await markSeen(player, ['INVALID'])).code, 400);
+  failSave = true;
+  assert.equal((await markSeen(player, ['java', 'friend'])).code, 503);
+  assert.equal((await get(player)).body.hasNewRewards, true);
+  failSave = false;
+  assert.deepEqual((await markSeen(player, ['java'])).body, { ok: true, hasNewRewards: true });
+  assert.equal(row(await get(player), 'friend').newReward, true);
+  assert.deepEqual((await markSeen(player, ['friend'])).body, { ok: true, hasNewRewards: false });
+  assert.equal((await get(player)).body.hasNewRewards, false);
 
-  // A restart, rename, config change, and retry do not award the difference.
   data.shop = persisted;
-  delete data.users.Eligible;
-  approved.username = 'Renamed';
-  data.users.Renamed = approved;
-  await fs.writeFile(filename, JSON.stringify({ quests: [{ ...quest, rewardCredits: 200 }] }));
-  assert.deepEqual((await claim(approved)).body,
-    { questId: quest.id, claimedReward: 150, balance: 150, replayed: true });
-  assert.equal((await call('get:/api/quests', approved)).body.quests[0].claimedReward, 150);
-  assert.equal((await claim({ ...approved, id: 'usr-newid-40000000' })).code, 403);
-  assert.equal(data.shop.transactions.length, 1);
+  delete data.users.Player;
+  player.username = 'Renamed';
+  data.users.Renamed = player;
+  delete data.friends.pair;
+  data.gameAccounts.push({ owner: player.username, edition: 'bedrock', username: 'Fixture', xuid: '2'.repeat(16), linkedAt: now, rawData: '{"verified":true,"source":"xbox-profile"}' });
+  await fs.writeFile(filename, JSON.stringify({ quests: [friendship, xbox, { ...minecraft, rewardCredits: 300 }] }));
+  assert.deepEqual((await evaluateForUser(player)).newRewards, [{ questId: 'bedrock', claimedReward: 150 }]);
+  assert.deepEqual((await claim(player, 'java')).body,
+    { questId: 'java', claimedReward: 150, balance: 450, replayed: true });
+  assert.equal(row(await get(player), 'friend').newReward, undefined);
+  assert.equal(row(await get(player), 'bedrock').newReward, true);
+  assert.equal((await claim({ ...player, id: 'usr-different-40000000' }, 'java')).code, 403);
 
-  await fs.writeFile(filename, JSON.stringify({ quests: [quest], approvedClaims: [{ questId: quest.id, accountId: 'Eligible' }] }));
-  assert.deepEqual((await call('get:/api/quests', other)).body, { error: 'Quests are temporarily unavailable.' });
+  // Historic manual receipts still replay, but are not marked as automatic/new.
+  data.shop.transactions.push({ kind: 'quest_reward', itemId: 'quest:freeform', userId: player.id, amount: 20 });
+  await fs.writeFile(filename, JSON.stringify(config));
+  assert.equal((await claim(player, 'freeform')).body.replayed, true);
+  assert.equal(row(await get(player), 'freeform').completionStatus, 'rewarded');
+  assert.equal(row(await get(player), 'freeform').autoCredited, undefined);
 });

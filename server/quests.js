@@ -3,12 +3,10 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { isIP } = require('node:net');
+const { isVerifiedJavaProfile, isVerifiedBedrockAccount } = require('./minecraft-accounts');
 
 const MAX_BYTES = 64 * 1024;
 const MAX_QUESTS = 50;
-const MAX_APPROVALS = 500;
-const ACCOUNT_ID = /^usr-[a-z0-9]+-[a-f0-9]{8}$/;
-const USERNAME = /^[a-z0-9_-]{3,24}$/i;
 const QUEST_REWARD = 'quest_reward';
 const MAX_REWARD_CREDITS = 10_000;
 const ID = /^[a-z0-9][a-z0-9-]{0,47}$/;
@@ -56,24 +54,43 @@ function inside(file, directory) {
   return rel === '' || (!path.isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + path.sep));
 }
 
-function approvedClaims(config, quests) {
-  const approvals = config.approvedClaims === undefined ? [] : config.approvedClaims;
-  if (!Array.isArray(approvals) || approvals.length > MAX_APPROVALS) throw new Error('Invalid reward approvals.');
-  const questIds = new Set(quests.map(quest => quest.id));
-  const result = new Set();
-  // An unpublished quest cannot pay. Its existing approval may remain in the file.
-  for (const row of approvals) {
-    if (!row || typeof row.questId !== 'string' || !ID.test(row.questId) ||
-        typeof row.accountId !== 'string' || !ACCOUNT_ID.test(row.accountId)) throw new Error('Invalid reward approval.');
-    const key = `${row.questId}:${row.accountId}`;
-    if (questIds.has(row.questId)) result.add(key);
+const RULE_TYPES = new Set(['minecraft-java-linked', 'minecraft-bedrock-linked', 'friend-accepted']);
+
+function completionRule(value) {
+  if (!value || Object.getPrototypeOf(value) !== Object.prototype ||
+      Object.keys(value).length !== 2 || !RULE_TYPES.has(value.type) ||
+      typeof value.startsAt !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value.startsAt)) return null;
+  const startsAt = Date.parse(value.startsAt);
+  if (!Number.isSafeInteger(startsAt) || startsAt <= 0 ||
+      new Date(startsAt).toISOString() !== (value.startsAt.length === 20 ? value.startsAt.slice(0, -1) + '.000Z' : value.startsAt)) return null;
+  return { type: value.type, startsAt };
+}
+
+function completedFromMineCord(data, user, rule, now) {
+  const withinWindow = timestamp => Number.isSafeInteger(timestamp) && timestamp >= rule.startsAt && timestamp <= now;
+  if (rule.type === 'minecraft-java-linked') {
+    return isVerifiedJavaProfile(user.minecraft) && withinWindow(user.minecraft.linkedAt);
   }
-  return result;
+  if (rule.type === 'minecraft-bedrock-linked') {
+    return (data.gameAccounts || []).some(account => {
+      if (account?.owner !== user.username || !withinWindow(account.linkedAt)) return false;
+      try { return isVerifiedBedrockAccount(account); } catch { return false; }
+    });
+  }
+  if (rule.type === 'friend-accepted') {
+    return Object.values(data.friends || {}).some(friendship => {
+      if (friendship?.status !== 'accepted' || !withinWindow(friendship.acceptedAt)) return false;
+      const other = friendship.a === user.username ? friendship.b : friendship.b === user.username ? friendship.a : null;
+      return other !== null && other !== user.username && Object.hasOwn(data.users, other) && !data.users[other].isBot;
+    });
+  }
+  return false;
 }
 
 function questConfigReader({ filename = process.env.MINECORD_QUESTS_FILE, publicDir, repoRoot = path.resolve(__dirname, '..') }) {
   return async () => {
-    if (!filename) return { quests: [], approvals: new Set() };
+    if (!filename) return { quests: [], rules: new Map() };
     let handle;
     try {
       if (!path.isAbsolute(filename)) throw new Error('Quest file must be absolute.');
@@ -93,7 +110,13 @@ function questConfigReader({ filename = process.env.MINECORD_QUESTS_FILE, public
       if (total > MAX_BYTES) throw new Error('Quest file exceeds configured size.');
       const config = JSON.parse(bytes.toString('utf8', 0, total).replace(/^\uFEFF/, ''));
       const quests = publicQuests(config);
-      return { quests, approvals: approvedClaims(config, quests) };
+      const published = new Set(quests.map(quest => quest.id));
+      const rules = new Map();
+      for (const entry of config.quests) {
+        const rule = published.has(entry.id) && completionRule(entry.completion);
+        if (rule) rules.set(entry.id, rule);
+      }
+      return { quests, rules };
     } finally {
       await handle?.close().catch(() => {});
     }
@@ -102,25 +125,41 @@ function questConfigReader({ filename = process.env.MINECORD_QUESTS_FILE, public
 
 const itemIdFor = questId => `quest:${questId}`;
 function rewardTransaction(data, accountId, questId) {
-  return data?.shop?.transactions?.find(row => row.kind === QUEST_REWARD &&
+  return data?.shop?.transactions?.find(row => row?.kind === QUEST_REWARD &&
     row.userId === accountId && row.itemId === itemIdFor(questId));
 }
 
-function createQuestsHandler({ logger = console, data, canClaim = () => false, isOwner = () => false, ...fileOptions } = {}) {
+function hasUnseenReward(receipt) {
+  return receipt?.automatic === true && receipt.amount > 0 && !receipt.seenAt;
+}
+
+function visibleRewards(data, user, config) {
+  return config.quests.some(quest => hasUnseenReward(rewardTransaction(data, user?.id, quest.id)));
+}
+
+function createQuestsHandler({ logger = console, data, canClaim = () => false, ...fileOptions } = {}) {
   const readConfig = questConfigReader(fileOptions);
   return async function questsHandler(req, res) {
     res.set('Cache-Control', 'no-store');
     try {
-      const { quests, approvals } = await readConfig();
+      const config = await readConfig();
       const user = req.minecordUser;
-      const claimable = canClaim(user);
-      const result = quests.map(quest => {
+      const eligible = canClaim(user);
+      const now = Date.now();
+      const quests = config.quests.map(quest => {
         const prior = rewardTransaction(data, user?.id, quest.id);
-        if (prior) return { ...quest, claimedReward: prior.amount };
-        if (claimable && quest.rewardCredits > 0 && approvals.has(`${quest.id}:${user.id}`)) return { ...quest, canClaim: true };
-        return quest;
+        if (prior) {
+          if (!prior.amount && prior.automatic === true) return { ...quest, completionStatus: 'completed' };
+          return { ...quest, completionStatus: 'rewarded', claimedReward: prior.amount,
+            ...(prior.automatic === true && { autoCredited: true }),
+            ...(hasUnseenReward(prior) && { newReward: true }) };
+        }
+        const rule = config.rules.get(quest.id);
+        const completionStatus = !rule ? 'unsupported'
+          : eligible && completedFromMineCord(data, user, rule, now) ? 'completed' : 'pending';
+        return { ...quest, completionStatus };
       });
-      return res.json({ quests: result, ...(isOwner(user) ? { canFindApprovalAccount: true } : {}) });
+      return res.json({ quests, autoClaims: true, hasNewRewards: visibleRewards(data, user, config) });
     } catch {
       logger.warn('MineCord quests configuration could not be loaded.');
       return res.status(503).json({ error: 'Quests are temporarily unavailable.' });
@@ -129,71 +168,109 @@ function createQuestsHandler({ logger = console, data, canClaim = () => false, i
 }
 
 function mountQuestRoutes(app, { requireAuth, originAllowed, data, save, createId,
-  isOwner, canClaim, logger = console, ...fileOptions }) {
+  canClaim, logger = console, ...fileOptions }) {
   const readConfig = questConfigReader(fileOptions);
-  app.get('/api/quests', requireAuth, createQuestsHandler({ logger, data, canClaim, isOwner, ...fileOptions }));
 
-  // Resolve only an explicitly requested exact username, never dump account IDs or approval lists.
-  app.get('/api/quests/approval-account', requireAuth, (req, res) => {
-    res.set('Cache-Control', 'no-store');
-    if (!isOwner(req.minecordUser)) return res.status(403).json({ error: 'Only the MineCord owner can look up accounts for quest approvals.' });
-    const username = typeof req.query?.username === 'string' ? req.query.username.trim() : '';
-    if (!USERNAME.test(username)) return res.status(400).json({ error: 'Enter the player’s exact MineCord username.' });
-    const accounts = Object.values(data.users).filter(user =>
-      !user.isBot && user.username?.toLowerCase() === username.toLowerCase() && ACCOUNT_ID.test(user.id));
-    if (accounts.length !== 1) return res.status(404).json({ error: 'MineCord account not found.' });
-    return res.json({ accountId: accounts[0].id, username: accounts[0].username });
-  });
+  // Trust only the current server user and durable event timestamps and proofs.
+  // All awards for this account commit together. The synchronous wallet check,
+  // receipt insertion and save cannot interleave with a second request.
+  async function evaluateForUser(account) {
+    const empty = { ok: true, newRewards: [], hasNewRewards: false };
+    if (!canClaim(account)) return empty;
+    try {
+      const config = await readConfig();
+      const user = data.users[account.username];
+      if (user?.id !== account.id || !canClaim(user)) return empty;
+      const now = Date.now();
+      const awards = config.quests.filter(quest => {
+        const rule = config.rules.get(quest.id);
+        return rule && !rewardTransaction(data, user.id, quest.id) && completedFromMineCord(data, user, rule, now);
+      });
+      if (!awards.length) return { ...empty, hasNewRewards: visibleRewards(data, user, config) };
+      const shop = data.shop;
+      const hadBalance = Object.hasOwn(shop.balances, user.id);
+      const before = hadBalance ? shop.balances[user.id] : 0;
+      const balance = awards.reduce((total, quest) => total + quest.rewardCredits, before);
+      if (!Number.isSafeInteger(before) || before < 0 || !Number.isSafeInteger(balance)) throw new Error('Invalid quest wallet.');
+      const transactions = awards.map(quest => ({
+        id: createId('txn'), userId: user.id, itemId: itemIdFor(quest.id),
+        amount: quest.rewardCredits, kind: QUEST_REWARD, idempotencyKey: null, createdAt: now, automatic: true
+      }));
+      const initialLength = shop.transactions.length;
+      if (balance !== before) shop.balances[user.id] = balance;
+      shop.transactions.push(...transactions);
+      try { save(); }
+      catch (error) {
+        shop.transactions.length = initialLength;
+        if (hadBalance) shop.balances[user.id] = before;
+        else delete shop.balances[user.id];
+        throw error;
+      }
+      return { ok: true, newRewards: awards.filter(quest => quest.rewardCredits > 0).map(quest => ({
+        questId: quest.id, claimedReward: quest.rewardCredits
+      })), hasNewRewards: visibleRewards(data, user, config) };
+    } catch {
+      logger.warn('MineCord automatic quests could not be evaluated or saved.');
+      return { ...empty, ok: false };
+    }
+  }
 
-  app.post('/api/quests/claim', requireAuth, async (req, res) => {
+  app.get('/api/quests', requireAuth, createQuestsHandler({ logger, data, canClaim, ...fileOptions }));
+  app.post('/api/quests/evaluate', requireAuth, async (req, res) => {
     res.set('Cache-Control', 'no-store');
     if (!originAllowed(req)) return res.status(403).json({ error: 'Request origin is not allowed.' });
     const user = req.minecordUser;
-    if (!canClaim(user)) return res.status(403).json({ error: 'This account cannot claim quest rewards.' });
-    const questId = typeof req.body?.questId === 'string' ? req.body.questId : '';
-    if (!ID.test(questId)) return res.status(400).json({ error: 'Choose a valid quest.' });
+    if (!canClaim(user)) return res.status(403).json({ error: 'This account cannot receive quest rewards.' });
+    const outcome = await evaluateForUser(user);
+    if (!outcome.ok) return res.status(503).json({ error: 'Quest rewards could not be checked. Try again.' });
+    return res.json(outcome);
+  });
 
-    function replay() {
-      const prior = rewardTransaction(data, user.id, questId);
-      if (!prior) return false;
-      res.json({ questId, claimedReward: prior.amount, balance: data.shop.balances[user.id] || 0, replayed: true });
-      return true;
+  app.post('/api/quests/rewards/seen', requireAuth, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!originAllowed(req)) return res.status(403).json({ error: 'Request origin is not allowed.' });
+    const ids = req.body?.questIds;
+    if (!Array.isArray(ids) || ids.length > MAX_QUESTS || ids.some(id => typeof id !== 'string' || !ID.test(id))) {
+      return res.status(400).json({ error: 'Choose valid quest rewards.' });
     }
-    if (replay()) return;
-
     let config;
     try { config = await readConfig(); }
     catch {
       logger.warn('MineCord quests configuration could not be loaded.');
       return res.status(503).json({ error: 'Quests are temporarily unavailable.' });
     }
-    if (!canClaim(user)) return res.status(403).json({ error: 'This account cannot claim quest rewards.' });
-    if (replay()) return; // Other requests may have completed during the configuration read.
-    const quest = config.quests.find(row => row.id === questId);
-    if (!quest || !quest.rewardCredits || !config.approvals.has(`${questId}:${user.id}`)) {
-      return res.status(403).json({ error: 'This quest reward is not available to your account.' });
-    }
-    const shop = data.shop;
-    const hadBalance = Object.hasOwn(shop.balances, user.id);
-    const before = hadBalance ? shop.balances[user.id] : 0;
-    const balance = before + quest.rewardCredits;
-    if (!Number.isSafeInteger(balance) || before < 0) return res.status(409).json({ error: 'This wallet cannot receive the reward.' });
-    // One synchronous state transaction: the wallet and its durable receipt
-    // either commit together or both roll back. No claim amount comes from the client.
-    const transaction = { id: createId('txn'), userId: user.id, itemId: itemIdFor(questId),
-      amount: quest.rewardCredits, kind: QUEST_REWARD, idempotencyKey: null, createdAt: Date.now() };
-    shop.balances[user.id] = balance;
-    shop.transactions.push(transaction);
+    const user = req.minecordUser;
+    const published = new Set(config.quests.map(quest => quest.id));
+    const marked = new Set(ids.filter(id => published.has(id)));
+    const outcome = () => ({ ok: true, hasNewRewards: visibleRewards(data, user, config) });
+    const receipts = (data.shop?.transactions || []).filter(row => row?.userId === req.minecordUser.id &&
+      row.kind === QUEST_REWARD && hasUnseenReward(row) && typeof row.itemId === 'string' &&
+      row.itemId.startsWith('quest:') && marked.has(row.itemId.slice('quest:'.length)));
+    if (!receipts.length) return res.json(outcome());
+    const now = Date.now();
+    for (const row of receipts) row.seenAt = now;
     try { save(); }
     catch {
-      shop.transactions.pop();
-      if (hadBalance) shop.balances[user.id] = before;
-      else delete shop.balances[user.id];
-      logger.warn('MineCord quest claim could not be saved.');
-      return res.status(503).json({ error: 'The claim could not be saved. Try again.' });
+      for (const row of receipts) delete row.seenAt;
+      logger.warn('MineCord quest notification state could not be saved.');
+      return res.status(503).json({ error: 'Quest notifications could not be updated. Try again.' });
     }
-    return res.status(201).json({ questId, claimedReward: quest.rewardCredits, balance, replayed: false });
+    return res.json(outcome());
   });
+
+  // Old clients can replay a receipt, but approval keys are never read or used.
+  app.post('/api/quests/claim', requireAuth, (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!originAllowed(req)) return res.status(403).json({ error: 'Request origin is not allowed.' });
+    const user = req.minecordUser;
+    if (!canClaim(user)) return res.status(403).json({ error: 'This account cannot claim quest rewards.' });
+    const questId = typeof req.body?.questId === 'string' ? req.body.questId : '';
+    if (!ID.test(questId)) return res.status(400).json({ error: 'Choose a valid quest.' });
+    const prior = rewardTransaction(data, user.id, questId);
+    if (!prior || !prior.amount) return res.status(403).json({ error: 'Tracked quest rewards are credited when MineCord verifies completion.' });
+    return res.json({ questId, claimedReward: prior.amount, balance: data.shop.balances[user.id] || 0, replayed: true });
+  });
+  return { evaluateForUser };
 }
 
 module.exports = { createQuestsHandler, mountQuestRoutes, publicQuests };
