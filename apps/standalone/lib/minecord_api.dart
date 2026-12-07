@@ -438,6 +438,15 @@ final class HttpMineCordApi
           body: {'itemId': itemId, 'equipped': equipped},
         );
       }),
+      submitPurchase: (request) => _enqueue(() {
+        requireSameSession();
+        return _request(
+          'POST',
+          '/api/shop/purchase',
+          body: request.toJson(),
+          optionalEndpoint: true,
+        );
+      }),
     );
   }
 
