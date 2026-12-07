@@ -79,8 +79,12 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     super.initState();
     final client = transport;
     if (client == null) return;
+    WidgetsBinding.instance.addObserver(this);
+    final initialLifecycle = WidgetsBinding.instance.lifecycleState;
+    if (initialLifecycle != null) {
+      client.setAppVisible(initialLifecycle == AppLifecycleState.resumed);
+    }
     if (defaultTargetPlatform == TargetPlatform.android) {
-      WidgetsBinding.instance.addObserver(this);
       messageAlerts = AndroidMessageAlerts();
       final updater = androidUpdates = const AndroidUpdates();
       unawaited(
@@ -109,10 +113,6 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
         const bool.fromEnvironment('MINECORD_IOS_TEST_UPDATE_NOTICES')) {
       iosTestUpdates = const IosTestUpdates();
       unawaited(checkIosTestUpdate());
-    }
-    if (platform == TargetPlatform.iOS &&
-        (iosTestUpdates != null || nativeCalls != null)) {
-      WidgetsBinding.instance.addObserver(this);
     }
     if (platform == TargetPlatform.windows) {
       const channel = MethodChannel('net.minecord/minecraft-presence');
@@ -230,6 +230,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    transport?.setAppVisible(state == AppLifecycleState.resumed);
     messageAlerts?.setBackground(state == AppLifecycleState.paused);
     if (defaultTargetPlatform == TargetPlatform.iOS &&
         state == AppLifecycleState.paused) {
@@ -602,9 +603,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   void dispose() {
     refreshTimer?.cancel();
     unawaited(events?.cancel() ?? Future<void>.value());
-    if (messageAlerts != null ||
-        iosTestUpdates != null ||
-        (defaultTargetPlatform == TargetPlatform.iOS && nativeCalls != null)) {
+    if (transport != null) {
       WidgetsBinding.instance.removeObserver(this);
     }
     messageAlerts?.startSession(null);

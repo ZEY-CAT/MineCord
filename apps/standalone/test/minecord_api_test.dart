@@ -171,6 +171,9 @@ void main() {
             switch (command['type']) {
               case 'hello':
                 socket.add(jsonEncode(_snapshot));
+              case 'app_visibility':
+                expect(command.keys, unorderedEquals(['type', 'visible']));
+                expect(command['visible'], isA<bool>());
               case 'dm_history':
                 socket.add(
                   jsonEncode({
@@ -332,6 +335,31 @@ void main() {
       expect(await native.fetchMissedCalls(), [
         {'id': 'call_fixture'},
       ]);
+    },
+  );
+
+  test(
+    'native visibility is deduplicated on the authenticated socket',
+    () async {
+      final client = api as HttpMineCordApi;
+      client.setAppVisible(false);
+      expect(sockets, isEmpty);
+      await client.login('tester', 'fixture-password');
+      await client.fetchFriends();
+      client.setAppVisible(true);
+      client.setAppVisible(true);
+      await client.fetchFriends();
+      final seen = commands
+          .where((event) => event['type'] == 'app_visibility')
+          .map((event) => event['visible'])
+          .toList();
+      expect(seen, [false, true]);
+      await client.logout();
+      client.setAppVisible(false);
+      expect(
+        commands.where((event) => event['type'] == 'app_visibility'),
+        hasLength(2),
+      );
     },
   );
 

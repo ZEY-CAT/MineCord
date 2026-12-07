@@ -107,6 +107,8 @@ final class HttpMineCordApi
   Timer? _reconnectTimer;
   int _reconnectAttempt = 0;
   DateTime? _socketReadyAt;
+  bool? _appVisible;
+  bool? _lastSentAppVisibility;
   static const _reconnectDelays = <Duration>[
     Duration(seconds: 2),
     Duration(seconds: 5),
@@ -618,6 +620,31 @@ final class HttpMineCordApi
     socket.add(jsonEncode({'type': 'dm_read', 'username': peer}));
   });
 
+  void setAppVisible(bool visible) {
+    _appVisible = visible;
+    _sendAppVisibility();
+  }
+
+  void _sendAppVisibility() {
+    final socket = _socket;
+    final visible = _appVisible;
+    if (_closed ||
+        _sessionCookie == null ||
+        visible == null ||
+        _socketReadyAt == null ||
+        socket == null ||
+        socket.readyState != WebSocket.open ||
+        _lastSentAppVisibility == visible) {
+      return;
+    }
+    try {
+      socket.add(jsonEncode({'type': 'app_visibility', 'visible': visible}));
+      _lastSentAppVisibility = visible;
+    } on StateError {
+      // A socket close will reset the marker. Do not reconnect for presence.
+    }
+  }
+
   Future<void> _connect({bool background = false}) async {
     if (_socket?.readyState == WebSocket.open) return;
     if (!background) _reconnectAttempt = 0;
@@ -717,6 +744,7 @@ final class HttpMineCordApi
       await ready.future.timeout(_timeout);
       if (_socket != socket) throw _unavailable;
       _socketReadyAt = DateTime.now();
+      _sendAppVisibility();
       if (background && !_events.isClosed) {
         _events.add({'type': 'chat_transport_reconnected'});
       }
@@ -889,6 +917,7 @@ final class HttpMineCordApi
     final socket = _socket;
     final readyAt = _socketReadyAt;
     _socketReadyAt = null;
+    _lastSentAppVisibility = null;
     _socket = null;
     if ((!retry && !keepRetryBudget) ||
         (readyAt != null &&
