@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'minecord_api.dart';
+import 'performance_policy.dart';
+import 'performance_settings.dart';
 
 const pets = {
   'slime': 'Moss Slime',
@@ -369,28 +371,58 @@ class _PetSprite extends StatefulWidget {
   State<_PetSprite> createState() => _PetSpriteState();
 }
 
-class _PetSpriteState extends State<_PetSprite>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController motion = AnimationController(
-    vsync: this,
-    duration: Duration(milliseconds: widget.pose == 'running' ? 540 : 1120),
-  );
+class _PetSpriteState extends State<_PetSprite> {
+  final motion = ValueNotifier<double>(0);
+  final _elapsed = Stopwatch();
+  Timer? _pulse;
+  Duration? _interval;
+  int _periodMs = 1120;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (widget.animate &&
-        !MediaQuery.disableAnimationsOf(context) &&
-        TickerMode.valuesOf(context).enabled &&
-        !['idle', 'sitting', 'sleeping'].contains(widget.pose)) {
-      if (!motion.isAnimating) motion.repeat();
-    } else {
-      motion.reset();
+    _configureMotion();
+  }
+
+  @override
+  void didUpdateWidget(covariant _PetSprite oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pose != widget.pose || oldWidget.animate != widget.animate) {
+      _configureMotion();
     }
+  }
+
+  void _configureMotion() {
+    final performance = MineCordPerformance.maybeOf(context);
+    final tickerEnabled = TickerMode.valuesOf(context).enabled;
+    final interval = (performance?.mode ?? MineCordPerformanceMode.balanced)
+        .petFrameInterval(
+          foreground: (performance?.foreground ?? true) && tickerEnabled,
+          reducedMotion: MediaQuery.disableAnimationsOf(context),
+          animatedPose: !['idle', 'sitting', 'sleeping'].contains(widget.pose),
+          enabled: widget.animate,
+        );
+    final period = widget.pose == 'running' ? 540 : 1120;
+    if (interval == _interval && period == _periodMs) return;
+    _interval = interval;
+    _periodMs = period;
+    _pulse?.cancel();
+    _pulse = null;
+    _elapsed
+      ..stop()
+      ..reset();
+    motion.value = 0;
+    if (interval == null) return;
+    _elapsed.start();
+    _pulse = Timer.periodic(interval, (_) {
+      motion.value = (_elapsed.elapsedMilliseconds % _periodMs) / _periodMs;
+    });
   }
 
   @override
   void dispose() {
+    _pulse?.cancel();
+    _elapsed.stop();
     motion.dispose();
     super.dispose();
   }

@@ -25,6 +25,8 @@ import 'native_shop_screen.dart';
 import 'native_snake_screen.dart';
 import 'notifications.dart';
 import 'pet_screen.dart';
+import 'performance_policy.dart';
+import 'performance_settings.dart';
 import 'windows_game_sharing.dart';
 
 void main() => runApp(MineCordApp(api: HttpMineCordApi()));
@@ -52,7 +54,11 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   int generation = 0, historyRequest = 0;
   int _questBadgeRequest = 0;
   bool _newQuestRewards = false;
-  Timer? refreshTimer;
+  final _performanceStore = MineCordPerformanceStore();
+  MineCordPerformanceMode _performanceMode = MineCordPerformanceMode.balanced;
+  bool _foreground = true;
+  int _performanceRevision = 0;
+  Future<void> _performanceWrites = Future<void>.value();
   ThemeMode mode = ThemeMode.system;
   NativeInboxController? inbox;
   AndroidMessageAlerts? messageAlerts;
@@ -81,11 +87,13 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    unawaited(_readPerformanceMode());
     final client = transport;
     if (client == null) return;
     WidgetsBinding.instance.addObserver(this);
     final initialLifecycle = WidgetsBinding.instance.lifecycleState;
     if (initialLifecycle != null) {
+      _foreground = initialLifecycle == AppLifecycleState.resumed;
       client.setAppVisible(initialLifecycle == AppLifecycleState.resumed);
     }
     if (defaultTargetPlatform == TargetPlatform.android) {
@@ -239,16 +247,63 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    transport?.setAppVisible(state == AppLifecycleState.resumed);
+    final visible = state == AppLifecycleState.resumed;
+    if (visible != _foreground) setState(() => _foreground = visible);
+    final client = transport;
+    client?.setAppVisible(visible);
     messageAlerts?.setBackground(state == AppLifecycleState.paused);
     if (defaultTargetPlatform == TargetPlatform.iOS &&
         state == AppLifecycleState.paused) {
       nativeCalls?.end();
     }
     if (state == AppLifecycleState.resumed) {
+      if (account != null && client != null && !client.chatSocketReady) {
+        if (selected case final thread?) {
+          if (!loading && !sending) unawaited(loadHistory(thread, quiet: true));
+        } else {
+          unawaited(loadDirectory());
+        }
+      }
       unawaited(checkAndroidUpdate());
       unawaited(checkIosTestUpdate());
     }
+  }
+
+  Future<void> _readPerformanceMode() async {
+    final revision = _performanceRevision;
+    try {
+      final saved = await _performanceStore.read();
+      if (mounted &&
+          revision == _performanceRevision &&
+          saved != _performanceMode) {
+        setState(() => _performanceMode = saved);
+      }
+    } catch (_) {
+      /* use Balanced if private settings are unavailable */
+    }
+  }
+
+  Future<void> _choosePerformanceMode() async {
+    final chosen = await navigator.currentState?.push<MineCordPerformanceMode>(
+      MaterialPageRoute(
+        builder: (_) => MineCordPerformanceScreen(selected: _performanceMode),
+      ),
+    );
+    if (!mounted || chosen == null || chosen == _performanceMode) return;
+    final revision = ++_performanceRevision;
+    setState(() => _performanceMode = chosen);
+    _performanceWrites = _performanceWrites.then((_) async {
+      try {
+        await _performanceStore.write(chosen);
+      } catch (_) {
+        if (mounted && revision == _performanceRevision) {
+          setState(
+            () => status =
+                'Performance mode is active for this session, but could not be saved.',
+          );
+        }
+      }
+    });
   }
 
   Future<void> checkIosTestUpdate({bool manual = false}) async {
@@ -517,7 +572,9 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     final accountKey = ValueKey(
       label(account?['id'], label(account?['username'])),
     );
-    if (section == 'game-detection') {
+    if (section == 'performance') {
+      unawaited(_choosePerformanceMode());
+    } else if (section == 'game-detection') {
       unawaited(toggleWindowsGameSharing());
     } else if (section == 'message-alerts') {
       unawaited(toggleMessageAlerts());
@@ -632,7 +689,6 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    refreshTimer?.cancel();
     unawaited(events?.cancel() ?? Future<void>.value());
     if (transport != null) {
       WidgetsBinding.instance.removeObserver(this);
@@ -781,12 +837,6 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       _newQuestRewards = false;
     });
     unawaited(_refreshQuestBadge());
-    refreshTimer?.cancel();
-    refreshTimer = Timer.periodic(const Duration(seconds: 8), (_) {
-      if (selected != null && !loading && !sending) {
-        unawaited(loadHistory(selected!, quiet: true));
-      }
-    });
     await loadDirectory();
   }
 
@@ -895,7 +945,6 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   Future<void> signOut() async {
     if (signingIn) return;
     final g = ++generation;
-    refreshTimer?.cancel();
     inbox?.startSession(null);
     nativeCalls?.setAccount(null);
     messageAlerts?.startSession(null);
@@ -1104,6 +1153,14 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) => MaterialApp(
     title: 'MineCord',
     navigatorKey: navigator,
+    builder: (context, child) => MineCordPerformance(
+      mode: _performanceMode,
+      foreground: _foreground,
+      child: TickerMode(
+        enabled: _foreground,
+        child: child ?? const SizedBox.shrink(),
+      ),
+    ),
     themeMode: mode,
     theme: ThemeData(
       colorSchemeSeed: const Color(0xff497d5d),
@@ -1136,6 +1193,12 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                     : 'MineCord',
               ),
               actions: [
+                if (account == null)
+                  IconButton(
+                    tooltip: 'Performance settings',
+                    icon: const Icon(Icons.speed_outlined),
+                    onPressed: _choosePerformanceMode,
+                  ),
                 if (iosTestUpdates != null)
                   IconButton(
                     tooltip: iosTestUpdate == null
@@ -1168,6 +1231,10 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                     tooltip: 'Account settings',
                     icon: const Icon(Icons.settings_outlined),
                     itemBuilder: (_) => [
+                      const PopupMenuItem(
+                        value: 'performance',
+                        child: Text('Performance'),
+                      ),
                       if (gameSharing case final detector?)
                         PopupMenuItem(
                           value: 'game-detection',

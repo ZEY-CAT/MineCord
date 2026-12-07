@@ -106,6 +106,10 @@ final class HttpMineCordApi
   Future<void> _operations = Future.value();
   Cookie? _sessionCookie;
   WebSocket? _socket;
+  bool get chatSocketReady =>
+      !_closed &&
+      _socketReadyAt != null &&
+      _socket?.readyState == WebSocket.open;
   Timer? _reconnectTimer;
   int _reconnectAttempt = 0;
   DateTime? _socketReadyAt;
