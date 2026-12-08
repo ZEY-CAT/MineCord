@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MineCord console navigation preview</title><link rel="stylesheet" href="preview.css">
+<script defer src="model.js"></script><script defer src="preview.js"></script></head>
+<body>
+<header><h1>MineCord console navigation preview</h1>
+<p>Local demo data only. This is a browser-based controller test, not a console app.</p></header>
+<main>
+<nav id="tabs" aria-label="MineCord sections"></nav>
+<section><h2 id="directory-title">Directory</h2><div id="directory" aria-labelledby="directory-title"></div></section>
+<section id="thread" tabindex="-1" aria-labelledby="thread-title">
+<h2 id="thread-title">Read-only conversation</h2><ul id="messages"></ul>
+<button id="close-thread" type="button">Back to conversations</button>
+</section>
+</main>
+<footer>Controller: D-pad, A to open, B to go back. Keyboard: arrows, Enter, Escape. No account or network connection is used.</footer>
+</body></html>

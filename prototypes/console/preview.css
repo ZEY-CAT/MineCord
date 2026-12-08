@@ -1,0 +1,15 @@
+:root { color-scheme: dark; font: 19px/1.5 system-ui, sans-serif; background: #171921; color: #eee; }
+body { max-width: 58rem; margin: auto; padding: 1.25rem; }
+main { display: grid; gap: 1rem; }
+nav, #directory { display: flex; flex-wrap: wrap; gap: .7rem; }
+section { background: #202535; padding: .9rem; border-radius: .55rem; }
+button { font: inherit; color: inherit; padding: .45rem .8rem; border-radius: .35rem; background: #344269; border: 2px solid transparent; }
+button[aria-current=true] { background: #455cb0; }
+button:focus-visible { outline: 3px solid #ffdf82; outline-offset: 3px; }
+footer { margin-top: 1.25rem; color: #cad1e5; }
+[hidden] { display: none !important; }
+@media (min-width: 49rem) {
+  main { grid-template-columns: 2fr 3fr; }
+  nav { grid-column: span 2; }
+  #directory { flex-direction: column; }
+}
