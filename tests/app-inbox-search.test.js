@@ -34,3 +34,33 @@ test('classic script ignores pages without the toolbar mount', () => {
     document: { getElementById: () => null }
   });
 });
+
+test('opening search never normalizes recent-message text; name matches skip it too', () => {
+  let normalizations = 0;
+  const measured = {
+    peers: ['Alex', 'Casey'],
+    latest: {
+      Alex: { text: { toString() { normalizations++; return 'Bring a lantern'; } } },
+      Casey: { text: { toString() { normalizations++; return 'Build a bridge'; } } }
+    }
+  };
+  assert.equal(search(measured, '').length, 2);
+  assert.equal(normalizations, 0);
+  assert.deepEqual(search(measured, 'casey').map(row => row.id), ['Casey']);
+  assert.equal(normalizations, 1); // Only Alex's fallback needs message text.
+  assert.equal(search(measured, 'casey bridge')[0].detail, 'Build a bridge');
+});
+
+test('inbox sorts stably by latest timestamp and reads it once per unread row', () => {
+  let timestampReads = 0;
+  const peerNames = ['A', 'B', 'C', 'D', 'E'];
+  const dated = {
+    peers: peerNames,
+    unread: Object.fromEntries(peerNames.map(name => [name, 1])),
+    latest: Object.fromEntries([5, 2, 4, 3, 4].map((at, index) => [
+      peerNames[index], { get at() { timestampReads++; return at; } }
+    ]))
+  };
+  assert.deepEqual(inbox(dated).map(row => row.id), ['A', 'C', 'E', 'D', 'B']);
+  assert.equal(timestampReads, peerNames.length);
+});
