@@ -82,3 +82,40 @@ java -jar "$tmp/install-fixture.jar"
 
 This uses a disposable JVM-only key and file. It does not exercise Android's
 package installer or substitute for a real signed device upgrade.
+
+## Disposable emulator: test Android's real package replacement
+
+Only run this against a fresh, single-user Android emulator with no existing
+`net.minecord.standalone` installation. The harness rejects physical-device
+serials, different package IDs, invalid or differently signed APKs, and equal
+or decreasing Android version codes. Supply the **public** SHA-256 certificate
+fingerprint from a trusted release record (not from the candidate update) and a
+local trusted Android SDK with JDK, platform-tools, and build-tools 35.0.0
+(or set `MINECORD_ANDROID_BUILD_TOOLS_VERSION` to the installed version).
+
+```sh
+export MINECORD_ANDROID_APK_SIGNER_SHA256=approved_certificate_sha256_without_colons
+node scripts/test-android-standalone-upgrade.js emulator-5554 \
+  /private/rehearsal/older.apk /private/rehearsal/newer.apk "$ANDROID_HOME"
+```
+
+The harness installs the old APK, installs the new APK with Android's normal
+replacement flag, and verifies the reported version, original install time and
+application UID. It does not uninstall the test app, clear data, allow a
+downgrade, read keys, or use a live update feed. The final test app remains on
+the emulator. Use a fresh snapshot for each run. This checks the package
+replacement itself, not the app's data migration or updater UI. Verify those
+separately with two release-mode builds and a test account: seed a non-default
+app preference and a test conversation, upgrade via the verified installer,
+then check the preference survives and the conversation is visible. Don't use
+a production account or change the stable feed for the rehearsal.
+
+For an independent OS-level data check, add `--synthetic-debug-probe` when
+both APKs are explicitly debuggable builds with the same app ID, strictly
+increasing version codes and the **same disposable test certificate**.
+Set the pin to that test certificate only for the emulator run. The probe
+uses Android's `run-as` to write a random app-private marker before the update
+and checks it after replacement. Never use a release key for debug builds,
+publish debug APKs as releases, or enable debugging in a stable APK to run the
+probe. A passing probe is not permission to publish or a replacement for
+release-mode testing.
