@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import 'android_message_alerts.dart';
 import 'android_updates.dart';
+import 'conversation_search.dart';
 
 import 'friend_activity.dart';
 import 'group_chat_screen.dart';
@@ -729,6 +730,75 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> findConversation(BuildContext context) async {
+    final currentGeneration = generation;
+    final groups = transport?.groups;
+    final result = await showDialog<ConversationSearchEntry>(
+      context: context,
+      builder: (_) => ConversationSearchDialog(
+        entries: [
+          for (final thread in direct)
+            ConversationSearchEntry(
+              kind: ConversationSearchKind.direct,
+              id: thread.id,
+              title: thread.name,
+              subtitle: '@${thread.id}',
+            ),
+          for (final thread in channels)
+            ConversationSearchEntry(
+              kind: ConversationSearchKind.channel,
+              id: thread.id,
+              title: thread.name,
+              subtitle: thread.serverName,
+              serverId: thread.serverId,
+            ),
+        ],
+        loadGroups: groups == null
+            ? null
+            : () async {
+                final directory = await groups.directory();
+                if (!mounted ||
+                    currentGeneration != generation ||
+                    directory.username.toLowerCase() !=
+                        label(account?['username']).toLowerCase()) {
+                  return [];
+                }
+                return [
+                  for (final group in directory.groups)
+                    ConversationSearchEntry(
+                      kind: ConversationSearchKind.group,
+                      id: group.id,
+                      title: group.name,
+                      subtitle: 'Group chat',
+                    ),
+                ];
+              },
+      ),
+    );
+    if (!mounted ||
+        currentGeneration != generation ||
+        account == null ||
+        result == null) {
+      return;
+    }
+    switch (result.kind) {
+      case ConversationSearchKind.direct:
+        final directThread = direct
+            .where((row) => row.id == result.id)
+            .firstOrNull;
+        if (directThread != null) open(directThread);
+      case ConversationSearchKind.channel:
+        final channel = channels
+            .where(
+              (row) => row.id == result.id && row.serverId == result.serverId,
+            )
+            .firstOrNull;
+        if (channel != null) open(channel);
+      case ConversationSearchKind.group:
+        await openInboxGroup(result.id);
+    }
+  }
+
   void openInboxDirect(String peer) {
     final name = peer.toLowerCase();
     open(
@@ -1348,6 +1418,14 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                     icon: Badge(
                       isLabelVisible: androidUpdate != null,
                       child: const Icon(Icons.system_update_outlined),
+                    ),
+                  ),
+                if (account != null)
+                  Builder(
+                    builder: (context) => IconButton(
+                      tooltip: 'Find a conversation',
+                      icon: const Icon(Icons.search),
+                      onPressed: () => unawaited(findConversation(context)),
                     ),
                   ),
                 if (account != null && inbox != null)

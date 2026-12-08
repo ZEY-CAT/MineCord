@@ -304,4 +304,36 @@ void main() {
     expect(find.text('Friends & direct messages'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets('native conversation search opens a channel by server and name', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(390, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final api = FixtureApi();
+    await tester.pumpWidget(MineCordApp(api: api));
+    expect(find.byTooltip('Find a conversation'), findsNothing);
+    await signIn(tester, api);
+    await tester.tap(find.byTooltip('Find a conversation'));
+    await tester.pumpAndSettle();
+    final search = find.widgetWithText(
+      TextField,
+      'Friends, group chats, or channels',
+    );
+    await tester.enterText(search, '#GEN camp');
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Friend'),
+      ),
+      findsNothing,
+    );
+    expect(api.directHistoryReads, 0);
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(find.text('Channel history'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
