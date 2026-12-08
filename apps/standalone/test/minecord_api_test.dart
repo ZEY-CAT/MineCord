@@ -464,8 +464,9 @@ void main() {
         await api.fetchChannelMessages('srv_fixture', 'general'),
         _history,
       );
-      await api.sendDirectMessage('friend', 'from standalone');
+      expect(await api.sendDirectMessage('friend', 'from standalone'), isNull);
       expect(commands.last['to'], 'friend');
+      expect(commands.last['includeSavedItem'], isTrue);
       await api.sendChannelMessage('srv_fixture', 'general', 'again');
       expect(commands.last['scope'], 'srv_fixture:general');
       await api.logout();
@@ -498,6 +499,22 @@ void main() {
       );
     },
   );
+
+  test('validates the persisted DM row carried by the send ack', () async {
+    await api.login('tester', 'fixture-password');
+    holdSend = true;
+    final send = api.sendDirectMessage('friend', 'sent text');
+    final (socket, id) = await lastSend.future;
+    final stored = {
+      'id': 'dm_fixture',
+      'from': 'tester',
+      'to': 'Friend',
+      'text': 'sent text',
+      'at': 123,
+    };
+    socket.add(jsonEncode({..._ack(id, ok: true), 'savedItem': stored}));
+    expect(await send, stored);
+  });
 
   test(
     'credentialed HTTP and WebSocket requests do not follow redirects',

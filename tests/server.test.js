@@ -578,7 +578,14 @@ test('accounts, server permissions, DM history, unread state, and reconnects', {
     await callEnded;
 
     const delivered = waitFor(bobSocket, message => message.type === 'dm' && message.message.text === 'first DM');
-    assert.deepEqual(await sendAndWait(aliceSocket, { type: 'dm', to: 'bob', text: 'first DM', clientMessageId:'2' }, m=>m.type==='message_send_result'), {type:'message_send_result',clientMessageId:'2',ok:true});
+    const ack = await sendAndWait(aliceSocket, { type: 'dm', to: 'bob', text: 'first DM', clientMessageId:'2', includeSavedItem: true }, m=>m.type==='message_send_result');
+    assert.equal(ack.clientMessageId, '2');
+    assert.equal(ack.ok, true);
+    assert.equal(ack.savedItem.from, 'alice');
+    assert.equal(ack.savedItem.to, 'bob');
+    assert.equal(ack.savedItem.text, 'first DM');
+    assert.equal(typeof ack.savedItem.at, 'number');
+    assert.match(ack.savedItem.id, /^dm/);
     const firstDm = await delivered;
     assert.equal(firstDm.unread, 1);
     const bobEdit = waitFor(bobSocket, m => m.type === 'message_edited' && m.messageId === firstDm.message.id);

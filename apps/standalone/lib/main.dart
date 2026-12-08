@@ -206,7 +206,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     final thread = selected;
     if (frame['type'] == 'chat_transport_reconnected') {
       // Fetch only history; leave the draft and pending sends untouched.
-      if (thread != null && !sending) {
+      if (thread != null) {
         unawaited(loadHistory(thread, quiet: true));
       }
       return;
@@ -1318,11 +1318,13 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       status = null;
     });
     try {
-      if (thread.serverId == null) {
-        await api.sendDirectMessage(thread.id, raw.trim());
-      } else {
-        await api.sendChannelMessage(thread.serverId!, thread.id, raw.trim());
-      }
+      final saved = thread.serverId == null
+          ? await api.sendDirectMessage(thread.id, raw.trim())
+          : await api.sendChannelMessage(
+              thread.serverId!,
+              thread.id,
+              raw.trim(),
+            );
       if (!mounted || g != generation) return;
       setState(() => _pendingSend = null);
       if (selected == thread && composer.text == raw) {
@@ -1331,7 +1333,16 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       } else if (selected != thread && drafts[thread] == raw) {
         drafts.remove(thread);
       }
-      if (selected == thread) await loadHistory(thread, quiet: true);
+      if (selected == thread) {
+        if (saved != null &&
+            label(saved['from']).toLowerCase() ==
+                label(account?['username']).toLowerCase()) {
+          appendLive(saved);
+        } else {
+          await loadHistory(thread, quiet: true);
+        }
+      }
+      if (!mounted || g != generation) return;
       if (thread.serverId == null &&
           !direct.any(
             (known) => known.id.toLowerCase() == thread.id.toLowerCase(),

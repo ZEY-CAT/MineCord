@@ -1104,7 +1104,7 @@ function persistChatSend(socket, message, scope, item) {
   sendChatResult(socket,message,'Could not confirm this message was saved. Check the chat before resending.');
   return false;
  }
- sendChatResult(socket,message);
+ sendChatResult(socket,message,undefined,undefined,item);
  return true;
 }
 
@@ -1125,10 +1125,10 @@ function persistReadCursor(reads, username, scope, cursor) {
  }
 }
 
-function sendChatResult(socket,message,error,code){
+function sendChatResult(socket,message,error,code,savedItem){
  const clientMessageId=message.clientMessageId;
  if(CHAT_SEND_TYPES.has(message.type)&&typeof clientMessageId==='string'&&/^[1-9][0-9]{0,14}$/.test(clientMessageId)){
-  send(socket,{type:'message_send_result',clientMessageId,ok:!error,...(error?{error}:{})});
+  send(socket,{type:'message_send_result',clientMessageId,ok:!error,...(error?{error}:message.includeSavedItem===true&&savedItem?{savedItem}:{})});
   if(!code)return;
  }
  if(error)return send(socket,{type:'error',message:error,...(code?{code}:{})});

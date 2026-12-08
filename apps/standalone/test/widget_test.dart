@@ -9,6 +9,7 @@ import 'package:minecord_standalone/minecord_api.dart';
 
 class FixtureApi implements MineCordApi {
   bool fail = true;
+  bool includeSavedItem = false;
   Completer<void>? sendGate;
   Completer<void>? historyGate;
   int directHistoryReads = 0;
@@ -53,18 +54,21 @@ class FixtureApi implements MineCordApi {
     {'id': 'channel', 'from': 'friend', 'text': 'Channel history'},
   ];
   @override
-  Future<void> sendDirectMessage(String peerId, String text) async {
+  Future<MineCordRecord?> sendDirectMessage(String peerId, String text) async {
     await sendGate?.future;
     if (fail) throw StateError('Offline');
     sent.add(text);
+    return includeSavedItem
+        ? {'id': text, 'from': 'tester', 'to': peerId, 'text': text, 'at': 1}
+        : null;
   }
 
   @override
-  Future<void> sendChannelMessage(
+  Future<MineCordRecord?> sendChannelMessage(
     String serverId,
     String channelId,
     String text,
-  ) async {}
+  ) async => null;
   @override
   void close() {}
 }
@@ -235,6 +239,29 @@ void main() {
     expect(find.text('Waiting for server'), findsOneWidget);
     expect(api.sent, ['Waiting for server']);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('confirmed native send needs no history request', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1100, 720));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final gate = Completer<void>();
+    final api = FixtureApi()
+      ..fail = false
+      ..includeSavedItem = true
+      ..sendGate = gate;
+    await signIn(tester, api);
+    await tester.tap(find.text('Friend'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('composer')), 'Stored once');
+    await tester.tap(find.byTooltip('Send message'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sending… not delivered yet'), findsOneWidget);
+    expect(api.directHistoryReads, 1);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('pending-message')), findsNothing);
+    expect(find.text('Stored once'), findsOneWidget);
+    expect(api.directHistoryReads, 1);
   });
 
   testWidgets('desktop opens native chat and only clears confirmed sends', (

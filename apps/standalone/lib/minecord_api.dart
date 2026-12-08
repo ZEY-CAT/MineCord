@@ -25,8 +25,8 @@ abstract interface class MineCordApi {
     String serverId,
     String channelId,
   );
-  Future<void> sendDirectMessage(String peerId, String text);
-  Future<void> sendChannelMessage(
+  Future<MineCordRecord?> sendDirectMessage(String peerId, String text);
+  Future<MineCordRecord?> sendChannelMessage(
     String serverId,
     String channelId,
     String text,
@@ -994,7 +994,10 @@ final class HttpMineCordApi
     return _records(response['messages']);
   });
 
-  Future<void> _sendMessage(MineCordRecord outgoing, String text) async {
+  Future<MineCordRecord?> _sendMessage(
+    MineCordRecord outgoing,
+    String text,
+  ) async {
     if (text.trim().isEmpty || text.length > 2000) {
       throw const MineCordException(
         'Enter a message of up to 2,000 characters.',
@@ -1002,7 +1005,12 @@ final class HttpMineCordApi
     }
     final id = (++_nextMessage).toString();
     final response = await _exchange(
-      {...outgoing, 'text': text, 'clientMessageId': id},
+      {
+        ...outgoing,
+        'text': text,
+        'clientMessageId': id,
+        'includeSavedItem': true,
+      },
       (event) =>
           event['type'] == 'message_send_result' &&
           event['clientMessageId'] == id,
@@ -1012,14 +1020,32 @@ final class HttpMineCordApi
     );
     if (response['ok'] != true)
       _fail(response, 'MineCord could not save the message.');
+    // Older servers still acknowledge persistence, but omit the stored row.
+    final item = response['savedItem'];
+    if (item case {
+      'id': final String id,
+      'from': final String from,
+      'text': final String text,
+      'at': int _,
+    } when id.isNotEmpty && from.isNotEmpty && text.isNotEmpty) {
+      if (outgoing['type'] == 'dm' &&
+          (item is! MineCordRecord ||
+              item['to'] is! String ||
+              (item['to'] as String).toLowerCase() !=
+                  (outgoing['to'] as String).toLowerCase())) {
+        return null;
+      }
+      if (item is MineCordRecord) return item;
+    }
+    return null;
   }
 
   @override
-  Future<void> sendDirectMessage(String peerId, String text) =>
+  Future<MineCordRecord?> sendDirectMessage(String peerId, String text) =>
       _enqueue(() => _sendMessage({'type': 'dm', 'to': peerId}, text));
 
   @override
-  Future<void> sendChannelMessage(
+  Future<MineCordRecord?> sendChannelMessage(
     String serverId,
     String channelId,
     String text,
