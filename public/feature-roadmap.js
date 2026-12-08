@@ -9,18 +9,38 @@
       { title: 'Quests', text: 'See published quests and claim a MineCreds reward after the owner approves your completion.', target: '#minecordQuestsNav', action: 'View Quests' },
       { title: 'Pets', text: 'Customize, play with, and care for your companion. Floating desktop pets depend on the installed app.', target: '#minecordCompanionToggle, #minecordCompanionMobileToggle', action: 'Open Companion' },
       { title: 'Mini Games', text: 'Play classic Mini Games from the sidebar.', target: '#sidebarScroll .mcGamesLink, #sideDrawer .mcGamesLink', action: 'Open Mini Games' },
-      { title: 'Rich Presence', text: 'Choose whether to show what you are playing. Game detection depends on the platform and setup, including the Eaglercraft connector or a supported Windows desktop build. The next Tauri build still needs release verification.', target: '#profileBtn', then: '[data-settings-category="activity"]', action: 'Open Activity Settings' }
+      { title: 'Rich Presence', text: 'Choose whether to show what you are playing. Game detection depends on the platform and setup. Shared activity respects your privacy settings.', target: '#profileBtn', then: '[data-settings-category="activity"]', action: 'Open Activity Settings' }
     ] },
     { name: 'Still verifying', kind: 'testing', entries: [
       { title: 'Voice & video across networks', text: 'Calling is in the app. Real-device checks are still needed to confirm reliability between Wi-Fi and cellular data.' },
       { title: 'Desktop updates', text: 'A published build and update check are not the same as verifying an upgrade from an older installed app.' }
     ] },
     { name: 'Prototype', kind: 'prototype', entries: [
-      { title: 'Controller-friendly layout', text: 'A browser preview is being explored. It is not a native console release or a promise of platform support.' }
+      { title: 'Controller-friendly layout', text: 'A browser preview is being explored. It is not a native console release or a promise of platform support.' },
+      { title: 'Xbox Edition', text: 'Evaluating Xbox One and Series X|S as a native app. No retail app or Xbox activity access is verified.' },
+      { title: 'Console rich presence', text: 'Exploring opt-in activity sharing. Live activity requires authorized platform access.' }
+    ] },
+    { name: 'Awaiting requirements', kind: 'pending', entries: [
+      { title: 'PlayStation Edition', text: 'PS4 and PS5 are targets only. Native development and Store distribution depend on platform approval.' },
+      { title: 'Nintendo Switch Edition', text: 'Controller UI is in development. Native distribution requires Nintendo development access and approval.' },
+      { title: 'Nintendo Switch 2 Edition', text: 'A separate target. Native development access and device compatibility are not confirmed.' },
+      { title: 'GPLv3 licensing', text: 'GPLv3 is preferred, not applied. Dependency and rights checks and guardian review come first.' },
+      { title: 'SignPath code signing', text: 'Preparing eligibility and signing checks. No application has been submitted.' }
+    ] },
+    { name: 'Planned', kind: 'planned', entries: [
+      { title: 'MineCord Minecraft Java Client', text: 'Roadmap only. No client is included.' },
+      { title: 'MineCord Eaglercraft Client', text: 'Roadmap only for web and desktop. No client is included; distribution depends on licensing clearance.' }
     ] }
   ];
 
-  if (typeof module !== 'undefined' && module.exports) module.exports = { sections };
+  function getRoadmapSections(eaglerControlsAllowed) {
+    return sections.map(section => ({
+      ...section,
+      entries: section.entries.filter(entry => eaglerControlsAllowed === true || entry.title !== 'MineCord Eaglercraft Client')
+    }));
+  }
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = { sections, getRoadmapSections };
   if (typeof document === 'undefined' || document.getElementById('minecordRoadmap')) return;
   const hosts = [
     { after: '#tipsNav', mobile: false, id: 'minecordRoadmapNav' },
@@ -64,7 +84,7 @@
   let jumping = false;
 
   function render() {
-    const rendered = sections.map(section => {
+    const rendered = getRoadmapSections(window.MineCordEaglerPlatform?.allowsControls).map(section => {
       const block = element('section', 'mcRoadmapGroup');
       const name = element('h3', 'mcRoadmapGroupTitle', section.name);
       name.id = 'minecordRoadmap-' + section.kind;
