@@ -94,6 +94,74 @@ void main() {
   });
 
   testWidgets(
+    'live group rename preserves unread and leaving removes the open Inbox row',
+    (tester) async {
+      final inbox = NativeInboxController()..startSession('alice');
+      addTearDown(inbox.dispose);
+      inbox.acceptFrame(groupMessage('bobby', 2));
+      inbox.acceptFrame(direct('alice', 'carol', 1));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            appBar: AppBar(
+              actions: [
+                NativeInboxButton(
+                  controller: inbox,
+                  openDirect: (_) => fail('no row selected'),
+                  openGroup: (_) => fail('no row selected'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byTooltip('Inbox, 3 unread'));
+      await tester.pumpAndSettle();
+      expect(find.text('Builders'), findsOneWidget);
+      final originalTime = inbox.entries
+          .firstWhere((row) => row.kind == NativeInboxKind.groupMessage)
+          .at;
+
+      inbox.acceptFrame({
+        'type': 'group_dm_updated',
+        'group': {
+          ..._group,
+          'name': 'Not mine',
+          'members': ['bobby', 'carol'],
+        },
+      });
+      await tester.pump();
+      expect(find.text('Not mine'), findsNothing);
+      inbox.acceptFrame({
+        'type': 'group_dm_updated',
+        'group': {..._group, 'name': 'Redstone builders'},
+      });
+      await tester.pump();
+      expect(find.text('Redstone builders'), findsOneWidget);
+      expect(find.text('Builders'), findsNothing);
+      expect(find.text('2 unread group messages'), findsOneWidget);
+      expect(inbox.unreadCount, 3);
+      expect(
+        inbox.entries
+            .firstWhere((row) => row.kind == NativeInboxKind.groupMessage)
+            .at,
+        originalTime,
+      );
+
+      inbox.acceptFrame({'type': 'group_dm_left', 'groupId': 'unrelated'});
+      expect(inbox.unreadCount, 3);
+      inbox.acceptFrame({'type': 'group_dm_left', 'groupId': 'group_1'});
+      await tester.pump();
+      expect(find.text('Redstone builders'), findsNothing);
+      expect(find.text('@carol'), findsOneWidget);
+      expect(inbox.unreadCount, 1);
+      await tester.tap(find.text('Close inbox'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Inbox, 1 unread'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'group inbox selects a group without revealing message text or clearing unread',
     (tester) async {
       final inbox = NativeInboxController()..startSession('alice');

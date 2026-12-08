@@ -256,6 +256,24 @@ class NativeInboxController extends ChangeNotifier {
           _time(item['at']),
         );
         break;
+      case 'group_dm_updated':
+        final group = _eligibleGroup(frame['group']);
+        if (group == null) return;
+        final previous = _groups[group.id];
+        if (previous == null) return;
+        changed = _setUnreadEntry(
+          _groups,
+          NativeInboxKind.groupMessage,
+          group.id,
+          group.label,
+          previous.unread,
+        );
+        break;
+      case 'group_dm_left':
+        final id = frame['groupId'];
+        if (id is! String) return;
+        changed = _groups.remove(id) != null;
+        break;
       case 'group_dm_unread':
         final id = frame['groupId'];
         final count = _count(frame['count']);
