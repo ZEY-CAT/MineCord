@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'android_message_alerts.dart';
 import 'android_updates.dart';
 
+import 'friend_activity.dart';
 import 'group_chat_screen.dart';
 import 'ios_test_updates.dart';
 import 'minecord_api.dart';
@@ -73,6 +74,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     brightness: Brightness.dark,
   );
   NativeInboxController? inbox;
+  final friendActivity = FriendActivityController();
   AndroidMessageAlerts? messageAlerts;
   AndroidUpdates? androidUpdates;
   bool updateEnabled = false, updateBusy = false, updateVerified = false;
@@ -211,6 +213,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       return;
     }
     inbox?.acceptFrame(frame);
+    friendActivity.acceptFrame(frame);
     messageAlerts?.acceptFrame(frame);
     final thread = selected;
     if (frame['type'] == 'chat_transport_reconnected') {
@@ -767,6 +770,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     unawaited(events?.cancel() ?? Future<void>.value());
+    friendActivity.dispose();
     if (transport != null) {
       WidgetsBinding.instance.removeObserver(this);
     }
@@ -909,6 +913,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     password.clear();
     final username = label(result['username']);
     inbox?.startSession(username);
+    friendActivity.startSession(username);
     nativeCalls?.setAccount(username);
     messageAlerts?.startSession(username);
     final client = transport;
@@ -1037,6 +1042,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     if (signingIn) return;
     final g = ++generation;
     inbox?.startSession(null);
+    friendActivity.startSession(null);
     nativeCalls?.setAccount(null);
     messageAlerts?.startSession(null);
     multiplayer?.dispose();
@@ -1654,10 +1660,11 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
             if (direct.isEmpty && !loadingDirectory)
               const ListTile(subtitle: Text('No conversations to show yet.')),
             for (final thread in direct)
-              ListTile(
+              FriendConversationTile(
+                activity: friendActivity,
+                username: thread.id,
+                name: thread.name,
                 selected: selected == thread,
-                leading: const Icon(Icons.chat_bubble_outline),
-                title: Text(thread.name),
                 onTap: () => open(thread),
               ),
             if (transport != null)

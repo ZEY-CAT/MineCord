@@ -840,6 +840,8 @@ final class HttpMineCordApi
                     'ready',
                     'dm',
                     'dm_unread',
+                    'activity_update',
+                    'friend_status',
                     'profile_ping',
                     'group_dm_created',
                     'group_dm_updated',

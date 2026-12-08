@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:crypto/crypto.dart';
+import 'package:minecord_standalone/friend_activity.dart';
 import 'package:minecord_standalone/minecord_api.dart';
 import 'package:minecord_standalone/messaging_privacy.dart';
 import 'package:minecord_standalone/native_oauth.dart';
@@ -238,6 +239,55 @@ void main() {
     await Future.wait(sockets.map((socket) => socket.close()));
     await server.close(force: true);
   });
+
+  test(
+    'activity updates and friend removal arrive on the authenticated socket',
+    () async {
+      final client = api as HttpMineCordApi;
+      final activity = FriendActivityController();
+      final event = client.events.listen(activity.acceptFrame);
+      addTearDown(activity.dispose);
+      addTearDown(event.cancel);
+      final account = await api.login('tester', 'fixture-password');
+      activity.startSession(account['username'] as String);
+      await client.fetchDirectory();
+      Future<void> injectFrame(MineCordRecord frame) async {
+        final delivered = client.events.firstWhere(
+          (received) => received['type'] == frame['type'],
+        );
+        sockets.single.add(jsonEncode(frame));
+        await delivered;
+      }
+
+      const fixtureActivity = {
+        'type': 'activity_update',
+        'username': 'friend',
+        'activity': {'game': 'eaglercraft', 'active': true},
+      };
+      await injectFrame(fixtureActivity);
+      expect(activity.titleFor('friend'), 'Eaglercraft');
+      await injectFrame({
+        'type': 'friend_status',
+        'user': 'friend',
+        'status': 'removed',
+      });
+      expect(activity.titleFor('friend'), isNull);
+      await injectFrame({
+        'type': 'friend_status',
+        'user': 'friend',
+        'status': 'accepted',
+      });
+      await injectFrame(fixtureActivity);
+      expect(activity.titleFor('friend'), 'Eaglercraft');
+
+      final disconnect = client.events.firstWhere(
+        (frame) => frame['type'] == 'call_transport_disconnected',
+      );
+      await sockets.single.close();
+      await disconnect;
+      expect(activity.titleFor('friend'), isNull);
+    },
+  );
 
   test(
     'native callback exchanges through the same session transport as password login',
