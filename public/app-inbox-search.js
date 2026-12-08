@@ -28,24 +28,31 @@
           detail: server.name });
       }
     }
+    const phrase = terms.join(' ');
     return rows.map((row, order) => {
+      if (!terms.length) return { ...row, rank: 0, order };
       const name = normalize(row.label);
-      const context = normalize(row.detail);
-      const message = normalize(row.latest?.text);
-      const words = name + ' ' + context;
-      const matchesName = terms.every(term => words.includes(term));
-      const matchesMessage = !matchesName && terms.every(term => (words + ' ' + message).includes(term));
-      if (!matchesName && !matchesMessage) return null;
-      const rank = !terms.length ? 0 : name.startsWith(terms.join(' ')) ? 0 : matchesName ? 1 : 2;
-      return { ...row, rank, order, detail: matchesMessage ? shorten(row.latest?.text) : row.detail };
+      const words = name + ' ' + normalize(row.detail);
+      if (terms.every(term => words.includes(term))) {
+        return { ...row, rank: name.startsWith(phrase) ? 0 : 1, order };
+      }
+      const latest = row.latest?.text;
+      if (latest == null) return null;
+      const text = words + ' ' + normalize(latest);
+      return terms.every(term => text.includes(term))
+        ? { ...row, rank: 2, order, detail: shorten(latest) }
+        : null;
     }).filter(Boolean).sort((a, b) => a.rank - b.rank || b.unread - a.unread || a.order - b.order).slice(0, 30);
   }
 
-  function inbox(model) {
-    return conversations(model).filter(row => row.unread).sort((a, b) =>
-      (new Date(b.latest?.at || b.latest?.time || 0).valueOf() || 0) -
-      (new Date(a.latest?.at || a.latest?.time || 0).valueOf() || 0));
+  const unreadConversations = model => conversations(model).filter(row => row.unread);
+
+  function sortInbox(rows) {
+    return rows.map(row => ({ row, at: new Date(row.latest?.at || row.latest?.time || 0).valueOf() || 0 }))
+      .sort((a, b) => b.at - a.at).map(entry => entry.row);
   }
+
+  const inbox = model => sortInbox(unreadConversations(model));
 
   if (typeof module !== 'undefined' && module.exports) module.exports = { search, inbox };
   if (typeof document === 'undefined') return;
@@ -208,9 +215,9 @@
       (rows.length ? rows.length + (rows.length === 1 ? ' result shown' : ' results shown') : 'No matching chats or text channels.');
     results.replaceChildren(...rows.map(row => rowButton(row, searchDialog)));
   }
-  function renderInbox(model = snapshot()) {
+  function renderInbox(model = snapshot(), unreadRows = unreadConversations(model)) {
     const focused = document.activeElement?.dataset.rowKey;
-    const notifications = inbox(model);
+    const notifications = sortInbox(unreadRows);
     const rows = [...[...mentionScopes.keys()].reverse().map(scope => channelRowFor(scope, model)).filter(Boolean),
       ...notifications].map(row => rowButton(row, inboxDialog, row.detail));
     for (const invite of model.invites || []) {
@@ -285,11 +292,12 @@
     for (const scope of mentionScopes.keys()) {
       if (!channelRowFor(scope, model)) mentionScopes.delete(scope);
     }
-    const total = account ? inbox(model).length + (model.invites || []).length + mentionScopes.size : 0;
+    const unreadRows = account ? unreadConversations(model) : [];
+    const total = account ? unreadRows.length + (model.invites || []).length + mentionScopes.size : 0;
     badge.hidden = !total;
     badge.textContent = total > 99 ? '99+' : String(total);
     inboxButton.setAttribute('aria-label', total ? 'Inbox, ' + total + ' items need attention' : 'Inbox');
-    if (inboxDialog.open) renderInbox(model);
+    if (inboxDialog.open) renderInbox(model, unreadRows);
     if (searchDialog.open) {
       const focused = document.activeElement?.dataset.rowKey;
       renderSearch(model);
