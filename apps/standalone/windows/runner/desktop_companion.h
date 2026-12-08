@@ -18,11 +18,13 @@ class DesktopCompanion final {
   void Shutdown();
   void SetClickThrough(bool enabled);
   void SetAnimationPaused(bool paused);
+  void SetPauseInFullScreen(bool enabled);
   void SetPerformanceMode(desktop_pet_animation::Mode mode);
 
   bool visible() const { return visible_; }
   bool click_through() const { return click_through_; }
   bool animation_paused() const { return animation_paused_; }
+  bool pause_in_full_screen() const { return pause_in_full_screen_; }
 
  private:
   static LRESULT CALLBACK WindowProc(HWND window, UINT message, WPARAM wparam,
@@ -35,6 +37,9 @@ class DesktopCompanion final {
   void ArmIdleTimer(bool reported_shown = false);
   void StopIdleTimer();
   void RefreshMotionPreference();
+  void SyncFullScreenWatch();
+  void StopFullScreenWatch();
+  void UpdateFullScreenPause();
   void RefreshIdleAnimation();
   bool IsAnimationPaused() const;
   void StopDrag();
@@ -52,6 +57,9 @@ class DesktopCompanion final {
   bool dragging_ = false;
   bool animation_paused_ = false;
   bool reduced_motion_ = true;
+  bool pause_in_full_screen_ = false;
+  bool full_screen_watch_armed_ = false;
+  bool full_screen_paused_ = false;
   desktop_pet_animation::Mode mode_ = desktop_pet_animation::Mode::kBalanced;
   int scale_ = 4;
   int drag_start_scale_ = 4;

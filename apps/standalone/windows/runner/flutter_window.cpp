@@ -76,7 +76,8 @@ bool FlutterWindow::OnCreate() {
         const auto& method = call.method_name();
         if (method != "getState") {
           if (method != "setCloseToTray" && method != "setVisible" &&
-              method != "setClickThrough" && method != "setAnimationPaused") {
+              method != "setClickThrough" && method != "setAnimationPaused" &&
+              method != "setPauseInFullScreen") {
             result->NotImplemented();
             return;
           }
@@ -112,6 +113,8 @@ bool FlutterWindow::OnCreate() {
             }
           } else if (method == "setAnimationPaused") {
             companion_.SetAnimationPaused(*enabled);
+          } else if (method == "setPauseInFullScreen") {
+            companion_.SetPauseInFullScreen(*enabled);
           }
         }
         using Value = flutter::EncodableValue;
@@ -120,6 +123,8 @@ bool FlutterWindow::OnCreate() {
             {Value("visible"), Value(companion_.visible())},
             {Value("clickThrough"), Value(companion_.click_through())},
             {Value("animationPaused"), Value(companion_.animation_paused())},
+            {Value("pauseInFullScreen"),
+             Value(companion_.pause_in_full_screen())},
         }));
       });
 

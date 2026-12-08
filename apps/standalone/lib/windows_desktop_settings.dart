@@ -127,6 +127,13 @@ class _WindowsDesktopSettingsState extends State<WindowsDesktopSettings> {
                 'animationPaused',
                 'setAnimationPaused',
               ),
+              if (_settings?.containsKey('pauseInFullScreen') == true)
+                _switch(
+                  'Pause floating pet in full screen',
+                  'Pause idle animation in full-screen apps, then resume when you leave. Applies until MineCord quits.',
+                  'pauseInFullScreen',
+                  'setPauseInFullScreen',
+                ),
             ],
           ],
         ),

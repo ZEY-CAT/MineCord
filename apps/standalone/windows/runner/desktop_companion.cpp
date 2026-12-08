@@ -1,15 +1,19 @@
 #include "desktop_companion.h"
 
+#include "desktop_pet_fullscreen.h"
 #include "desktop_pet_placement.h"
 #include "desktop_pet_raster.h"
 
 #include <cstdint>
+#include <cwchar>
 
 namespace {
 
 constexpr wchar_t kWindowClass[] = L"MineCord.Standalone.DesktopCompanion";
 constexpr UINT_PTR kIdleTimer = 1;
 constexpr UINT_PTR kDragTimer = 2;
+constexpr UINT_PTR kFullScreenTimer = 3;
+constexpr UINT kFullScreenIntervalMs = 2000;
 using desktop_pet_placement::kColumns;
 using desktop_pet_placement::kRows;
 constexpr int kMargin = 12;
@@ -25,6 +29,35 @@ RECT MonitorWorkArea(POINT hint) {
   RECT area{};
   if (SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0)) return area;
   return {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+}
+
+bool IsOtherFullScreenWindow(HWND owner, HWND pet) {
+  const HWND foreground = GetForegroundWindow();
+  if (!foreground || foreground == owner || foreground == pet ||
+      foreground == GetShellWindow() || foreground == GetDesktopWindow() ||
+      !IsWindowVisible(foreground) || IsIconic(foreground)) return false;
+
+  // Do not inspect process identities, window titles, or game telemetry.
+  // A normal maximized window (even with an auto-hidden taskbar) is not
+  // fullscreen. The shell taskbar itself is also explicitly excluded.
+  if (GetWindowLongPtrW(foreground, GWL_STYLE) & WS_CAPTION) return false;
+  wchar_t class_name[32]{};
+  if (GetClassNameW(foreground, class_name, ARRAYSIZE(class_name)) &&
+      (std::wcscmp(class_name, L"Shell_TrayWnd") == 0 ||
+       std::wcscmp(class_name, L"Shell_SecondaryTrayWnd") == 0 ||
+       std::wcscmp(class_name, L"WorkerW") == 0 ||
+       std::wcscmp(class_name, L"Progman") == 0)) return false;
+
+  RECT bounds{};
+  MONITORINFO monitor{};
+  monitor.cbSize = sizeof(monitor);
+  if (!GetWindowRect(foreground, &bounds) ||
+      !GetMonitorInfoW(MonitorFromWindow(foreground, MONITOR_DEFAULTTONULL),
+                       &monitor)) return false;
+  const RECT& area = monitor.rcMonitor;
+  return desktop_pet_fullscreen::CoversMonitor(
+      {bounds.left, bounds.top, bounds.right, bounds.bottom},
+      {area.left, area.top, area.right, area.bottom});
 }
 
 }  // namespace
@@ -108,12 +141,14 @@ bool DesktopCompanion::Show(HWND owner) {
     return false;
   }
   visible_ = true;
+  SyncFullScreenWatch();
   ArmIdleTimer();
   return true;
 }
 
 void DesktopCompanion::Hide() {
   visible_ = false;
+  StopFullScreenWatch();
   if (!window_) return;
   StopDrag();
   StopIdleTimer();
@@ -130,6 +165,7 @@ void DesktopCompanion::Shutdown() {
   click_through_ = false;
   animation_paused_ = false;
   reduced_motion_ = true;
+  pause_in_full_screen_ = false;
   mode_ = desktop_pet_animation::Mode::kBalanced;
   frame_ = desktop_pet_animation::kInitialRest;
 }
@@ -153,6 +189,50 @@ void DesktopCompanion::SetClickThrough(bool enabled) {
 void DesktopCompanion::SetAnimationPaused(bool paused) {
   if (animation_paused_ == paused) return;
   animation_paused_ = paused;
+  SyncFullScreenWatch();
+  RefreshIdleAnimation();
+}
+
+void DesktopCompanion::SetPauseInFullScreen(bool enabled) {
+  if (pause_in_full_screen_ == enabled) return;
+  pause_in_full_screen_ = enabled;
+  SyncFullScreenWatch();
+  RefreshIdleAnimation();
+}
+
+void DesktopCompanion::SyncFullScreenWatch() {
+  if (!window_ || !desktop_pet_fullscreen::ShouldWatch(
+          pause_in_full_screen_, visible_, IsWindowVisible(window_),
+          animation_paused_, reduced_motion_)) {
+    StopFullScreenWatch();
+    return;
+  }
+  // A borderless game can change its bounds without a focus change. Keep
+  // checks infrequent and only while the opted-in pet can actually animate.
+  if (!full_screen_watch_armed_) {
+    full_screen_watch_armed_ =
+        SetTimer(window_, kFullScreenTimer, kFullScreenIntervalMs, nullptr) != 0;
+  }
+  if (full_screen_watch_armed_) UpdateFullScreenPause();
+}
+
+void DesktopCompanion::StopFullScreenWatch() {
+  if (window_ && full_screen_watch_armed_) KillTimer(window_, kFullScreenTimer);
+  full_screen_watch_armed_ = false;
+  full_screen_paused_ = false;
+}
+
+void DesktopCompanion::UpdateFullScreenPause() {
+  if (!window_ || !full_screen_watch_armed_) return;
+  if (!desktop_pet_fullscreen::ShouldWatch(
+          pause_in_full_screen_, visible_, IsWindowVisible(window_),
+          animation_paused_, reduced_motion_)) {
+    StopFullScreenWatch();
+    return;
+  }
+  const bool paused = IsOtherFullScreenWindow(owner_, window_);
+  if (full_screen_paused_ == paused) return;
+  full_screen_paused_ = paused;
   RefreshIdleAnimation();
 }
 
@@ -172,7 +252,8 @@ void DesktopCompanion::SetPerformanceMode(desktop_pet_animation::Mode mode) {
 }
 
 bool DesktopCompanion::IsAnimationPaused() const {
-  return desktop_pet_animation::IsPaused(animation_paused_, reduced_motion_);
+  return desktop_pet_animation::IsPaused(animation_paused_, reduced_motion_,
+                                         full_screen_paused_);
 }
 
 void DesktopCompanion::RefreshMotionPreference() {
@@ -183,6 +264,7 @@ void DesktopCompanion::RefreshMotionPreference() {
       !animations_enabled;
   if (reduced_motion_ == reduced_motion) return;
   reduced_motion_ = reduced_motion;
+  SyncFullScreenWatch();
   RefreshIdleAnimation();
 }
 
@@ -281,9 +363,11 @@ LRESULT DesktopCompanion::HandleMessage(HWND window, UINT message,
       if (wparam == FALSE) {
         StopIdleTimer();
         StopDrag();
+        StopFullScreenWatch();
       } else {
         // WM_SHOWWINDOW can precede the style visible bit being updated.
         ArmIdleTimer(true);
+        SyncFullScreenWatch();
       }
       break;
     case WM_LBUTTONDOWN: {
@@ -302,6 +386,10 @@ LRESULT DesktopCompanion::HandleMessage(HWND window, UINT message,
       StopDrag();
       return 0;
     case WM_TIMER:
+      if (wparam == kFullScreenTimer) {
+        UpdateFullScreenPause();
+        return 0;
+      }
       if (wparam == kDragTimer && dragging_) {
         POINT cursor{};
         const auto held = GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON)
@@ -368,6 +456,7 @@ LRESULT DesktopCompanion::HandleMessage(HWND window, UINT message,
       KillTimer(window, kIdleTimer);
       idle_due_ = 0;
       KillTimer(window, kDragTimer);
+      StopFullScreenWatch();
       SetWindowLongPtrW(window, GWLP_USERDATA, 0);
       window_ = nullptr;
       owner_ = nullptr;

@@ -15,8 +15,9 @@ constexpr std::optional<Mode> ParseMode(std::string_view value) {
   return std::nullopt;
 }
 
-constexpr bool IsPaused(bool manually_paused, bool os_reduced_motion) {
-  return manually_paused || os_reduced_motion;
+constexpr bool IsPaused(bool manually_paused, bool os_reduced_motion,
+                        bool full_screen_paused = false) {
+  return manually_paused || os_reduced_motion || full_screen_paused;
 }
 
 // These are the original visible poses, not the intermediate 450 ms ticks.

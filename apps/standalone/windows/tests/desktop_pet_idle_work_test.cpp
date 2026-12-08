@@ -22,6 +22,9 @@ int main() {
   assert(IsPaused(true, false));
   assert(IsPaused(false, true));
   assert(IsPaused(true, true));
+  assert(IsPaused(false, false, true));
+  assert(!CanArm(true, true, IsPaused(false, false, true), false));
+  assert(CanArm(true, true, IsPaused(false, false, false), false));
   using Event = std::pair<unsigned, unsigned>;
   assert(CanArm(true, true, false, false));
   assert(!CanArm(false, true, false, false));  // User hid the desktop pet.

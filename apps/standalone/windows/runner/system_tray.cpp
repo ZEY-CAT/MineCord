@@ -15,6 +15,7 @@ constexpr UINT kQuitCommand = 3;
 constexpr UINT kPetCommand = 4;
 constexpr UINT kPetClickThroughCommand = 5;
 constexpr UINT kPetPauseCommand = 6;
+constexpr UINT kPetFullScreenPauseCommand = 7;
 constexpr wchar_t kPreferenceKey[] = L"Software\\MineCord\\Standalone\\Preferences";
 constexpr wchar_t kPreferenceName[] = L"CloseToTray";
 
@@ -176,6 +177,9 @@ void SystemTray::OpenMenu(POINT point) {
                                      ? MF_STRING | MF_CHECKED : MF_STRING;
   const UINT pause_flags = companion_ && companion_->animation_paused()
                                ? MF_STRING | MF_CHECKED : MF_STRING;
+  const UINT full_screen_flags =
+      companion_ && companion_->pause_in_full_screen()
+          ? MF_STRING | MF_CHECKED : MF_STRING;
   const bool complete =
       AppendMenuW(menu, MF_STRING, kShowCommand, L"Show MineCord") &&
       AppendMenuW(menu, flags, kCloseToTrayCommand, L"Close window to tray") &&
@@ -184,7 +188,9 @@ void SystemTray::OpenMenu(POINT point) {
         AppendMenuW(menu, click_flags, kPetClickThroughCommand,
                     L"Desktop pet click-through") &&
         AppendMenuW(menu, pause_flags, kPetPauseCommand,
-                    L"Pause desktop pet animation"))) &&
+                    L"Pause desktop pet animation") &&
+        AppendMenuW(menu, full_screen_flags, kPetFullScreenPauseCommand,
+                    L"Pause desktop pet in full screen"))) &&
       AppendMenuW(menu, MF_SEPARATOR, 0, nullptr) &&
       AppendMenuW(menu, MF_STRING, kQuitCommand, L"Quit MineCord");
   if (!complete) {
@@ -223,6 +229,11 @@ void SystemTray::OpenMenu(POINT point) {
     case kPetPauseCommand:
       if (companion_) {
         companion_->SetAnimationPaused(!companion_->animation_paused());
+      }
+      break;
+    case kPetFullScreenPauseCommand:
+      if (companion_) {
+        companion_->SetPauseInFullScreen(!companion_->pause_in_full_screen());
       }
       break;
     case kQuitCommand:

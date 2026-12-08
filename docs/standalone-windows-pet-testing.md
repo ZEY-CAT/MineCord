@@ -6,12 +6,17 @@ it. With click-through off, drag the cat itself to move it. **Desktop pet
 click-through** lets pointer input reach the app below; use the tray to turn
 click-through back off. Use **Pause desktop pet animation** to stop the idle
 animation without turning off dragging or click-through. It applies for the
-current app session and can be set before showing the pet. The pet does not
-activate a window or use a browser.
+current app session and can be set before showing the pet. The optional
+**Pause desktop pet in full screen** control, also available in Windows Desktop
+Settings, pauses idle animation when a different foreground window is
+borderless and covers its monitor. A full-screen video can pause it too;
+ordinary maximized windows do not count. It does not identify games, read
+window titles, or publish activity. The pet does not activate a window or use
+a browser.
 
 This is a session-only native preview. The in-app pet's account, species,
 name, accessories, notifications, and settings are not shared with this
-overlay. It does not roam, sit on window edges, track games, start with
+overlay. It does not roam, sit on window edges, publish game detection, start with
 Windows, or persist its position. It draws only while visible, with infrequent
 idle animation and a brief drag timer only while explicitly moving it. The
 pet window is independent of the main window, so minimizing or hiding the
@@ -52,6 +57,16 @@ sign-in or existing install is needed.
    older low-power Windows PC before making any performance claim. Pause the
    animation using the tray; drag or enable click-through while it is paused.
    Toggle pause off and confirm idle animation resumes.
+7. With full-screen pause enabled, put a borderless game or video in the
+   foreground. The visible pet should settle to its rest pose within about two
+   seconds, including on a secondary display. Leave full screen and verify
+   animation returns without catch-up. Normal maximized windows, the shell and
+   the MineCord window should not cause a pause. Repeat with manual pause or
+   OS reduced motion; leaving full screen must not override either. Hiding
+   the pet, disabling the option, or using those persistent pauses should
+   remove both its idle work and the optional full-screen detection where
+   applicable. Check the tray and Settings show the same option on refresh.
+
 
 ## Portable geometry test
 
@@ -81,3 +96,15 @@ window/GDI object count, and visible responsiveness for: app open/no pet,
 app hidden to tray/no pet, pet visible, pet paused, then pet hidden again.
 Confirm that chat delivery, tray restore, mixed-DPI drag, and quit work under
 each mode; in particular, showing the pet again should preserve its settings.
+
+## Portable full-screen fixture
+
+    c++ -std=c++17 -Wall -Wextra -Werror apps/standalone/windows/tests/desktop_pet_fullscreen_test.cpp -o /tmp/minecord-pet-fullscreen
+    /tmp/minecord-pet-fullscreen
+
+This verifies monitor coverage including negative coordinates, a work area
+reduced by a taskbar, and the zero-work gates for hidden pets, opt-out,
+manual pause, and OS reduced motion. When allowed, the runtime watcher checks
+once every two seconds; full-screen pause stops idle rendering but must keep
+that low-frequency check to detect exit. The fixture does not establish
+exclusive-mode game detection or a physical Windows driver result.

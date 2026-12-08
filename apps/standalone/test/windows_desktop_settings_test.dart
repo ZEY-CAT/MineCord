@@ -19,6 +19,7 @@ void main() {
         'visible': false,
         'clickThrough': false,
         'animationPaused': false,
+        'pauseInFullScreen': false,
       });
   });
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
@@ -94,6 +95,45 @@ void main() {
     await tester.pumpAndSettle();
     expect(control(tester, pet).value, false);
     expect(control(tester, click).onChanged, isNull);
+  });
+
+  testWidgets('full-screen pause reflects native and tray state', (
+    tester,
+  ) async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'setPauseInFullScreen') {
+        expect(call.arguments, true);
+        fixture['pauseInFullScreen'] = true;
+      } else {
+        expect(call.method, 'getState');
+      }
+      return fixture;
+    });
+    await tester.pumpWidget(const MaterialApp(home: WindowsDesktopSettings()));
+    await tester.pumpAndSettle();
+    const fullScreen = 'Pause floating pet in full screen';
+    expect(control(tester, fullScreen).value, false);
+    await tester.ensureVisible(find.text(fullScreen));
+    await tester.tap(find.text(fullScreen));
+    await tester.pumpAndSettle();
+    expect(control(tester, fullScreen).value, true);
+    expect(control(tester, 'Pause floating pet animation').value, false);
+
+    fixture['pauseInFullScreen'] = false;
+    await tester.tap(find.byTooltip('Refresh desktop settings'));
+    await tester.pumpAndSettle();
+    expect(control(tester, fullScreen).value, false);
+  });
+
+  testWidgets('an older runner keeps the independent desktop controls', (
+    tester,
+  ) async {
+    fixture.remove('pauseInFullScreen');
+    messenger.setMockMethodCallHandler(channel, (_) async => fixture);
+    await tester.pumpWidget(const MaterialApp(home: WindowsDesktopSettings()));
+    await tester.pumpAndSettle();
+    expect(find.text('Pause floating pet in full screen'), findsNothing);
+    expect(find.text('Close window to tray'), findsOneWidget);
   });
 
   testWidgets('old runners cannot appear to change the operating system', (
