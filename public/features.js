@@ -1031,6 +1031,7 @@
 
       // Filter by current tab
       const filtered = worlds.filter(w => {
+        if (w.edition === 'eaglercraft' && !window.MineCordEaglerPlatform?.allowsControls) return false;
         if (currentWorldsTab === 'my') return w.owner === me.username;
         return w.owner !== me.username; // Friends' worlds
       });
@@ -1096,12 +1097,24 @@
               </div>
             </div>
             <div class="worldCardActions">
-              <button class="btn primary" onclick="${isEaglercraft ? `window.open('${esc(w.address)}', '_blank')` : `copyToClipboard('${esc(connectString)}', 'Connection address copied'); showJoinInstructions('${esc(edition)}')`}">${isEaglercraft ? 'Open in Browser' : 'Join'}</button>
+              ${isEaglercraft
+                ? `<button class="btn primary" type="button" data-eagler-launch="${esc(w.address)}">Open in Browser</button>`
+                : `<button class="btn primary" onclick="copyToClipboard('${esc(connectString)}', 'Connection address copied'); showJoinInstructions('${esc(edition)}')">Join</button>`}
               <button class="btn secondary" onclick="shareWorld('${esc(w.id)}')">Share</button>
             </div>
           </article>
         `;
       }).join('');
+
+      for (const button of container.querySelectorAll('[data-eagler-launch]')) {
+        button.addEventListener('click', () => {
+          if (!window.MineCordEaglerPlatform?.allowsControls) return;
+          let target;
+          try { target = new URL(button.dataset.eaglerLaunch); } catch { return; }
+          if (target.protocol !== 'https:' || target.username || target.password) return;
+          window.open(target.href, '_blank', 'noopener,noreferrer');
+        });
+      }
 
       // Add copy to clipboard functionality
       window.copyToClipboard = function(text, message) {
