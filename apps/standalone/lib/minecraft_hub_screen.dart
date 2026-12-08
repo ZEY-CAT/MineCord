@@ -1,9 +1,16 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'minecraft_hub.dart';
 
 enum _WorldFilter { all, saved, shared }
+
+bool get _supportsEaglercraftWorlds =>
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.windows ||
+        defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.linux);
 
 class MinecraftHubScreen extends StatefulWidget {
   const MinecraftHubScreen({super.key, required this.api});
@@ -226,11 +233,14 @@ class _MinecraftHubScreenState extends State<MinecraftHubScreen> {
         );
       }
       final rows = (snapshot.data ?? const <MinecraftWorld>[]).where(
-        (world) => switch (_worldFilter) {
-          _WorldFilter.all => true,
-          _WorldFilter.saved => !world.isShared,
-          _WorldFilter.shared => world.isShared,
-        },
+        (world) =>
+            (_supportsEaglercraftWorlds ||
+                world.edition != MinecraftEdition.eaglercraft) &&
+            switch (_worldFilter) {
+              _WorldFilter.all => true,
+              _WorldFilter.saved => !world.isShared,
+              _WorldFilter.shared => world.isShared,
+            },
       );
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,

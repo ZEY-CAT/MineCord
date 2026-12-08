@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -103,6 +104,34 @@ void main() {
       await tester.pumpAndSettle();
       expect(api.requests, 2);
     },
+    variant: TargetPlatformVariant({
+      TargetPlatform.windows,
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }),
+  );
+
+  testWidgets(
+    'hides Eaglercraft worlds on mobile and unknown native platforms',
+    (tester) async {
+      tester.view.physicalSize = const Size(900, 960);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(home: MinecraftHubScreen(api: TestHubApi())),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Fixture Eagler'), findsNothing);
+      expect(find.textContaining('Eaglercraft'), findsNothing);
+      expect(find.text('Fixture Java'), findsOneWidget);
+      expect(find.text('Fixture Bedrock'), findsOneWidget);
+    },
+    variant: TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+      TargetPlatform.fuchsia,
+    }),
   );
 
   testWidgets(
