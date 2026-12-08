@@ -193,7 +193,16 @@
       </div>
       <p>These are test builds, not stable releases. Desktop packages are unsigned and the Android APK is a debug build. Use the web app if you do not want to test a preview.</p>
       <a class="btn ghost" href="https://github.com/ZEY-CAT/MineCord/actions/workflows/standalone-preview.yml?query=branch%3Afeature%2Fminecord-client-next">Find standalone previews</a>
-      <p class="meta">Sign in to GitHub, pick a successful preview run, then download your platform from Artifacts. Artifacts expire.</p>
+      <p class="meta">Sign in to GitHub and pick a successful run on the preview branch. Download your platform from Artifacts within seven days.</p>
+      <details class="preview-install">
+        <summary>How to open a standalone preview</summary>
+        <ul>
+          <li><strong>Windows (x64):</strong> Extract the whole ZIP to a folder you’ll keep. Open <code>minecord_standalone.exe</code> from that folder. To make a new shortcut, right-click that executable and choose <strong>Send to → Desktop (create shortcut)</strong> in the classic menu. An older shortcut may still open a different build; don't replace its target with a website URL.</li>
+          <li><strong>macOS (Intel and Apple Silicon):</strong> Extract the GitHub artifact, then extract the macOS ZIP to get <code>MineCord.app</code>. The universal preview is unsigned. If macOS blocks it, use the web app instead of disabling system protections.</li>
+          <li><strong>Linux (x64):</strong> Extract the GitHub artifact and then the <code>.tar.gz</code>. Leave the folders together and launch <code>./minecord_standalone</code> from the extracted directory.</li>
+          <li><strong>Android:</strong> Extract the GitHub archive and open <code>app-debug.apk</code> on the test device. The preview has a separate app ID; it does not upgrade a copy installed from the old website APK.</li>
+        </ul>
+      </details>
     </article>
     <article class="card" id="appleNative">
       <div class="card-head">

@@ -26,3 +26,15 @@ test('download page separates static preview links from the published release as
   assert.match(html, /<section id="downloadGrid" class="grid" aria-labelledby="publishedBuilds"/);
   assert.match(html, /GitHub release shown:/);
 });
+
+test('preview instructions point to native executables and do not promise a signed upgrade', () => {
+  const html = read('download.html');
+  const options = html.match(/<article[^>]*id="standalonePreview"[\s\S]*?<\/article>/)?.[0];
+  assert.match(options, /<code>minecord_standalone\.exe<\/code>/);
+  assert.match(options, /Send to → Desktop \(create shortcut\)/);
+  assert.match(options, /Intel and Apple Silicon/);
+  assert.match(options, /<code>\.\/minecord_standalone<\/code>/);
+  assert.match(options, /app-debug\.apk/);
+  assert.match(options, /separate app ID; it does not upgrade/);
+  assert.match(options, /use the web app instead of disabling system protections/);
+});
