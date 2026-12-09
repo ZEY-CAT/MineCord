@@ -3,11 +3,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const os = require('node:os');
 const { createHash } = require('node:crypto');
 const { PNG } = require('pngjs');
 const standalone = path.resolve(__dirname, '../..');
 const executable = 'minecord_standalone.exe';
+// Direct-download updates must have a disjoint package identity from the Store.
+const directDownloadIdentity = 'ZEYCAT.MineCord.Standalone';
 const fixtureIdentity = Object.freeze({
   name: 'MineCord.StoreValidationFixture',
   publisher: 'CN=MineCord Store Validation Fixture',
@@ -34,13 +35,13 @@ function validateIdentity(identity, fixture) {
   }
   const { name, publisher, publisherDisplayName } = identity;
   if (typeof name !== 'string' || !/^[A-Za-z\d][A-Za-z\d.-]{2,49}$/.test(name) ||
-      name.toLowerCase() === fixtureIdentity.name.toLowerCase() ||
+      [fixtureIdentity.name, directDownloadIdentity].some(reserved => name.toLowerCase() === reserved.toLowerCase()) ||
       typeof publisher !== 'string' || !/^CN=\S.{0,1020}$/u.test(publisher) ||
       /^CN=MineCord Store Validation Fixture$/i.test(publisher) ||
       /OID\.2\.25\.311729368913984317654407730594956997722/i.test(publisher) ||
       typeof publisherDisplayName !== 'string' || !publisherDisplayName.trim() ||
       publisherDisplayName.length > 256 || /[\x00-\x1f\x7f]/.test(publisher + publisherDisplayName)) {
-    throw new Error('Invalid or fixture-only Partner Center identity.');
+    throw new Error('Invalid, fixture-only, or direct-download Partner Center identity.');
   }
   return { name, publisher, publisherDisplayName };
 }
@@ -201,12 +202,44 @@ function hash(file) {
   }
 }
 
-function verifyPayload(source, unpacked) {
+// Package footprint files are produced by MakeAppx itself, not staged app files.
+const footprint = new Set(['[Content_Types].xml', 'AppxBlockMap.xml']);
+function verifyPayload(source, unpacked, root = true) {
+  const expected = new Set(fs.readdirSync(source));
+  for (const entry of fs.readdirSync(unpacked, { withFileTypes: true })) {
+    if (expected.has(entry.name)) continue;
+    if (root && entry.isFile() && footprint.has(entry.name)) continue;
+    throw new Error(`Unexpected MakeAppx payload: ${entry.name}`);
+  }
   for (const entry of fs.readdirSync(source, { withFileTypes: true })) {
     const src = path.join(source, entry.name);
     const dest = path.join(unpacked, entry.name);
-    if (entry.isDirectory()) verifyPayload(src, dest);
-    else if (hash(src) !== hash(dest)) throw new Error(`MakeAppx payload mismatch: ${entry.name}`);
+    const actual = fs.lstatSync(dest);
+    if (entry.isDirectory() && actual.isDirectory()) verifyPayload(src, dest, false);
+    else if (!entry.isFile() || !actual.isFile() || hash(src) !== hash(dest)) {
+      throw new Error(`MakeAppx payload mismatch: ${entry.name}`);
+    }
+  }
+}
+
+function packVerified(staged, packageFile, makeAppx, command = makeAppxCommand) {
+  // Leave no final-named package on verification failure. Hard-linking from a
+  // private sibling directory publishes only the verified bytes and never
+  // overwrites a competing output; normal Windows NTFS supports hard links.
+  const job = fs.mkdtempSync(path.join(path.dirname(packageFile), '.minecord-store-'));
+  try {
+    const draft = path.join(job, 'candidate.msix');
+    const unpacked = path.join(job, 'unpacked');
+    command(makeAppx, 'pack', '/d', staged, '/p', draft, '/no');
+    ordinaryFile(draft);
+    command(makeAppx, 'unpack', '/p', draft, '/d', unpacked, '/no');
+    if (!fs.lstatSync(unpacked).isDirectory()) throw new Error('MakeAppx did not produce a real directory.');
+    verifyPayload(staged, unpacked);
+    const digest = hash(draft);
+    fs.linkSync(draft, packageFile);
+    return digest;
+  } finally {
+    fs.rmSync(job, { recursive: true, force: true });
   }
 }
 
@@ -229,16 +262,8 @@ if (require.main === module) {
     }
     const staged = stage({ releaseDir, stageDir, identity, fixture });
     if (makeAppx) {
-      makeAppxCommand(makeAppx, 'pack', '/d', staged, '/p', packageFile, '/no');
-      const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'minecord-store-verify-'));
-      try {
-        const unpacked = path.join(temp, 'unpacked');
-        makeAppxCommand(makeAppx, 'unpack', '/p', packageFile, '/d', unpacked, '/no');
-        verifyPayload(staged, unpacked);
-        console.log(`SHA-256: ${hash(packageFile)}`);
-      } finally {
-        fs.rmSync(temp, { recursive: true, force: true });
-      }
+      const digest = packVerified(staged, packageFile, makeAppx);
+      console.log(`SHA-256: ${digest}`);
     }
     console.log(fixture ? 'Store validation fixture prepared (not for submission).' : 'Store package prepared locally (no signing or submission performed).');
   } catch (error) {
@@ -247,4 +272,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { manifest, packageVersion };
+module.exports = { manifest, packageVersion, packVerified };

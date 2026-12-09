@@ -7,7 +7,7 @@ const os = require('node:os');
 const { spawnSync } = require('node:child_process');
 const { PNG } = require('pngjs');
 const script = require.resolve('../apps/standalone/tool/windows-store/package.js');
-const { manifest, packageVersion } = require(script);
+const { manifest, packageVersion, packVerified } = require(script);
 
 const identity = {
   name: 'Example.MineCord',
@@ -23,6 +23,7 @@ test('Store identity is explicit, valid, escaped and separate from validation id
   assert.match(xml, /Microsoft\.VCLibs\.140\.00\.UWPDesktop/);
   assert.doesNotMatch(xml, /appinstaller|discord|webview/i);
   assert.throws(() => manifest({ flutterVersion: '1.1.0' }), /Partner Center/);
+  assert.throws(() => manifest({ identity: { ...identity, name: 'zeycat.minecord.standalone' }, flutterVersion: '1.1.0' }), /direct-download/);
   assert.throws(() => manifest({ identity: { ...identity, name: 'MineCord.StoreValidationFixture' }, flutterVersion: '1.1.0' }), /fixture-only/);
   assert.throws(() => manifest({ identity: { ...identity, publisher: 'CN=A, OID.2.25.311729368913984317654407730594956997722=1' }, flutterVersion: '1.1.0' }), /fixture-only/);
   assert.throws(() => packageVersion('0.1.0+1', false), /nonzero major/);
@@ -89,4 +90,41 @@ test('CLI rejects a wrong-architecture runner and copies no nested credentials',
   assert.equal(wrongContents.status, 1);
   assert.match(wrongContents.stderr, /Unexpected Windows package asset/);
   assert.equal(fs.existsSync(staging), false);
+});
+
+test('only a verified MakeAppx output becomes the final package; failures leave no candidate', t => {
+  const { staging, run } = fixture(t);
+  assert.equal(run().status, 0);
+  const root = path.dirname(staging);
+  const output = path.join(root, 'MineCordFixture.msix');
+  const packed = Buffer.from('MSIX test double');
+  const fakeMakeAppx = failure => (tool, operation, ...args) => {
+    assert.equal(tool, 'test-makeappx');
+    assert.ok(args.includes('/no'));
+    assert.ok(!args.includes('/nv'));
+    const packageFile = args[args.indexOf('/p') + 1];
+    const directory = args[args.indexOf('/d') + 1];
+    assert.notEqual(packageFile, output);
+    if (operation === 'pack') {
+      fs.writeFileSync(packageFile, packed);
+      if (failure === 'pack') throw new Error('Pack failed');
+    } else {
+      assert.equal(operation, 'unpack');
+      if (failure === 'unpack') throw new Error('Unpack failed');
+      fs.cpSync(staging, directory, { recursive: true });
+      fs.writeFileSync(path.join(directory, 'AppxBlockMap.xml'), 'footprint');
+      if (failure === 'unexpected') fs.writeFileSync(path.join(directory, 'signing.pfx'), 'extra');
+      if (failure === 'changed') fs.writeFileSync(path.join(directory, 'data', 'app.so'), 'changed');
+    }
+  };
+  for (const [failure, error] of [['pack', /Pack failed/], ['unpack', /Unpack failed/],
+    ['unexpected', /Unexpected MakeAppx payload/], ['changed', /payload mismatch/]]) {
+    assert.throws(() => packVerified(staging, output, 'test-makeappx', fakeMakeAppx(failure)), error);
+    assert.ok(!fs.existsSync(output));
+    assert.ok(!fs.readdirSync(root).some(name => name.startsWith('.minecord-store-')));
+  }
+  assert.match(packVerified(staging, output, 'test-makeappx', fakeMakeAppx()), /^[a-f0-9]{64}$/);
+  assert.deepEqual(fs.readFileSync(output), packed);
+  assert.throws(() => packVerified(staging, output, 'test-makeappx', fakeMakeAppx()), { code: 'EEXIST' });
+  assert.deepEqual(fs.readFileSync(output), packed);
 });
