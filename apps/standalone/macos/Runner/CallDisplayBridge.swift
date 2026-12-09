@@ -76,7 +76,6 @@ final class CallDisplayBridge: NSObject {
           guard let self, let session, self.capture === session,
             let completion = self.starting else { return }
           self.starting = nil
-          self.clearStartTimer()
           if ok {
             tracks.setObject(LocalVideoTrack(track: session.track), forKey: session.id as NSString)
             completion(session.id)
@@ -91,6 +90,12 @@ final class CallDisplayBridge: NSObject {
       } catch {
         stop(session)
       }
+    case "beginFrames":
+      guard let id = call.arguments as? String, let capture,
+        capture.id == id, starting == nil, capture.beginFrames()
+      else { return result(false) }
+      clearStartTimer()
+      result(true)
     case "waitEnded":
       if let id = call.arguments as? String, capture?.id == id {
         waiters.append(result)
@@ -190,7 +195,13 @@ private final class CallDisplayCapture: NSObject, SCStreamOutput, SCStreamDelega
   private let source: RTCVideoSource
   private let capturer: RTCVideoCapturer
   private let output = DispatchQueue(label: "net.minecord.call-display.frames")
-  private var framesAllowed = false  // Accessed only on output.
+  // Capture state is confined to output. Keep at most one complete
+  // frame until the exact call/group audience has attached its senders.
+  private var nativeStarted = false
+  private var framesAllowed = false
+  private var tornDown = false
+  private var startupReady: ((Bool) -> Void)?
+  private var bufferedFrame: RTCVideoFrame?
   private var stream: SCStream?     // Accessed only on main.
   private var ended: (() -> Void)?
 
@@ -208,6 +219,9 @@ private final class CallDisplayCapture: NSObject, SCStreamOutput, SCStreamDelega
     ended: @escaping () -> Void) throws {
     let config = SCStreamConfiguration()
     let bounds = filter.contentRect.size
+    guard bounds.width.isFinite, bounds.height.isFinite,
+      bounds.width > 0, bounds.height > 0
+    else { throw NSError(domain: "MineCordScreenCapture", code: 1, userInfo: nil) }
     let scale = min(1, min(1280 / max(1, bounds.width), 720 / max(1, bounds.height)))
     config.width = max(2, Int(bounds.width * scale) / 2 * 2)
     config.height = max(2, Int(bounds.height * scale) / 2 * 2)
@@ -219,6 +233,7 @@ private final class CallDisplayCapture: NSObject, SCStreamOutput, SCStreamDelega
     try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: output)
     self.stream = stream
     self.ended = ended
+    output.sync { startupReady = ready }
     // Hold the exact OS stream until the start acknowledgement. A stop while
     // startup is pending can race macOS starting afterward, even if the call
     // object has already gone away. Terminate that late stream, never reuse it.
@@ -228,14 +243,51 @@ private final class CallDisplayCapture: NSObject, SCStreamOutput, SCStreamDelega
           if error == nil { stream.stopCapture { _ in } }
           return
         }
-        self.output.sync { self.framesAllowed = error == nil }
-        ready(error == nil)
+        self.output.async {
+          guard !self.tornDown else { return }
+          if error == nil {
+            self.nativeStarted = true
+            self.confirmVideoWhenReady()
+          } else {
+            let completion = self.startupReady
+            self.clearFrameGate()
+            DispatchQueue.main.async { completion?(false) }
+          }
+        }
       }
     }
   }
 
+  // Called on output only. macOS reporting successful startup is not enough;
+  // an actual complete frame must exist before Dart can attach the track.
+  private func confirmVideoWhenReady() {
+    guard nativeStarted, bufferedFrame != nil, let completion = startupReady else { return }
+    startupReady = nil
+    DispatchQueue.main.async { completion(true) }
+  }
+
+  // Called on main, ordering against both complete frames and revocation.
+  func beginFrames() -> Bool {
+    output.sync {
+      guard !tornDown, nativeStarted else { return false }
+      if framesAllowed { return true }
+      guard let frame = bufferedFrame, startupReady == nil else { return false }
+      bufferedFrame = nil
+      framesAllowed = true
+      source.capturer(capturer, didCapture: frame)
+      return true
+    }
+  }
+
+  private func clearFrameGate() {
+    tornDown = true
+    framesAllowed = false
+    bufferedFrame = nil
+    startupReady = nil
+  }
+
   func stop() {
-    output.sync { framesAllowed = false }
+    output.sync { clearFrameGate() }
     track.isEnabled = false
     let previous = stream
     stream = nil
@@ -246,7 +298,7 @@ private final class CallDisplayCapture: NSObject, SCStreamOutput, SCStreamDelega
   }
 
   func stream(_ stream: SCStream, didStopWithError error: Error) {
-    output.async { self.framesAllowed = false }
+    output.async { self.clearFrameGate() }
     DispatchQueue.main.async { [weak self] in
       guard let self, self.stream === stream else { return }
       self.ended?()
@@ -255,19 +307,37 @@ private final class CallDisplayCapture: NSObject, SCStreamOutput, SCStreamDelega
 
   func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer,
     of type: SCStreamOutputType) {
-    guard framesAllowed, type == .screen, sample.isValid,
-      let image = sample.imageBuffer,
+    guard !tornDown, type == .screen, sample.isValid,
       let attachments = CMSampleBufferGetSampleAttachmentsArray(sample,
         createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
       let rawStatus = attachments.first?[SCStreamFrameInfo.status] as? Int,
-      SCFrameStatus(rawValue: rawStatus) == .complete
+      let status = SCFrameStatus(rawValue: rawStatus)
     else { return }
+    if status == .stopped {
+      clearFrameGate()
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.stream === stream else { return }
+        self.ended?()
+      }
+      return
+    }
+    if status == .blank || status == .suspended {
+      // Never publish a buffered image after the selected content blanks.
+      bufferedFrame = nil
+      return
+    }
+    guard status == .complete, let image = sample.imageBuffer else { return }
     let seconds = sample.presentationTimeStamp.seconds
     guard seconds.isFinite, seconds >= 0, seconds < Double(Int64.max) / 1_000_000_000 else {
       return
     }
     let frame = RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: image),
       rotation: ._0, timeStampNs: Int64(seconds * 1_000_000_000))
-    source.capturer(capturer, didCapture: frame)
+    if framesAllowed {
+      source.capturer(capturer, didCapture: frame)
+    } else {
+      bufferedFrame = frame
+      confirmVideoWhenReady()
+    }
   }
 }

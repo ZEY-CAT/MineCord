@@ -13,6 +13,10 @@ abstract interface class NativeStartedDisplayCapture<T extends Object> {
   bool get isLive;
   Future<void> get ended;
 
+  /// Releases the native frame gate. The selected track must carry no frames
+  /// until every intended sender has replaced its previous video track.
+  Future<void> startSending();
+
   /// Stops outbound frames immediately and releases OS capture asynchronously.
   /// Must be safe to call after the OS has independently stopped capture.
   Future<void> stop();
@@ -56,6 +60,7 @@ final class NativeScreenShareController<T extends Object> {
   bool _starting = false;
   bool _cancelRequested = false;
   bool _attached = false;
+  bool _publishing = false;
   int _generation = 0;
   NativeStartedDisplayCapture<T>? _capture;
   Future<void> _sendOperations = Future.value();
@@ -66,7 +71,7 @@ final class NativeScreenShareController<T extends Object> {
       !_disposed && _starting && !_cancelRequested && cancelPending != null;
   bool get busy => _starting || _stopping != null;
   bool get canStart => supported && !busy && _capture == null;
-  bool get sharing => _attached && _capture?.isLive == true;
+  bool get sharing => _publishing && _capture?.isLive == true;
 
   /// Call this only on the user's Start sharing action in an admitted call.
   Future<NativeScreenShareResult> start() async {
@@ -109,8 +114,11 @@ final class NativeScreenShareController<T extends Object> {
         // after the sender was already mutated.
         _attached = true;
         await replaceOutgoingVideo(capture.videoTrack);
+        if (!current() || !capture.isLive) return;
+        await capture.startSending();
+        if (current() && capture.isLive) _publishing = true;
       });
-      if (!current() || !capture.isLive || !_attached) {
+      if (!current() || !capture.isLive || !_publishing) {
         await _stopIfCurrent(capture);
         return NativeScreenShareResult.cancelled;
       }
@@ -136,6 +144,7 @@ final class NativeScreenShareController<T extends Object> {
     _generation++;
     final capture = _capture;
     _capture = null;
+    _publishing = false;
     final cancellation = _starting && !_cancelRequested ? cancelPending : null;
     if (_starting) _cancelRequested = true;
     final cancelling = cancellation == null

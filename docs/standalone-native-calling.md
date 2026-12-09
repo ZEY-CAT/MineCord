@@ -34,7 +34,10 @@ returns the exact display or window as an `SCContentFilter`. The bridge does
 not enumerate sources or use `getDisplayMedia`. It starts a 720p-or-lower,
 15 FPS video-only stream with the selected filter in the same WebRTC factory.
 It does not send system audio. The controller attaches the display track only
-after the native start acknowledgment and stops it before restoring the camera.
+after native startup and the first complete frame. The bridge keeps at most
+one such frame locally and withholds all screen frames from WebRTC until every
+intended sender has confirmed its replacement track. Any replacement failure
+stops capture without publishing; the controller restores the previous camera.
 The call control can cancel a pending picker or startup. Native start times
 out after ten seconds; even an acknowledgement arriving after hang-up is
 stopped. Cancellation, hang-up, and OS stop are independent of camera mute. No version is represented as device-verified.

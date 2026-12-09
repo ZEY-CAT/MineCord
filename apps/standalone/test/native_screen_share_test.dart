@@ -5,7 +5,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:minecord_standalone/native_screen_share.dart';
 
 class _Capture implements NativeStartedDisplayCapture<String> {
-  _Capture(this.selection);
+  _Capture(this.selection, {this.allowFrames});
+  final Future<void> Function()? allowFrames;
+  int publications = 0;
   final expired = Completer<void>();
   bool stopped = false;
 
@@ -17,6 +19,12 @@ class _Capture implements NativeStartedDisplayCapture<String> {
   bool get isLive => !expired.isCompleted && !stopped;
   @override
   Future<void> get ended => expired.future;
+  @override
+  Future<void> startSending() async {
+    publications++;
+    await allowFrames?.call();
+  }
+
   @override
   Future<void> stop() async {
     stopped = true;
@@ -106,6 +114,101 @@ void main() {
   );
 
   test(
+    'group capture publishes only after all current senders acknowledge',
+    () async {
+      final provider = _Provider();
+      final selected = NativeDisplaySelection();
+      final capture = _Capture(selected);
+      final finalAttach = Completer<void>();
+      final calls = <String>[];
+      final audience = NativeGroupDisplayAudience<String>('camera')
+        ..add('first', (track) async {
+          calls.add('first:$track');
+        })
+        ..add('last', (track) async {
+          calls.add('last:$track');
+          if (track == capture.videoTrack) await finalAttach.future;
+        });
+      expect(audience.selectExistingMembers(), true);
+      final controller = NativeScreenShareController<String>(
+        provider: provider,
+        cameraTrack: 'camera',
+        replaceOutgoingVideo: audience.replaceOutgoingVideo,
+      );
+      final action = controller.start();
+      provider.consent.complete(selected);
+      provider.started.complete(capture);
+      await _tick();
+      expect(calls, ['first:selected screen', 'last:selected screen']);
+      expect(capture.publications, 0);
+      expect(controller.sharing, false);
+      finalAttach.complete();
+      expect(await action, NativeScreenShareResult.sharing);
+      expect(capture.publications, 1);
+      expect(controller.sharing, true);
+      await controller.stop();
+    },
+  );
+
+  test('a failed group sender swap never starts publishing frames', () async {
+    final provider = _Provider();
+    final selected = NativeDisplaySelection();
+    final capture = _Capture(selected);
+    final sent = <String?>[];
+    final audience = NativeGroupDisplayAudience<String>('camera')
+      ..add('first', (track) async {
+        sent.add(track);
+      })
+      ..add('last', (track) async {
+        if (track == capture.videoTrack) throw StateError('sender lost');
+      });
+    expect(audience.selectExistingMembers(), true);
+    final controller = NativeScreenShareController<String>(
+      provider: provider,
+      cameraTrack: 'camera',
+      replaceOutgoingVideo: audience.replaceOutgoingVideo,
+    );
+    final action = controller.start();
+    provider.consent.complete(selected);
+    provider.started.complete(capture);
+    expect(await action, NativeScreenShareResult.failed);
+    expect(capture.publications, 0);
+    expect(capture.stopped, true);
+    expect(controller.sharing, false);
+    expect(sent, ['selected screen', 'camera']);
+  });
+
+  test(
+    'frame authorization failure resets every sender and stops capture',
+    () async {
+      final provider = _Provider();
+      final selected = NativeDisplaySelection();
+      final capture = _Capture(
+        selected,
+        allowFrames: () async {
+          throw StateError('native capture ended');
+        },
+      );
+      final sent = <String?>[];
+      final controller = NativeScreenShareController<String>(
+        provider: provider,
+        cameraTrack: 'camera',
+        replaceOutgoingVideo: (track) async {
+          sent.add(track);
+        },
+      );
+      final action = controller.start();
+      provider.consent.complete(selected);
+      provider.started.complete(capture);
+      expect(await action, NativeScreenShareResult.failed);
+      expect(capture.publications, 1);
+      expect(capture.stopped, true);
+      expect(controller.sharing, false);
+      expect(sent, ['selected screen', 'camera']);
+    },
+  );
+
+  test(
     'picker dismissal, mismatched source, and late capture fail closed',
     () async {
       for (final mode in ['cancelled', 'mismatch', 'late']) {
@@ -166,11 +269,13 @@ void main() {
       expect(outbound, ['selected screen']);
       final stopping = controller.stop();
       expect(capture.stopped, true);
+      expect(capture.publications, 0);
       expect(controller.sharing, false);
       swap.complete();
       await stopping;
       expect(await action, NativeScreenShareResult.cancelled);
       expect(outbound, ['selected screen', 'camera', null]);
+      expect(capture.publications, 0);
     },
   );
 

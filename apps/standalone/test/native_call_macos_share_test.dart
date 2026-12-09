@@ -50,6 +50,7 @@ void main() {
           'choose' => 'one-os-receipt',
           'start' => start.future,
           'waitEnded' => ended.future,
+          'beginFrames' => true,
           'stop' || 'cancelPending' => null,
           _ => throw StateError(call.method),
         };
@@ -75,9 +76,18 @@ void main() {
       expect(capture.isLive, true);
       expect(capture.videoTrack.id, 'native-track-1');
       expect(called.last.arguments, 'native-track-1');
+      expect(called.any((call) => call.method == 'beginFrames'), false);
+      await capture.startSending();
+      expect(called.last.method, 'beginFrames');
+      expect(called.last.arguments, 'native-track-1');
       ended.complete();
       await capture.ended;
       expect(capture.isLive, false);
+      await expectLater(capture.startSending(), throwsStateError);
+      expect(
+        called.where((call) => call.method == 'beginFrames'),
+        hasLength(1),
+      );
       await capture.stop();
       expect(called.last.method, 'stop');
       await provider.cancelPending();

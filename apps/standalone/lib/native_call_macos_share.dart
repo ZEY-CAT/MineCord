@@ -108,6 +108,14 @@ final class _MacDisplayCapture
   }
 
   @override
+  Future<void> startSending() async {
+    if (!_live ||
+        await _channel.invokeMethod<bool>('beginFrames', _id) != true) {
+      throw StateError('Screen capture ended before frame delivery.');
+    }
+  }
+
+  @override
   Future<void> stop() async {
     _live = false;
     await _channel.invokeMethod<void>('stop', _id);
