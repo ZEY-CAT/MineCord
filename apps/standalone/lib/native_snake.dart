@@ -93,7 +93,21 @@ class NativeSnake {
         for (var x = 0; x < boardSize; x++)
           if (!occupied.contains((x: x, y: y))) (x: x, y: y),
     ];
-    return free.isEmpty ? null : free[_random.nextInt(free.length)];
+    if (free.isEmpty) return null;
+    // Prefer cells with a full tile between the food and the wall. This keeps
+    // early runs from requiring a frame-tight turn in a corner. Near the end
+    // of a full board, the outer ring must still be available to finish.
+    final interior = free
+        .where(
+          (cell) =>
+              cell.x > 0 &&
+              cell.x < boardSize - 1 &&
+              cell.y > 0 &&
+              cell.y < boardSize - 1,
+        )
+        .toList();
+    final choices = interior.isEmpty ? free : interior;
+    return choices[_random.nextInt(choices.length)];
   }
 
   void tick() {

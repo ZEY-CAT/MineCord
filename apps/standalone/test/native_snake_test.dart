@@ -55,6 +55,21 @@ void main() {
     },
   );
 
+  test('food cannot spawn on the corner while interior spaces are free', () {
+    final game = NativeSnake(random: _FoodSlots([0]));
+    game.start();
+    for (var i = 0; i < 5; i++) {
+      game.tick();
+    }
+    expect(game.steer(SnakeDirection.down), isTrue);
+    for (var i = 0; i < 5; i++) {
+      game.tick();
+    }
+    expect(game.score, 1);
+    expect(game.food, (x: 1, y: 1));
+    expect(game.phase, SnakePhase.playing);
+  });
+
   test('eating grows the snake and the final free square ends with a win', () {
     final game = NativeSnake(boardSize: 2, random: _FoodSlots([2, 2, 0, 0, 2]));
     game.start(SnakeDirection.left);
