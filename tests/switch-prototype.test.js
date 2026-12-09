@@ -270,3 +270,27 @@ test('handheld and TV preview presets change focus axes without replacing the fo
   assert.equal(view.document.activeElement, view.tabs[1]);
   assert.equal(view.key('ArrowUp', { target: view.mode }), false);
 });
+
+test('controller reads fixture channel messages, bounds the cursor, and returns focus to the same channel', () => {
+  const f = fixture();
+  f.tabs[1].click();
+  const row = f.items.children[1];
+  row.focus();
+  const input = button => { f.setPads([pad(0)]); f.frame(); f.setPads([pad(0, button)]); f.frame(); };
+  input(0);
+  assert.equal(f.document.activeElement, f.detail);
+  assert.equal(f.detail.attrs.tabindex, '0');
+  assert.match(f.detail.textContent, /^Message 1 of 2/);
+  input(12);
+  assert.match(f.detail.textContent, /^Message 1 of 2/);
+  input(13);
+  assert.match(f.detail.textContent, /^Message 2 of 2/);
+  input(13);
+  assert.match(f.detail.textContent, /^Message 2 of 2/);
+  f.layout('handheld');
+  assert.equal(f.document.activeElement, f.detail);
+  input(1);
+  assert.equal(f.document.activeElement, row);
+  assert.equal(f.detail.attrs.tabindex, undefined);
+  assert.equal(f.detail.textContent, '');
+});

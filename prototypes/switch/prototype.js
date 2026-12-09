@@ -6,8 +6,8 @@ const screens = {
     ['Sam', 'Sam is away.']
   ],
   Channels: [
-    ['# general', 'Alex: Anyone building tonight?'],
-    ['# builds', 'Sam: The village bridge is complete.']
+    ['# general', ['Alex: Anyone building tonight?', 'Sam: I will be at the village.', 'Alex: Meet by the fountain.', 'Sam: Bringing spare materials.']],
+    ['# builds', ['Sam: The village bridge is complete.', 'Alex: The next step is adding lanterns.']]
   ],
   Activity: [
     ['Nintendo Switch', 'Preview: Playing on Nintendo Switch (manual).'],
@@ -21,6 +21,32 @@ const items = document.querySelector('#items');
 const detail = document.querySelector('#detail');
 const controllerStatus = document.querySelector('#controller-status');
 let activeTab = tabs[0];
+let openChannelRow = null;
+let channelMessages = [];
+let messageIndex = 0;
+
+function renderMessage() {
+  detail.textContent = `Message ${messageIndex + 1} of ${channelMessages.length} · ${channelMessages[messageIndex]}`;
+}
+
+function closeChannel(restoreFocus = false) {
+  const row = openChannelRow;
+  openChannelRow = null;
+  channelMessages = [];
+  detail.textContent = '';
+  detail.removeAttribute('tabindex');
+  if (restoreFocus && row && items.contains(row)) row.focus();
+}
+
+function selectRow(row, content) {
+  if (!Array.isArray(content)) { detail.textContent = content; return; }
+  openChannelRow = row;
+  channelMessages = content;
+  messageIndex = 0;
+  detail.setAttribute('tabindex', '0');
+  renderMessage();
+  detail.focus();
+}
 const FIRST_REPEAT_MS = 350;
 const REPEAT_MS = 125;
 const STICK_TRIGGER = 0.65;
@@ -58,11 +84,11 @@ function openScreen(tab, focusItems = true) {
   activeTab.setAttribute('aria-current', 'page');
   const screen = tab.dataset.screen;
   document.querySelector('#screen-title').textContent = screen;
-  detail.textContent = '';
+  closeChannel();
   items.replaceChildren(...screens[screen].map(([label, content]) => {
     const button = document.createElement('button');
     button.textContent = label;
-    button.onclick = () => { detail.textContent = content; };
+    button.onclick = () => selectRow(button, content);
     return button;
   }));
   if (focusItems) items.firstElementChild.focus();
@@ -73,6 +99,14 @@ openScreen(activeTab, false);
 
 function move(input) {
   const focused = document.activeElement;
+  if (focused === detail && openChannelRow) {
+    if (input === 'back') return closeChannel(true);
+    const step = input === 'up' ? -1 : input === 'down' ? 1 : 0;
+    const next = Math.min(channelMessages.length - 1, Math.max(0, messageIndex + step));
+    if (next !== messageIndex) { messageIndex = next; renderMessage(); }
+    return;
+  }
+  if (!focused && openChannelRow && lastFocus === detail) { detail.focus(); return; }
   const inTabs = tabs.includes(focused);
   const inItems = items.contains(focused);
   if (!inTabs && !inItems) {
@@ -96,7 +130,7 @@ function move(input) {
 
 const keys = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right', Escape: 'back' };
 document.addEventListener('focusin', event => {
-  if (isNavigationButton(event.target)) lastFocus = event.target;
+  if (isNavigationButton(event.target) || (event.target === detail && openChannelRow)) lastFocus = event.target;
 });
 document.addEventListener('keydown', event => {
   // Do not swallow the native arrow keys in the browser preview's select.

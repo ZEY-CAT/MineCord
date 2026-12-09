@@ -13,7 +13,7 @@ Run `node --test tests/switch-prototype.test.js` at the repository root. To view
 the work, start a local-only static server from the checkout and navigate to
 `/prototypes/switch/`. Review keyboard and standard-browser Gamepad navigation,
 controller disconnect and neutral re-entry, handheld/TV layouts and focus when
-the page backgrounds. These checks don't run code on Nintendo hardware.
+the page backgrounds. Sample channel messages use up/down to read and Back to return to the exact channel row; confirm this after changing display modes and controller reconnect. These checks don't run code on Nintendo hardware.
 
 ## Official follow-on
 
