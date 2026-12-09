@@ -57,24 +57,45 @@ class AndroidMessageAlerts {
   }
 
   void acceptFrame(MineCordRecord frame) {
-    if (_account == null || frame['type'] != 'dm') return;
+    final account = _account;
+    final type = frame['type'];
+    if (account == null || (type != 'dm' && type != 'group_dm_message')) {
+      return;
+    }
     final dm = frame['message'];
     final unread = frame['unread'];
     if (dm is! MineCordRecord || unread is! int || unread <= 0) return;
-    final recipient = dm['to'];
     final sender = dm['from'];
     final id = dm['id'];
-    if (recipient is! String ||
-        recipient.toLowerCase() != _account ||
-        sender is! String ||
+    if (sender is! String ||
         sender.isEmpty ||
-        sender.toLowerCase() == _account ||
+        sender.toLowerCase() == account ||
         id is! String ||
         id.isEmpty ||
-        id.length > 128 ||
-        !_seen.add(id)) {
+        id.length > 128) {
       return;
     }
+    if (type == 'dm') {
+      final recipient = dm['to'];
+      if (recipient is! String || recipient.toLowerCase() != account) return;
+    } else {
+      final group = frame['group'];
+      final groupId = frame['groupId'];
+      if (groupId is! String ||
+          groupId.isEmpty ||
+          groupId.length > 128 ||
+          group is! MineCordRecord ||
+          group['id'] != groupId) {
+        return;
+      }
+      final members = group['members'];
+      if (members is! List || members.length > 10) return;
+      final names = members.whereType<String>().map((n) => n.toLowerCase());
+      if (!names.contains(account) || !names.contains(sender.toLowerCase())) {
+        return;
+      }
+    }
+    if (!_seen.add('$type:$id')) return;
     if (_seen.length > 256) _seen.remove(_seen.first);
     // Never send a username, message body, or other account data to the OS.
     if (enabled && _background) _invoke('show');

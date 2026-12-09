@@ -79,4 +79,38 @@ void main() {
       expect(await alerts.enable(), false);
     },
   );
+
+  test(
+    'alerts on new unread group messages only for the current member',
+    () async {
+      Map<String, dynamic> group({
+        String id = 'msg-1',
+        String from = 'Friend',
+        List<String> members = const ['MineCordFan', 'Friend'],
+        int unread = 1,
+      }) => {
+        'type': 'group_dm_message',
+        'groupId': 'group-1',
+        'group': {'id': 'group-1', 'members': members, 'name': 'private group'},
+        'unread': unread,
+        'message': {'id': id, 'from': from, 'text': 'private group message'},
+      };
+
+      alerts.setBackground(true);
+      expect(await alerts.enable(), isTrue);
+      alerts.acceptFrame(group(unread: 0));
+      alerts.acceptFrame(group(members: ['Other', 'Friend']));
+      alerts.acceptFrame(group(members: ['MineCordFan', 'Other']));
+      alerts.acceptFrame(group(from: 'MineCordFan'));
+      alerts.acceptFrame({...group(), 'groupId': 'wrong'});
+      alerts.acceptFrame(group());
+      alerts.acceptFrame(group());
+      final posted = calls.where((call) => call.method == 'show').toList();
+      expect(posted, hasLength(1));
+      expect(posted.single.arguments, isNull);
+      alerts.startSession('Other');
+      alerts.acceptFrame(group(id: 'msg-2'));
+      expect(calls.where((call) => call.method == 'show'), hasLength(1));
+    },
+  );
 }

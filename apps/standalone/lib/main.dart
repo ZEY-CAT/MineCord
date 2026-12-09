@@ -24,6 +24,8 @@ import 'native_call_panel.dart';
 import 'native_call_webrtc.dart';
 import 'native_calls.dart';
 import 'native_multiplayer_screen.dart';
+import 'native_online_snake.dart';
+import 'native_online_snake_screen.dart';
 import 'native_oauth.dart';
 import 'native_quests_screen.dart';
 import 'native_shop_screen.dart';
@@ -92,6 +94,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   bool iosUpdateBusy = false;
   NativeCallController? nativeCalls;
   NativeMultiplayerController? multiplayer;
+  NativeOnlineSnakeController? onlineSnake;
   Map<String, String> acceptedCallPeers = {};
   bool requestingAlerts = false;
   WindowsGameSharing? gameSharing;
@@ -546,8 +549,8 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     setState(() {
       requestingAlerts = false;
       status = allowed
-          ? 'DM alerts are on for this sign-in while MineCord stays connected.'
-          : 'DM alerts are blocked. Check Android’s notification settings.';
+          ? 'Direct and group message alerts are on while MineCord stays connected.'
+          : 'Message alerts are blocked. Check Android’s notification settings.';
     });
   }
 
@@ -862,6 +865,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     messageAlerts?.startSession(null);
     nativeCalls?.dispose();
     multiplayer?.dispose();
+    onlineSnake?.dispose();
     if (browserAuth != null) {
       browserChannel.setMethodCallHandler(null);
       browserAuth?.cancelPending();
@@ -1048,17 +1052,20 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     messageAlerts?.startSession(username);
     final client = transport;
     multiplayer?.dispose();
+    onlineSnake?.dispose();
+    final desktop = const {
+      TargetPlatform.windows,
+      TargetPlatform.macOS,
+      TargetPlatform.linux,
+    }.contains(defaultTargetPlatform);
     setState(() {
       account = result;
       _newQuestRewards = false;
-      multiplayer =
-          client != null &&
-              const {
-                TargetPlatform.windows,
-                TargetPlatform.macOS,
-                TargetPlatform.linux,
-              }.contains(defaultTargetPlatform)
+      multiplayer = client != null && desktop
           ? NativeMultiplayerController(client.multiplayer, username: username)
+          : null;
+      onlineSnake = client != null && desktop
+          ? NativeOnlineSnakeController(client.onlineSnake, username: username)
           : null;
     });
     unawaited(_refreshQuestBadge());
@@ -1175,10 +1182,12 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     nativeCalls?.setAccount(null);
     messageAlerts?.startSession(null);
     multiplayer?.dispose();
+    onlineSnake?.dispose();
     setState(() {
       signingIn = busy;
       account = null;
       multiplayer = null;
+      onlineSnake = null;
       _newQuestRewards = false;
       selected = null;
       history = [];
@@ -1544,8 +1553,8 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                                 enabled: !requestingAlerts,
                                 child: Text(
                                   alerts.enabled
-                                      ? 'Turn off Android DM alerts'
-                                      : 'Turn on Android DM alerts for this sign-in',
+                                      ? 'Turn off Android message alerts'
+                                      : 'Turn on Android message alerts for this sign-in',
                                 ),
                               ),
                             if (transport != null)
@@ -1929,6 +1938,26 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                   navigator.currentState?.push<void>(
                     MaterialPageRoute(
                       builder: (_) => const NativePaintballScreen(),
+                    ),
+                  ),
+                ),
+              ),
+            if (onlineSnake case final snake?)
+              ListenableBuilder(
+                listenable: snake,
+                builder: (context, child) => ListTile(
+                  leading: Badge(
+                    isLabelVisible: snake.hasIncomingInvite,
+                    child: const Icon(Icons.sports_esports_outlined),
+                  ),
+                  title: const Text('Snake (online)'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => unawaited(
+                    navigator.currentState?.push<void>(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            NativeOnlineSnakeScreen(controller: snake),
+                      ),
                     ),
                   ),
                 ),

@@ -136,7 +136,7 @@ class MainActivity : FlutterActivity() {
         if (Build.VERSION.SDK_INT >= 24 && !notifications.areNotificationsEnabled()) return false
         if (Build.VERSION.SDK_INT < 26) return true
         notifications.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Direct messages", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CHANNEL_ID, "MineCord messages", NotificationManager.IMPORTANCE_LOW)
         )
         return notifications.getNotificationChannel(CHANNEL_ID)?.importance != NotificationManager.IMPORTANCE_NONE
     }
@@ -152,7 +152,7 @@ class MainActivity : FlutterActivity() {
         val notification = builder
             .setSmallIcon(R.drawable.ic_minecord_notification)
             .setContentTitle("MineCord")
-            .setContentText("You have an unread direct message.")
+            .setContentText("You have an unread MineCord message.")
             .setVisibility(Notification.VISIBILITY_SECRET)
             .setOnlyAlertOnce(true)
             .setAutoCancel(true)
