@@ -27,6 +27,7 @@
     <Compile Include="App.xaml.cs" />
     <Compile Include="MainPage.xaml.cs" />
     <Compile Include="MineCordConsoleClient.cs" />
+    <Compile Include="ConsoleRoom.cs" />
     <AppxManifest Include="Package.appxmanifest" />
     <Content Include="Assets\Square44.png" />
     <Content Include="Assets\Square150.png" />

@@ -78,12 +78,18 @@ try {
   }
   const a = await createAccount('ConsoleA');
   const b = await createAccount('ConsoleB');
+  const c = await createAccount('ConsoleC');
+  await createAccount('ConsoleOutsider');
   await send(a, {type:'friend_request', to:'ConsoleB'}, row => row.type === 'friend_status');
   await send(b, {type:'friend_accept', with:'ConsoleA'}, row => row.type === 'friend_status' && row.status === 'accepted');
+  await send(a, {type:'friend_request', to:'ConsoleC'}, row => row.type === 'friend_status');
+  await send(c, {type:'friend_accept', with:'ConsoleA'}, row => row.type === 'friend_status' && row.status === 'accepted');
+  const {group} = await send(a, {type:'group_dm_create', name:'Xbox group', members:['ConsoleB', 'ConsoleC']},
+    row => row.type === 'group_dm_created');
   const created = await send(a, {type:'create_server', name:'Console test'}, row => row.type === 'server_created');
   const invite = await send(a, {type:'invite_create', serverId:created.server.id}, row => row.type === 'invite');
   await send(b, {type:'invite_join', code:invite.code}, row => row.type === 'server_joined');
-  const test = spawn(dotnet, ['run', '--project', 'prototypes/xbox/tests/ConsoleClient.Tests.csproj', '--', origin, created.server.id],
+  const test = spawn(dotnet, ['run', '--project', 'prototypes/xbox/tests/ConsoleClient.Tests.csproj', '--', origin, created.server.id, group.id],
     {cwd, stdio: 'inherit', env: {...process.env, DOTNET_CLI_TELEMETRY_OPTOUT:'1'}});
   const [code] = await once(test, 'exit');
   assert.equal(code, 0);

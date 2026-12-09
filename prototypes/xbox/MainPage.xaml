@@ -1,6 +1,7 @@
 <Page x:Class="MineCord.Xbox.MainPage"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:MineCord.Xbox"
     XYFocusKeyboardNavigation="Enabled" IsTabStop="False">
     <Grid Padding="48,26" Background="#222427">
         <Grid.RowDefinitions>
@@ -26,7 +27,11 @@
             <Button x:Name="Reload" Content="Refresh" Click="RefreshClicked" />
             <Button x:Name="SignOut" Grid.Column="1" HorizontalAlignment="Right" Content="Sign out" Click="SignOutClicked" />
             <ListView x:Name="Rooms" Grid.Row="1" Margin="0,10,18,10" IsItemClickEnabled="True" SelectionMode="None"
-                      ItemClick="RoomClicked" DisplayMemberPath="Label" AutomationProperties.Name="MineCord conversations" />
+                      ItemClick="RoomClicked" AutomationProperties.Name="MineCord conversations">
+                <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="local:ConsoleRoom"><TextBlock Text="{x:Bind Label}" TextWrapping="Wrap" /></DataTemplate>
+                </ListView.ItemTemplate>
+            </ListView>
             <ListView x:Name="Messages" Grid.Row="1" Grid.Column="1" Margin="0,10,0,10" SelectionMode="None"
                       AutomationProperties.Name="Current conversation messages">
                 <ListView.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" /></DataTemplate></ListView.ItemTemplate>

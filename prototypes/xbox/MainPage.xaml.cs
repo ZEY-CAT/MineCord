@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
 using System.Threading.Tasks;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Automation.Peers;
@@ -11,16 +9,8 @@ namespace MineCord.Xbox
 {
     public sealed partial class MainPage : Page
     {
-        public sealed class Room
-        {
-            public string Label { get; set; }
-            public string Peer { get; set; }
-            public string Server { get; set; }
-            public string Channel { get; set; }
-        }
-
         private MineCordConsoleClient api = new MineCordConsoleClient();
-        private Room current;
+        private ConsoleRoom current;
         private bool busy;
         private int generation;
 
@@ -128,47 +118,29 @@ namespace MineCord.Xbox
         {
             var ready = await api.DirectoryAsync();
             if (generation != run) return;
-            var rows = new List<Room>();
-            var peers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var user in Items(ready, "friends").Concat(Items(ready, "dmPeers")))
+            var rows = ConsoleRoom.FromDirectory(ready);
+            if (current != null)
             {
-                if (user.ValueKind != JsonValueKind.String) continue;
-                var peer = user.GetString();
-                if (!string.IsNullOrWhiteSpace(peer) && peers.Add(peer))
-                    rows.Add(new Room { Label = "DM: " + peer, Peer = peer });
-            }
-            foreach (var server in Items(ready, "servers"))
-            {
-                var id = MineCordConsoleClient.Text(server, "id");
-                if (id.Length == 0) continue;
-                foreach (var channel in Items(server, "channels"))
+                var stillAvailable = rows.FirstOrDefault(row => row.SameConversation(current));
+                if (stillAvailable == null)
                 {
-                    var channelId = MineCordConsoleClient.Text(channel, "id");
-                    if (channelId.Length == 0 || MineCordConsoleClient.Text(channel, "type") != "text") continue;
-                    rows.Add(new Room { Server = id, Channel = channelId,
-                        Label = MineCordConsoleClient.Text(server, "name") + " / #" +
-                                MineCordConsoleClient.Text(channel, "name") });
+                    Messages.ItemsSource = null;
+                    Composer.Text = "";
                 }
-            }
-            if (current != null && !rows.Any(r => r.Peer == current.Peer && r.Server == current.Server && r.Channel == current.Channel))
-            {
-                current = null;
-                Messages.ItemsSource = null;
-                Composer.Text = "";
+                current = stillAvailable;
             }
             Rooms.ItemsSource = rows;
         }
 
         private async void RoomClicked(object sender, ItemClickEventArgs args)
         {
-            if (!(args.ClickedItem is Room room)) return;
+            if (!(args.ClickedItem is ConsoleRoom room)) return;
             await RunAsync(run => LoadMessagesAsync(run, room), "MineCord could not open that conversation.");
         }
 
-        private async Task LoadMessagesAsync(int run, Room room)
+        private async Task LoadMessagesAsync(int run, ConsoleRoom room)
         {
-            var sameRoom = current != null && current.Peer == room.Peer &&
-                current.Server == room.Server && current.Channel == room.Channel;
+            var sameRoom = room.SameConversation(current);
             if (!sameRoom)
             {
                 current = null;
@@ -176,7 +148,8 @@ namespace MineCord.Xbox
                 Composer.Text = "";
                 Composer.IsEnabled = false;
             }
-            var history = room.Peer != null ? await api.HistoryAsync(room.Peer) :
+            var history = room.Group != null ? await api.GroupHistoryAsync(room.Group) :
+                room.Peer != null ? await api.HistoryAsync(room.Peer) :
                 await api.ChannelHistoryAsync(room.Server, room.Channel);
             if (generation != run) return;
             var lines = history.EnumerateArray().Select(item => MineCordConsoleClient.Text(item, "from") + ": " +
@@ -196,7 +169,8 @@ namespace MineCord.Xbox
             {
                 try
                 {
-                    if (room.Peer != null) await api.SendAsync(room.Peer, body);
+                    if (room.Group != null) await api.SendGroupAsync(room.Group, body);
+                    else if (room.Peer != null) await api.SendAsync(room.Peer, body);
                     else await api.SendChannelAsync(room.Server, room.Channel, body);
                 }
                 catch (MineCordConsoleClient.SendRejectedException error)
@@ -214,14 +188,6 @@ namespace MineCord.Xbox
                 }
                 if (generation == run) Announce("Message sent.");
             }, "Delivery is unconfirmed. Refresh the conversation before retrying.");
-        }
-
-        private static IEnumerable<JsonElement> Items(JsonElement row, string property)
-        {
-            if (row.ValueKind != JsonValueKind.Object ||
-                !row.TryGetProperty(property, out var value) || value.ValueKind != JsonValueKind.Array)
-                yield break;
-            foreach (var item in value.EnumerateArray()) yield return item;
         }
     }
 }

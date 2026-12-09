@@ -23,7 +23,7 @@ internal static class Program
 
     public static async Task Main(string[] args)
     {
-        if (args.Length != 2 || !Uri.TryCreate(args[0], UriKind.Absolute, out var origin) || !origin.IsLoopback)
+        if (args.Length != 3 || !Uri.TryCreate(args[0], UriKind.Absolute, out var origin) || !origin.IsLoopback)
             throw new Exception("Use an isolated loopback fixture.");
         await Fails<ArgumentException>(() => Task.FromResult(new MineCordConsoleClient(new Uri("http://example.invalid"))),
             "refused public plaintext");
@@ -40,6 +40,13 @@ internal static class Program
             "loaded accepted friend from signed-in socket");
         Expect(directory.GetProperty("servers").EnumerateArray().Any(server => server.GetProperty("id").GetString() == args[1]),
             "loaded actual server list");
+        var rows = ConsoleRoom.FromDirectory(directory);
+        var groupRow = rows.Single(row => row.Group == args[2]);
+        Expect(groupRow.Label == "Group: Xbox group" && groupRow.Peer == null && groupRow.Channel == null,
+            "rendered existing group in the Xbox conversation list");
+        Expect(!groupRow.SameConversation(rows.Single(row => row.Peer == "ConsoleB")) &&
+            groupRow.SameConversation(ConsoleRoom.FromDirectory(directory).Single(row => row.Group == args[2])),
+            "group selection remains distinct from a direct message and survives refresh");
         await Fails<ArgumentException>(() => console.SendAsync("ConsoleB", " "), "blank send refused locally");
         await Fails<MineCordConsoleClient.SendRejectedException>(() => console.SendAsync("not-a-member", Message),
             "server rejection not counted as delivery");
@@ -53,6 +60,18 @@ internal static class Program
         Expect((await peer.ChannelHistoryAsync(args[1], "general")).EnumerateArray().Any(row =>
             row.GetProperty("text").GetString() == Message + " channel"),
             "second account read saved channel message");
+        Expect(await console.SendGroupAsync(args[2], Message + " group"),
+            "received correlated group delivery acknowledgement");
+        Expect((await peer.GroupHistoryAsync(args[2])).EnumerateArray().Any(row =>
+            row.GetProperty("text").GetString() == Message + " group"), "another group member read the saved message");
+        using var outsider = new MineCordConsoleClient(origin);
+        await outsider.SignInAsync("ConsoleOutsider", "Xbox-smoke-only-123!");
+        var outsiderDirectory = ConsoleRoom.FromDirectory(await outsider.DirectoryAsync());
+        Expect(!outsiderDirectory.Any(row => row.Group == args[2]), "non-member directory omitted the private group");
+        await Fails<InvalidOperationException>(() => outsider.GroupHistoryAsync(args[2]), "non-member could not load group history");
+        await Fails<MineCordConsoleClient.SendRejectedException>(() => outsider.SendGroupAsync(args[2], Message),
+            "non-member could not send to the private group");
+        Expect(await outsider.SignOutAsync(), "non-member fixture signed out");
         await Fails<InvalidOperationException>(() => peer.ChannelHistoryAsync("secret", "general"),
             "server refused inaccessible channel history");
         Expect(await console.SignOutAsync() && await peer.SignOutAsync(), "signed out through the actual MineCord HTTP endpoint");

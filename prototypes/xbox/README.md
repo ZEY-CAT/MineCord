@@ -4,13 +4,13 @@ This is the first Xbox UWP slice, not the Windows Flutter binary, a web wrapper,
 a retail-ready app, or a tested console package. It uses native XAML controls with
 directional focus, system text input, plain-text chat, and the existing MineCord
 HTTPS/WebSocket protocols. Supported source paths are MineCord username/password
-sign-in, accepted friends and existing DM conversations, server text channels,
+sign-in, accepted friends and existing DM conversations, existing group chats, server text channels,
 history on selection or refresh, confirmed sends, and sign-out. Suspend clears
 the local session and chat rather than leaving private content on a shared display.
 It does not persist credentials or claim remote revocation on suspend.
 
 No Xbox/social APIs, calling, background microphone, push notifications, OAuth,
-friend management, group chat, activity sharing, or retail update path is wired
+friend management, creating or managing groups, activity sharing, or retail update path is wired
 here yet. There are no Eaglercraft controls or game code. An Xbox-compatible
 Microsoft sign-in for MineCord is separate from permission to access Xbox activity.
 
@@ -49,6 +49,7 @@ node prototypes/xbox/tests/run-loopback.mjs
 ```
 
 It starts the checked-in MineCord server on a random loopback port with a temporary
-SQLite database and two test accounts. It checks server-enforced access and reads
-the other account's acknowledged DM/channel send. Existing accounts and server
+SQLite database with four fixture accounts. It checks server-enforced access,
+confirms that another account can read acknowledged DM, group and channel sends,
+and checks that a non-member cannot see or write to a private group. Existing accounts and server
 configuration are not used.

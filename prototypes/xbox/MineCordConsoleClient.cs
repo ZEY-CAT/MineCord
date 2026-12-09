@@ -110,6 +110,17 @@ namespace MineCord.Xbox
             });
         }
 
+        public Task<JsonElement> GroupHistoryAsync(string groupId)
+        {
+            return Run<JsonElement>(async ct =>
+            {
+                var frame = await ExchangeAsync(Payload(("type", "group_dm_history"), ("groupId", groupId)),
+                    value => Text(value, "type") == "group_dm_history" &&
+                        value.TryGetProperty("group", out var group) && Text(group, "id") == groupId, true, ct);
+                return frame.GetProperty("messages");
+            });
+        }
+
         public Task<JsonElement> ChannelHistoryAsync(string server, string channel)
         {
             var scope = server + ":" + channel;
@@ -123,6 +134,10 @@ namespace MineCord.Xbox
 
         public Task<bool> SendAsync(string peer, string message) =>
             SendMessageAsync(message, id => Payload(("type", "dm"), ("to", peer), ("text", message), ("clientMessageId", id)));
+
+        public Task<bool> SendGroupAsync(string groupId, string message) =>
+            SendMessageAsync(message, id => Payload(("type", "group_dm_message"), ("groupId", groupId),
+                ("text", message), ("clientMessageId", id)));
 
         public Task<bool> SendChannelAsync(string server, string channel, string message) =>
             SendMessageAsync(message, id => Payload(("type", "message"), ("scope", server + ":" + channel), ("text", message), ("clientMessageId", id)));
@@ -138,7 +153,7 @@ namespace MineCord.Xbox
                     value => Text(value, "type") == "message_send_result" && Text(value, "clientMessageId") == id,
                     false, ct);
                 if (!response.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True)
-                    {
+                {
                     var reason = Text(response, "error");
                     throw new SendRejectedException(string.IsNullOrEmpty(reason) ? "MineCord could not save the message." : reason);
                 }
