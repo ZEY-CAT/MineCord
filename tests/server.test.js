@@ -300,6 +300,51 @@ test('official #general greetings automatically pay once and notify the sender',
   }
 });
 
+test('private world saving and sharing uses the signed-in owner and accepted friend', { timeout: 30000 }, async () => {
+  const { origin, child } = await startServer(await availablePort());
+  const sockets = [];
+  const request = async (route, cookie, method = 'GET', body) => {
+    const response = await fetch(origin + route, {
+      method, headers: { Origin: origin, ...(cookie && { Cookie: cookie }), 'Content-Type': 'application/json' },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    });
+    return { status: response.status, body: await response.json() };
+  };
+  try {
+    const owner = await createAccount(origin, 'bookmark_owner');
+    const peer = await createAccount(origin, 'bookmark_friend');
+    const created = await request('/api/games/servers', owner, 'POST', {
+      edition: 'bedrock', name: 'Test world', address: 'play.example.com', port: 19133, notes: 'private label'
+    });
+    assert.equal(created.status, 201);
+    const route = '/api/games/servers/' + created.body.server.id + '/share-bookmark';
+    assert.equal((await request(route, null, 'POST', { username: 'bookmark_friend' })).status, 401);
+    assert.equal((await request(route, owner, 'POST', { username: 'bookmark_friend' })).status, 403);
+    const a = (await openSocket(origin, owner)).socket;
+    sockets.push(a);
+    const b = (await openSocket(origin, peer)).socket;
+    sockets.push(b);
+    const invite = waitFor(b, m => m.type === 'friend_request' && m.from === 'bookmark_owner');
+    a.send(JSON.stringify({ type: 'friend_request', to: 'bookmark_friend' }));
+    await invite;
+    await sendAndWait(b, { type: 'friend_accept', with: 'bookmark_owner' }, m =>
+      m.type === 'friend_status' && m.status === 'accepted');
+    assert.deepEqual(await request(route, owner, 'POST', { username: 'bookmark_friend' }), {
+      status: 201, body: { shared: true, alreadyShared: false }
+    });
+    assert.deepEqual(await request(route, owner, 'POST', { username: 'bookmark_friend' }), {
+      status: 200, body: { shared: true, alreadyShared: true }
+    });
+    const mine = (await request('/api/games/worlds/discover', owner)).body.worlds;
+    const received = (await request('/api/games/worlds/discover', peer)).body.worlds;
+    assert.deepEqual(mine.map(w => [w.notes, w.sharedBy]), [['private label', null]]);
+    assert.deepEqual(received.map(w => [w.notes, w.sharedBy, w.port]), [['', 'bookmark_owner', 19133]]);
+  } finally {
+    await Promise.all(sockets.map(closeSocket));
+    await stopServer(child);
+  }
+});
+
 test('serves the app, download page, and separate developer portal routes', { timeout: 30000 }, async () => {
   const port = await availablePort();
   const configPath = path.join(tempDir, 'persistent-portal-DEV-LOGINS.json');

@@ -350,6 +350,43 @@ function gamesRoutes(app, { data, save, requireAuth, createId, database, originA
     res.json({ server: newServer });
   });
 
+  // Native bookmarks deliberately share only connection information, not notes.
+  app.post('/api/games/servers/:serverId/share-bookmark', requireAuth, (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!originAllowed(req)) return res.status(403).json({ error: 'Request origin is not allowed.' });
+    const sender = req.minecordUser.username;
+    const servers = data.gameServers || [];
+    const server = servers.find(s => s.id === req.params.serverId && s.owner === sender &&
+      !s.sharedFrom && (s.edition === 'java' || s.edition === 'bedrock'));
+    if (!server) return res.status(404).json({ error: 'Saved world not found.' });
+    const name = req.body?.username;
+    if (typeof name !== 'string' || !/^[a-zA-Z0-9_-]{3,24}$/.test(name)) {
+      return res.status(400).json({ error: 'Choose an accepted friend.' });
+    }
+    const target = Object.values(data.users).find(u => u.username.toLowerCase() === name.toLowerCase());
+    if (!target || target.isBot || target.username === sender ||
+        data.friends[pair(sender, target.username)]?.status !== 'accepted') {
+      return res.status(403).json({ error: 'Choose an accepted friend.' });
+    }
+    const matches = s => s.owner === target.username && s.sharedFrom === server.id && s.sharedBy === sender;
+    // If a previous attempt succeeded, do not duplicate or overwrite a
+    // friend's saved entry (including later private notes and favorites).
+    if (servers.some(matches)) return res.json({ shared: true, alreadyShared: true });
+    const now = Date.now();
+    data.gameServers.push({
+      id: id('gs'), edition: server.edition, name: server.name,
+      address: server.address, port: server.port, notes: '', favorite: false,
+      owner: target.username, sharedBy: sender, sharedFrom: server.id, createdAt: now, updatedAt: now
+    });
+    try {
+      save();
+    } catch {
+      data.gameServers.pop();
+      return res.status(503).json({ error: 'The world could not be shared.' });
+    }
+    return res.status(201).json({ shared: true, alreadyShared: false });
+  });
+
   // Get user's game accounts
   app.get('/api/games/accounts', requireAuth, (req, res) => {
     res.json({ accounts: listMineCordGameAccounts(data, req.minecordUser) });
