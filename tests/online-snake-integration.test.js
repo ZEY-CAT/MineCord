@@ -54,7 +54,15 @@ async function playOnlineGame(t, gameType) {
   const env = { PATH: process.env.PATH, HOME: directory, PORT: String(port), APP_URL: origin,
     MINECORD_DATA_DIR: directory, DATABASE_URL: path.join(directory, 'snake.sqlite') };
   execFileSync(process.execPath, ['-e', "require('./server/database').writeState({users:{},servers:[],messages:{},friends:{},invites:{}})"], { cwd: ROOT, env });
-  child = spawn(process.execPath, ['server/server.js'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const args = [];
+  if (gameType === 'paintball') {
+    // Stable, transparent arena fixture: all generated cover intersects the
+    // first spawn and is removed by the real server generator.
+    const seed = path.join(directory, 'arena-seed.cjs');
+    await fs.writeFile(seed, 'Math.random = () => 0;\n', 'utf8');
+    args.push('--require', seed);
+  }
+  child = spawn(process.execPath, [...args, 'server/server.js'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let logs = '';
   child.stdout.on('data', chunk => { logs += chunk; });
   child.stderr.on('data', chunk => { logs += chunk; });
@@ -84,7 +92,8 @@ async function playOnlineGame(t, gameType) {
   async function open(cookie) {
     const socket = new WebSocket(origin.replace('http', 'ws'), { headers: { Cookie: cookie, Origin: origin } });
     sockets.push(socket);
-    assert.equal((await waitFor(socket, frame => frame.type === 'ready'))[gameType === 'snake' ? 'onlineSnakeSync' : 'onlineFlappySync'], true);
+    const capability = { snake: 'onlineSnakeSync', flappy: 'onlineFlappySync', paintball: 'onlinePaintballSync' }[gameType];
+    assert.equal((await waitFor(socket, frame => frame.type === 'ready'))[capability], true);
     return socket;
   }
 
@@ -117,17 +126,45 @@ async function playOnlineGame(t, gameType) {
   const denied = await send(outsider, { type: syncType, gameId }, frame => frame.type === unavailable);
   assert.deepEqual(denied, { type: unavailable, gameId });
 
-  const changed = frame => frame.gameId === gameId && (gameType === 'snake'
-    ? frame.gameData?.snakes?.SnakeFixtureAlice?.body[0]?.y === 4
-    : frame.lastAction?.by === 'SnakeFixtureAlice' &&
-      frame.gameData?.birds?.SnakeFixtureAlice?.velocity === -8);
-  const aliceTick = waitFor(alice, changed);
-  const bobTick = waitFor(bob, changed);
-  const action = gameType === 'snake' ? { type: 'direction', direction: 'up' } : { type: 'flap' };
-  alice.send(JSON.stringify({ type: 'game_action', gameId, action }));
-  assert.deepEqual((await aliceTick).gameData, (await bobTick).gameData);
-  alice.close();
-  const ended = await waitFor(bob, frame => frame.gameId === gameId && frame.state === 'finished');
+  let ended;
+  if (gameType === 'paintball') {
+    assert.equal(bobStarted.gameData.obstacles.length, 0);
+    const direction = Math.atan2(
+      bobStarted.gameData.players.SnakeFixtureBob.y - bobStarted.gameData.players.SnakeFixtureAlice.y,
+      bobStarted.gameData.players.SnakeFixtureBob.x - bobStarted.gameData.players.SnakeFixtureAlice.x,
+    );
+    // Native and browser controls both use this server-authoritative protocol.
+    for (const hp of [75, 50, 25]) {
+      const hit = frame => frame.gameId === gameId &&
+        frame.gameData?.players?.SnakeFixtureBob?.hp === hp;
+      const seenByAlice = waitFor(alice, hit);
+      const board = waitFor(bob, hit);
+      alice.send(JSON.stringify({ type: 'game_action', gameId, action: { type: 'controls', angle: direction, shoot: true } }));
+      assert.deepEqual((await seenByAlice).gameData, (await board).gameData);
+    }
+    const fired = waitFor(alice, frame => frame.gameId === gameId &&
+      frame.gameData?.players?.SnakeFixtureAlice?.ammo === 6);
+    const terminal = waitFor(bob, frame => frame.gameId === gameId && frame.state === 'finished');
+    alice.send(JSON.stringify({ type: 'game_action', gameId, action: { type: 'controls', angle: direction, shoot: true } }));
+    await fired;
+    alice.close();
+    ended = await terminal;
+    assert.equal(ended.winner, 'SnakeFixtureAlice');
+    assert.equal(ended.gameData.players.SnakeFixtureAlice.score, 100);
+    assert.equal(ended.gameData.players.SnakeFixtureBob.hp, 0);
+  } else {
+    const changed = frame => frame.gameId === gameId && (gameType === 'snake'
+      ? frame.gameData?.snakes?.SnakeFixtureAlice?.body[0]?.y === 4
+      : frame.lastAction?.by === 'SnakeFixtureAlice' &&
+        frame.gameData?.birds?.SnakeFixtureAlice?.velocity === -8);
+    const aliceTick = waitFor(alice, changed);
+    const bobTick = waitFor(bob, changed);
+    const action = gameType === 'snake' ? { type: 'direction', direction: 'up' } : { type: 'flap' };
+    alice.send(JSON.stringify({ type: 'game_action', gameId, action }));
+    assert.deepEqual((await aliceTick).gameData, (await bobTick).gameData);
+    alice.close();
+    ended = await waitFor(bob, frame => frame.gameId === gameId && frame.state === 'finished');
+  }
   const connectedAgain = await open(aliceCookie);
   const recovered = await send(connectedAgain, { type: syncType, gameId },
     frame => frame.type === 'game_state' && frame.gameId === gameId);
@@ -136,7 +173,7 @@ async function playOnlineGame(t, gameType) {
   assert.equal(recovered.winner, ended.winner);
 }
 
-for (const gameType of ['snake', 'flappy']) {
+for (const gameType of ['snake', 'flappy', 'paintball']) {
   test(`real HTTP and websocket: accepted friends play online ${gameType}, recover the final board, and outsiders get no board`,
     { timeout: 25000 }, t => playOnlineGame(t, gameType));
 }
