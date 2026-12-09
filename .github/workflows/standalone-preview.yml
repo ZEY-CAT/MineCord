@@ -178,6 +178,23 @@ jobs:
           path: apps/standalone/${{ matrix.artifact }}
           if-no-files-found: error
           retention-days: 7
+      - name: Build and verify a separate Android debug bundle
+        if: matrix.build == 'apk' && !startsWith(github.ref, 'refs/tags/standalone-preview-')
+        run: |
+          set -euo pipefail
+          flutter build appbundle --debug --no-pub --dart-define=MINECORD_PREVIEW_NATIVE_CALLS=true
+          bundle=build/app/outputs/bundle/debug/app-debug.aab
+          bash tool/verify-android-debug-aab.sh "$bundle"
+          mkdir -p build/android-bundle
+          cp "$bundle" build/android-bundle/MineCord-Android-DEBUG.aab
+          (cd build/android-bundle && sha256sum MineCord-Android-DEBUG.aab > MineCord-Android-DEBUG.aab.sha256)
+      - uses: actions/upload-artifact@v4
+        if: matrix.build == 'apk' && !startsWith(github.ref, 'refs/tags/standalone-preview-')
+        with:
+          name: minecord-android-debug-aab
+          path: apps/standalone/build/android-bundle/*
+          if-no-files-found: error
+          retention-days: 7
   publish-preview:
     name: Publish a separate, untested GitHub prerelease
     needs: package

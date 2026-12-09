@@ -5,6 +5,18 @@ check for updates. Stable direct-download Android builds deliberately use
 `net.minecord.standalone`; they cannot overwrite separate preview or older
 Tauri installations.
 
+## Separate Android App Bundle for development
+
+The ordinary standalone preview workflow also builds a separate
+`MineCord-Android-DEBUG.aab` for package inspection. Its checksum is included.
+It uses the preview app ID and disposable debug signing; it is neither the
+installable preview APK nor an upload-ready Play Store build. CI verifies the
+bundle archive, Android module/architecture entries and JAR integrity. To
+rehearse split APK generation use Google's
+[bundletool](https://developer.android.com/tools/bundletool) with a spare
+emulator. A Play release needs a separately approved identity and upload key;
+the direct-download APK updater and its install permissions are not for Play.
+
 ## Stable build and release contract
 
 - Only enable the stable direct-distribution Gradle mode with
