@@ -102,9 +102,11 @@ test('Google and Microsoft OAuth request account selection without changing secu
   assert.match(auth, /pending\.state !== state/);
 });
 
-test('Google/Microsoft Java and Bedrock linking requests show an account chooser', () => {
+test('Java and Bedrock link routes share the Microsoft account chooser', () => {
   const server = read('server/server.js');
-  assert.equal((server.match(/prompt:'select_account'/g) || []).length, 2);
+  assert.match(server, /function startMinecraftLink\([\s\S]+?prompt:'select_account'/);
+  assert.match(server, /app\.get\('\/auth\/minecraft\/link',requireAuth,\(q,r\)=>startMinecraftLink\(q,r,'minecraft-link'\)\)/);
+  assert.match(server, /app\.get\('\/auth\/bedrock\/link',requireAuth,\(q,r\)=>startMinecraftLink\(q,r,'bedrock-link'\)\)/);
 });
 
 test('Apple downloads distinguish the native app from optional Safari installation', () => {

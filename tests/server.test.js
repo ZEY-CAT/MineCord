@@ -2205,6 +2205,41 @@ test('Java and Eaglercraft activity pairing, presence, privacy, and unpairing', 
   }
 });
 
+test('native Chess invite, accept and first move work through the hosted socket contract', { timeout: 30000 }, async () => {
+  const running = await startServer(await availablePort());
+  const sockets = [];
+  try {
+    const alice = await openSocket(running.origin, await createAccount(running.origin, 'ChessAlice'));
+    sockets.push(alice.socket);
+    const bob = await openSocket(running.origin, await createAccount(running.origin, 'ChessBob'));
+    sockets.push(bob.socket);
+    await befriend(alice, bob, 'ChessAlice', 'ChessBob');
+    const incoming = waitFor(bob.socket, msg => msg.type === 'game_invite' && msg.gameType === 'chess');
+    const sent = await sendAndWait(alice.socket, {type:'game_invite',gameType:'chess',opponent:'ChessBob'},
+      msg => msg.type === 'game_invite_sent' || msg.type === 'error');
+    assert.equal(sent.type, 'game_invite_sent', sent.message);
+    const invite = await incoming;
+    assert.equal(sent.inviteId, invite.inviteId);
+    const playing = msg => msg.type === 'game_state' && msg.gameId === invite.gameId && msg.state === 'playing';
+    const whiteBoard = waitFor(alice.socket, playing);
+    const blackBoard = await sendAndWait(bob.socket, {type:'game_accept',inviteId:invite.inviteId}, playing);
+    assert.equal(blackBoard.gameType, 'chess');
+    assert.equal((await whiteBoard).gameData.board[6][4], 'wp');
+    const moved = msg => playing(msg) && msg.gameData.currentTurn === 'b';
+    const observed = waitFor(bob.socket, moved);
+    const next = await sendAndWait(alice.socket, {
+      type:'game_action', gameId:invite.gameId, action:{type:'move',from:{row:6,col:4},to:{row:4,col:4}}
+    }, moved);
+    assert.equal(next.gameData.board[4][4], 'wp');
+    assert.equal((await observed).gameData.board[4][4], 'wp');
+  } finally {
+    for (const socket of sockets) {
+      try { await closeSocket(socket); } catch {}
+    }
+    await stopServer(running.child);
+  }
+});
+
 test('multiplayer game invitations, synchronized actions, and non-player rejection', { timeout: 30000 }, async () => {
   const port = await availablePort();
   const running = await startServer(port);
