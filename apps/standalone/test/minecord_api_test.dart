@@ -103,6 +103,21 @@ void main() {
       } else if (path == '/elsewhere') {
         redirectTargetReached = true;
         await _json(response, {});
+      } else if (path == '/api/auth/register') {
+        expect(request.method, 'POST');
+        expect(request.cookies, isEmpty);
+        expect(jsonDecode(await utf8.decoder.bind(request).join()), {
+          'username': 'tester',
+          'password': 'fixture-password',
+        });
+        response.cookies.add(
+          Cookie('mc_session', _cookie)
+            ..httpOnly = true
+            ..path = '/',
+        );
+        await _json(response, {
+          'user': {..._me, 'requiresGuidelines': true},
+        }, status: HttpStatus.created);
       } else if (path == '/api/auth/login') {
         final body = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
         expect(request.method, 'POST');
@@ -125,6 +140,16 @@ void main() {
           await response.close();
         } else if (path == '/api/auth/me') {
           await _json(response, {'user': _me});
+        } else if (path == '/api/onboarding/complete') {
+          expect(request.method, 'POST');
+          expect(request.headers.value('origin'), origin.origin);
+          expect(jsonDecode(await utf8.decoder.bind(request).join()), {
+            'username': 'tester',
+            'acceptedGuidelines': true,
+          });
+          await _json(response, {
+            'user': {..._me, 'requiresGuidelines': false},
+          });
         } else if (path == '/api/auth/password/change') {
           expect(request.method, 'POST');
           expect(request.headers.value('origin'), origin.origin);
@@ -549,6 +574,25 @@ void main() {
       expireSession = false;
       expect(await client.login('tester', 'fixture-password'), _me);
       expect(await client.session(), _me);
+    },
+  );
+
+  test(
+    'register captures the 201 session and submits explicit consent',
+    () async {
+      final account = api as AccountOnboardingApi;
+      await expectLater(
+        account.acceptCommunityGuidelines('tester'),
+        throwsA(isA<MineCordException>()),
+      );
+      final newAccount = await account.registerAccount(
+        'tester',
+        'fixture-password',
+      );
+      expect(newAccount['requiresGuidelines'], isTrue);
+      final onboarded = await account.acceptCommunityGuidelines('tester');
+      expect(onboarded['requiresGuidelines'], isFalse);
+      expect(await api.session(), _me);
     },
   );
 

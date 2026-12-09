@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'account_onboarding.dart';
 import 'account_password_screen.dart';
 import 'android_message_alerts.dart';
 import 'android_updates.dart';
@@ -1012,9 +1013,33 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     return true;
   }
 
+  Future<void> openRegistration() async {
+    if (api is! AccountOnboardingApi ||
+        signingIn ||
+        browserAwaiting ||
+        account != null)
+      return;
+    final current = ++generation;
+    final profile = await navigator.currentState?.push<MineCordRecord>(
+      MaterialPageRoute(
+        builder: (_) =>
+            NativeRegistrationScreen(api: api as AccountOnboardingApi),
+      ),
+    );
+    if (profile != null && mounted && current == generation) {
+      await activateAccount(profile);
+    }
+  }
+
   Future<void> activateAccount(MineCordRecord result) async {
     password.clear();
+    final waitingForRules =
+        result['requiresGuidelines'] == true && api is AccountOnboardingApi;
     final username = label(result['username']);
+    if (waitingForRules) {
+      setState(() => account = result);
+      return;
+    }
     inbox?.startSession(username);
     friendActivity.startSession(username);
     nativeCalls?.setAccount(username);
@@ -1440,160 +1465,178 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                     ? selected?.name ?? 'MineCord'
                     : 'MineCord',
               ),
-              actions: [
-                if (account == null)
-                  IconButton(
-                    tooltip: 'Performance settings',
-                    icon: const Icon(Icons.speed_outlined),
-                    onPressed: _choosePerformanceMode,
-                  ),
-                if (iosTestUpdates != null)
-                  IconButton(
-                    tooltip: iosTestUpdate == null
-                        ? 'Test build updates'
-                        : 'New test build',
-                    onPressed: iosUpdateBusy ? null : showIosTestUpdate,
-                    icon: Badge(
-                      isLabelVisible: iosTestUpdate != null,
-                      child: const Icon(Icons.system_update_outlined),
-                    ),
-                  ),
-                if (updateEnabled)
-                  IconButton(
-                    tooltip: androidUpdate == null
-                        ? 'Updates'
-                        : 'Update available',
-                    onPressed: updateBusy ? null : showAndroidUpdate,
-                    icon: Badge(
-                      isLabelVisible: androidUpdate != null,
-                      child: const Icon(Icons.system_update_outlined),
-                    ),
-                  ),
-                if (account != null)
-                  Builder(
-                    builder: (context) => IconButton(
-                      tooltip: 'Find a conversation',
-                      icon: const Icon(Icons.search),
-                      onPressed: () => unawaited(findConversation(context)),
-                    ),
-                  ),
-                if (account != null && inbox != null)
-                  NativeInboxButton(
-                    controller: inbox!,
-                    openDirect: openInboxDirect,
-                    openGroup: (id) => unawaited(openInboxGroup(id)),
-                  ),
-                if (account != null && api is MessagingPrivacyApi)
-                  PopupMenuButton<String>(
-                    tooltip: 'Account settings',
-                    icon: const Icon(Icons.settings_outlined),
-                    itemBuilder: (_) => [
-                      const PopupMenuItem(
-                        value: 'performance',
-                        child: Text('Performance'),
-                      ),
-                      if (!kIsWeb &&
-                          defaultTargetPlatform == TargetPlatform.windows)
-                        const PopupMenuItem(
-                          value: 'windows-desktop',
-                          child: Text('Windows desktop'),
+              actions: account?['requiresGuidelines'] == true
+                  ? []
+                  : [
+                      if (account == null)
+                        IconButton(
+                          tooltip: 'Performance settings',
+                          icon: const Icon(Icons.speed_outlined),
+                          onPressed: _choosePerformanceMode,
                         ),
-                      if (gameSharing case final detector?)
-                        PopupMenuItem(
-                          value: 'game-detection',
-                          enabled: !changingGameSharing,
-                          child: Text(
-                            detector.enabled
-                                ? 'Turn off Windows Minecraft detection'
-                                : 'Detect Minecraft on this PC',
+                      if (iosTestUpdates != null)
+                        IconButton(
+                          tooltip: iosTestUpdate == null
+                              ? 'Test build updates'
+                              : 'New test build',
+                          onPressed: iosUpdateBusy ? null : showIosTestUpdate,
+                          icon: Badge(
+                            isLabelVisible: iosTestUpdate != null,
+                            child: const Icon(Icons.system_update_outlined),
                           ),
                         ),
-                      if (messageAlerts case final alerts?)
-                        PopupMenuItem(
-                          value: 'message-alerts',
-                          enabled: !requestingAlerts,
-                          child: Text(
-                            alerts.enabled
-                                ? 'Turn off Android DM alerts'
-                                : 'Turn on Android DM alerts for this sign-in',
+                      if (updateEnabled)
+                        IconButton(
+                          tooltip: androidUpdate == null
+                              ? 'Updates'
+                              : 'Update available',
+                          onPressed: updateBusy ? null : showAndroidUpdate,
+                          icon: Badge(
+                            isLabelVisible: androidUpdate != null,
+                            child: const Icon(Icons.system_update_outlined),
                           ),
                         ),
-                      if (transport != null)
-                        const PopupMenuItem(
-                          value: 'pets',
-                          child: Text('Companion Pets'),
+                      if (account != null)
+                        Builder(
+                          builder: (context) => IconButton(
+                            tooltip: 'Find a conversation',
+                            icon: const Icon(Icons.search),
+                            onPressed: () =>
+                                unawaited(findConversation(context)),
+                          ),
                         ),
-                      const PopupMenuItem(
-                        value: 'privacy',
-                        child: Text('Messaging privacy'),
-                      ),
-                      if (api is AccountPasswordApi)
-                        const PopupMenuItem(
-                          value: 'password',
-                          child: Text('Change password'),
+                      if (account != null && inbox != null)
+                        NativeInboxButton(
+                          controller: inbox!,
+                          openDirect: openInboxDirect,
+                          openGroup: (id) => unawaited(openInboxGroup(id)),
                         ),
-                      if (api is MinecraftHubApi)
-                        const PopupMenuItem(
-                          value: 'minecraft',
-                          child: Text('Minecraft accounts & worlds'),
-                        ),
-                      if (transport != null)
-                        PopupMenuItem(
-                          value: 'quests',
-                          child: Row(
-                            children: [
-                              const Icon(Icons.assignment_outlined),
-                              const SizedBox(width: 8),
-                              const Text('Quests'),
-                              if (_newQuestRewards) ...[
-                                const SizedBox(width: 8),
-                                const NativeQuestRewardBadge(
-                                  hasNewRewards: true,
+                      if (account != null && api is MessagingPrivacyApi)
+                        PopupMenuButton<String>(
+                          tooltip: 'Account settings',
+                          icon: const Icon(Icons.settings_outlined),
+                          itemBuilder: (_) => [
+                            const PopupMenuItem(
+                              value: 'performance',
+                              child: Text('Performance'),
+                            ),
+                            if (!kIsWeb &&
+                                defaultTargetPlatform == TargetPlatform.windows)
+                              const PopupMenuItem(
+                                value: 'windows-desktop',
+                                child: Text('Windows desktop'),
+                              ),
+                            if (gameSharing case final detector?)
+                              PopupMenuItem(
+                                value: 'game-detection',
+                                enabled: !changingGameSharing,
+                                child: Text(
+                                  detector.enabled
+                                      ? 'Turn off Windows Minecraft detection'
+                                      : 'Detect Minecraft on this PC',
                                 ),
-                              ],
-                            ],
-                          ),
+                              ),
+                            if (messageAlerts case final alerts?)
+                              PopupMenuItem(
+                                value: 'message-alerts',
+                                enabled: !requestingAlerts,
+                                child: Text(
+                                  alerts.enabled
+                                      ? 'Turn off Android DM alerts'
+                                      : 'Turn on Android DM alerts for this sign-in',
+                                ),
+                              ),
+                            if (transport != null)
+                              const PopupMenuItem(
+                                value: 'pets',
+                                child: Text('Companion Pets'),
+                              ),
+                            const PopupMenuItem(
+                              value: 'privacy',
+                              child: Text('Messaging privacy'),
+                            ),
+                            if (api is AccountPasswordApi)
+                              const PopupMenuItem(
+                                value: 'password',
+                                child: Text('Change password'),
+                              ),
+                            if (api is MinecraftHubApi)
+                              const PopupMenuItem(
+                                value: 'minecraft',
+                                child: Text('Minecraft accounts & worlds'),
+                              ),
+                            if (transport != null)
+                              PopupMenuItem(
+                                value: 'quests',
+                                child: Row(
+                                  children: [
+                                    const Icon(Icons.assignment_outlined),
+                                    const SizedBox(width: 8),
+                                    const Text('Quests'),
+                                    if (_newQuestRewards) ...[
+                                      const SizedBox(width: 8),
+                                      const NativeQuestRewardBadge(
+                                        hasNewRewards: true,
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            if (transport != null)
+                              const PopupMenuItem(
+                                value: 'shop',
+                                child: Text('Shop & inventory'),
+                              ),
+                            if (transport != null)
+                              const PopupMenuItem(
+                                value: 'presence',
+                                child: Text('Rich Presence'),
+                              ),
+                          ],
+                          onSelected: openAccountSettings,
                         ),
-                      if (transport != null)
-                        const PopupMenuItem(
-                          value: 'shop',
-                          child: Text('Shop & inventory'),
-                        ),
-                      if (transport != null)
-                        const PopupMenuItem(
-                          value: 'presence',
-                          child: Text('Rich Presence'),
+                      IconButton(
+                        tooltip: 'Switch theme',
+                        icon: const Icon(Icons.contrast),
+                        onPressed: () => setState(() {
+                          mode = Theme.of(context).brightness == Brightness.dark
+                              ? ThemeMode.light
+                              : ThemeMode.dark;
+                        }),
+                      ),
+                      if (account != null)
+                        IconButton(
+                          tooltip: 'Refresh',
+                          icon: const Icon(Icons.refresh),
+                          onPressed: () {
+                            if (selected != null && (wide || showingChat)) {
+                              unawaited(loadHistory(selected!));
+                            }
+                            unawaited(loadDirectory());
+                          },
                         ),
                     ],
-                    onSelected: openAccountSettings,
-                  ),
-                IconButton(
-                  tooltip: 'Switch theme',
-                  icon: const Icon(Icons.contrast),
-                  onPressed: () => setState(() {
-                    mode = Theme.of(context).brightness == Brightness.dark
-                        ? ThemeMode.light
-                        : ThemeMode.dark;
-                  }),
-                ),
-                if (account != null)
-                  IconButton(
-                    tooltip: 'Refresh',
-                    icon: const Icon(Icons.refresh),
-                    onPressed: () {
-                      if (selected != null && (wide || showingChat)) {
-                        unawaited(loadHistory(selected!));
-                      }
-                      unawaited(loadDirectory());
-                    },
-                  ),
-              ],
             ),
-            bottomNavigationBar: account != null && nativeCalls != null
+            bottomNavigationBar:
+                account != null &&
+                    account?['requiresGuidelines'] != true &&
+                    nativeCalls != null
                 ? NativeCallPanel(calls: nativeCalls!)
                 : null,
             body: account == null
                 ? signInView()
+                : account?['requiresGuidelines'] == true &&
+                      api is AccountOnboardingApi
+                ? NativeCommunityOnboarding(
+                    key: ValueKey(account?['id']),
+                    api: api as AccountOnboardingApi,
+                    username: label(account?['username']),
+                    canChooseUsername:
+                        account?['canChooseOnboardingUsername'] == true,
+                    onComplete: (profile) =>
+                        unawaited(activateAccount(profile)),
+                    onSignOut: () => unawaited(signOut()),
+                  )
                 : wide
                 ? Row(
                     children: [
@@ -1659,6 +1702,11 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                 onPressed: signingIn || browserAwaiting ? null : signIn,
                 child: Text(signingIn ? 'Signing in…' : 'Sign in'),
               ),
+              if (api is AccountOnboardingApi && !browserAwaiting)
+                TextButton(
+                  onPressed: signingIn ? null : openRegistration,
+                  child: const Text('Create account'),
+                ),
               if (browserAvailable && !browserAwaiting) ...[
                 if (defaultTargetPlatform == TargetPlatform.windows)
                   const Padding(

@@ -73,6 +73,34 @@ class FixtureApi implements MineCordApi {
   void close() {}
 }
 
+class _OnboardingFixtureApi extends FixtureApi implements AccountOnboardingApi {
+  final completed = Completer<MineCordRecord>();
+  int guidelineRequests = 0;
+  int directoryReads = 0;
+
+  @override
+  Future<MineCordRecord> registerAccount(
+    String username,
+    String password,
+  ) async {
+    expect((username, password), ('tester', 'test-password'));
+    return {'id': 'new_user', 'username': username, 'requiresGuidelines': true};
+  }
+
+  @override
+  Future<MineCordRecord> acceptCommunityGuidelines(String username) {
+    expect(username, 'tester');
+    guidelineRequests++;
+    return completed.future;
+  }
+
+  @override
+  Future<List<MineCordRecord>> fetchFriends() {
+    directoryReads++;
+    return super.fetchFriends();
+  }
+}
+
 class _SettingsFixtureApi extends FixtureApi implements MessagingPrivacyApi {
   @override
   Future<MessagingPrivacy> fetchMessagingPrivacy() async =>
@@ -96,6 +124,40 @@ Future<void> signIn(WidgetTester tester, FixtureApi api) async {
 }
 
 void main() {
+  testWidgets(
+    'signup opens native rules; online directory waits for confirmation',
+    (tester) async {
+      final api = _OnboardingFixtureApi();
+      await tester.pumpWidget(MineCordApp(api: api));
+      await tester.tap(find.text('Create account'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).at(0), 'tester');
+      await tester.enterText(find.byType(TextField).at(1), 'test-password');
+      await tester.tap(find.widgetWithText(FilledButton, 'Create account'));
+      await tester.pumpAndSettle();
+      expect(find.text('Welcome to MineCord'), findsOneWidget);
+      expect(api.directoryReads, 0);
+      expect(api.guidelineRequests, 0);
+      final agree = find.widgetWithText(FilledButton, 'Agree and continue');
+      expect(tester.widget<FilledButton>(agree).onPressed, isNull);
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pump();
+      await tester.tap(agree);
+      await tester.pumpAndSettle();
+      expect(api.guidelineRequests, 1);
+      expect(api.directoryReads, 0);
+      api.completed.complete({
+        'id': 'new_user',
+        'username': 'tester',
+        'requiresGuidelines': false,
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('Welcome to MineCord'), findsNothing);
+      expect(api.directoryReads, 1);
+      expect(find.text('Friend'), findsOneWidget);
+    },
+  );
+
   testWidgets(
     'opens native Windows desktop controls from Settings',
     (tester) async {

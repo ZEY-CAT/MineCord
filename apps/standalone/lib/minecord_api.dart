@@ -34,6 +34,11 @@ abstract interface class MineCordApi {
   void close();
 }
 
+abstract interface class AccountOnboardingApi {
+  Future<MineCordRecord> registerAccount(String username, String password);
+  Future<MineCordRecord> acceptCommunityGuidelines(String username);
+}
+
 abstract interface class AccountPasswordApi {
   Future<void> changePassword(String currentPassword, String newPassword);
 }
@@ -55,6 +60,7 @@ final class HttpMineCordApi
         MinecraftLinkApi,
         MessagingPrivacyApi,
         AccountPasswordApi,
+        AccountOnboardingApi,
         NativeCallTransport,
         NativeGroupCallTransport {
   HttpMineCordApi()
@@ -188,6 +194,7 @@ final class HttpMineCordApi
     String path, {
     MineCordRecord? body,
     bool acceptSession = false,
+    int sessionResponseStatus = HttpStatus.ok,
     bool optionalEndpoint = false,
   }) async {
     final uri = _origin.replace(path: path);
@@ -238,7 +245,7 @@ final class HttpMineCordApi
                   value['code'] == 'account_banned'))) {
         _expireSession(session, banned: value['code'] == 'account_banned');
       }
-      if (acceptSession && response.statusCode == HttpStatus.ok) {
+      if (acceptSession && response.statusCode == sessionResponseStatus) {
         final cookies = response.cookies.where(
           (cookie) =>
               cookie.name == 'mc_session' &&
@@ -395,6 +402,49 @@ final class HttpMineCordApi
       _fail(body, 'Could not save messaging privacy.');
     return MessagingPrivacy.fromJson(body);
   });
+
+  @override
+  Future<MineCordRecord> registerAccount(String username, String password) =>
+      _enqueue(() async {
+        if (_sessionCookie != null) {
+          throw const MineCordException('Sign out before creating an account.');
+        }
+        final (status, body) = await _request(
+          'POST',
+          '/api/auth/register',
+          body: {'username': username, 'password': password},
+          acceptSession: true,
+          sessionResponseStatus: HttpStatus.created,
+        );
+        if (status != HttpStatus.created)
+          _fail(body, 'Could not create your account.');
+        return _record(body['user']);
+      });
+
+  @override
+  Future<MineCordRecord> acceptCommunityGuidelines(String username) =>
+      _enqueue(() async {
+        if (_sessionCookie == null) throw _signedOut;
+        final (status, body) = await _request(
+          'POST',
+          '/api/onboarding/complete',
+          body: {'username': username, 'acceptedGuidelines': true},
+        );
+        if (status == HttpStatus.conflict &&
+            body['code'] == 'onboarding_complete') {
+          final (meStatus, me) = await _request('GET', '/api/auth/me');
+          if (meStatus == HttpStatus.ok) {
+            final existing = _record(me['user']);
+            if (existing['requiresGuidelines'] == false) return existing;
+          }
+        }
+        if (status != HttpStatus.ok)
+          _fail(body, 'Could not confirm the community rules.');
+        final profile = _record(body['user']);
+        if (profile['requiresGuidelines'] != false) throw _protocol;
+        _disconnect();
+        return profile;
+      });
 
   @override
   Future<void> changePassword(String currentPassword, String newPassword) =>
