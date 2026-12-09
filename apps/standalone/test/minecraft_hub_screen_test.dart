@@ -64,7 +64,58 @@ class TestSaveWorldApi extends TestHubApi implements MinecraftWorldSaveApi {
   }
 }
 
+class TestShareWorldApi extends TestHubApi implements MinecraftWorldShareApi {
+  final sent = <String>[];
+  @override
+  Future<List<MinecraftWorld>> fetchMinecraftWorlds() async => [
+    MinecraftWorld.parse({
+      ...records.first,
+      'id': 'gs-example-abcdef01',
+      'notes': 'personal notes',
+    })!,
+    ...await super.fetchMinecraftWorlds().then((items) => items.skip(1)),
+  ];
+
+  @override
+  Future<List<String>> fetchMinecraftShareFriends() async => ['fixture_friend'];
+
+  @override
+  Future<bool> shareMinecraftBookmark(
+    MinecraftWorld world,
+    String username,
+  ) async {
+    sent.add('${world.bookmarkId}:$username');
+    return false;
+  }
+}
+
 void main() {
+  testWidgets('shares only a selected Java bookmark with an accepted friend', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(660, 860);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final api = TestShareWorldApi();
+    await tester.pumpWidget(MaterialApp(home: MinecraftHubScreen(api: api)));
+    await tester.pumpAndSettle();
+    final button = find.text('Share with a friend');
+    expect(button, findsOneWidget);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('notes stay private'), findsOneWidget);
+    expect(find.text('personal notes'), findsNothing);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(api.sent, isEmpty);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Share with @fixture_friend'));
+    await tester.pumpAndSettle();
+    expect(api.sent, ['gs-example-abcdef01:fixture_friend']);
+    expect(find.text('World shared with @fixture_friend.'), findsOneWidget);
+  });
   testWidgets('saves a private Java world from the native screen', (
     tester,
   ) async {

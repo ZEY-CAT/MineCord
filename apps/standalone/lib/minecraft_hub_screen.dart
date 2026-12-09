@@ -27,6 +27,7 @@ class _MinecraftHubScreenState extends State<MinecraftHubScreen> {
   late Future<bool> _linkAvailable;
   bool _linking = false;
   bool _savingWorld = false;
+  bool _sharingWorld = false;
   _WorldFilter _worldFilter = _WorldFilter.all;
   static const _browser = MethodChannel('net.minecord/browser-auth');
 
@@ -72,6 +73,44 @@ class _MinecraftHubScreenState extends State<MinecraftHubScreen> {
       );
     } finally {
       if (mounted) setState(() => _savingWorld = false);
+    }
+  }
+
+  Future<void> _shareWorld(MinecraftWorld world) async {
+    final api = widget.api;
+    if (api is! MinecraftWorldShareApi ||
+        _sharingWorld ||
+        world.bookmarkId == null)
+      return;
+    final sharing = api as MinecraftWorldShareApi;
+    setState(() => _sharingWorld = true);
+    try {
+      final names = sharing.fetchMinecraftShareFriends();
+      final recipient = await showDialog<String>(
+        context: context,
+        builder: (_) => _ShareWorldDialog(world: world, names: names),
+      );
+      if (recipient == null || !mounted || !identical(api, widget.api)) return;
+      final existing = await sharing.shareMinecraftBookmark(world, recipient);
+      if (!mounted || !identical(api, widget.api)) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            existing
+                ? 'Already shared with @$recipient.'
+                : 'World shared with @$recipient.',
+          ),
+        ),
+      );
+    } on Exception {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Sharing wasn’t confirmed. You can safely try again.'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _sharingWorld = false);
     }
   }
 
@@ -242,6 +281,13 @@ class _MinecraftHubScreenState extends State<MinecraftHubScreen> {
                 ],
               ),
             Text(description),
+            if (widget.api is MinecraftWorldShareApi &&
+                world.bookmarkId != null)
+              TextButton.icon(
+                onPressed: _sharingWorld ? null : () => _shareWorld(world),
+                icon: const Icon(Icons.share_outlined),
+                label: const Text('Share with a friend'),
+              ),
           ],
         ),
         trailing: address == null
@@ -363,6 +409,65 @@ class _MinecraftHubScreenState extends State<MinecraftHubScreen> {
       ),
     ),
   );
+}
+
+class _ShareWorldDialog extends StatelessWidget {
+  const _ShareWorldDialog({required this.world, required this.names});
+
+  final MinecraftWorld world;
+  final Future<List<String>> names;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Share ${world.name}'),
+      scrollable: true,
+      content: SizedBox(
+        width: 360,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Only the server name, edition, address and port are sent. Your notes stay private.',
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 190,
+              child: FutureBuilder<List<String>>(
+                future: names,
+                builder: (_, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const LinearProgressIndicator();
+                  }
+                  if (snapshot.hasError)
+                    return const Text('Could not load accepted friends.');
+                  final friends = snapshot.data ?? const [];
+                  if (friends.isEmpty)
+                    return const Text('No accepted friends to share with.');
+                  return ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: friends.length,
+                    itemBuilder: (context, index) => TextButton(
+                      onPressed: () =>
+                          Navigator.of(context).pop(friends[index]),
+                      child: Text('Share with @${friends[index]}'),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+      ],
+    );
+  }
 }
 
 class _SaveMinecraftWorldDialog extends StatefulWidget {

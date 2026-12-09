@@ -50,6 +50,7 @@ final class MinecraftWorld {
     this.address,
     this.port,
     this.sharedBy,
+    this.bookmarkId,
   );
 
   final MinecraftEdition edition;
@@ -57,6 +58,7 @@ final class MinecraftWorld {
   final String? address;
   final int? port;
   final String? sharedBy;
+  final String? bookmarkId;
   bool get isShared => sharedBy != null;
 
   int? get bedrockPort =>
@@ -79,7 +81,7 @@ final class MinecraftWorld {
     // A shared Eaglercraft URL can contain query secrets or point anywhere.
     // The native client intentionally does not display, copy or open it.
     if (edition == MinecraftEdition.eaglercraft) {
-      return MinecraftWorld._(edition, name, null, null, sharedBy);
+      return MinecraftWorld._(edition, name, null, null, sharedBy, null);
     }
     final address = record['address'];
     final explicit = record['port'];
@@ -103,9 +105,16 @@ final class MinecraftWorld {
         host = _serverHost(split[0]);
       }
     }
+    final id = record['id'];
+    final bookmarkId =
+        source == null &&
+            id is String &&
+            RegExp(r'^gs-[a-z0-9]{1,20}-[a-f0-9]{8}$').hasMatch(id)
+        ? id
+        : null;
     return host == null
         ? null
-        : MinecraftWorld._(edition, name, host, port, sharedBy);
+        : MinecraftWorld._(edition, name, host, port, sharedBy, bookmarkId);
   }
 
   String? get javaDirectConnect {
@@ -181,6 +190,11 @@ final class MinecraftWorldDraft {
 
 abstract interface class MinecraftWorldSaveApi {
   Future<MinecraftWorld> saveMinecraftWorld(MinecraftWorldDraft draft);
+}
+
+abstract interface class MinecraftWorldShareApi {
+  Future<List<String>> fetchMinecraftShareFriends();
+  Future<bool> shareMinecraftBookmark(MinecraftWorld world, String username);
 }
 
 abstract interface class MinecraftLinkApi {

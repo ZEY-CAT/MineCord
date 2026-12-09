@@ -62,6 +62,7 @@ final class HttpMineCordApi
         MineCordApi,
         MinecraftHubApi,
         MinecraftWorldSaveApi,
+        MinecraftWorldShareApi,
         MinecraftLinkApi,
         MessagingPrivacyApi,
         AccountPasswordApi,
@@ -616,6 +617,53 @@ final class HttpMineCordApi
         );
       }
       return saved;
+    });
+  }
+
+  @override
+  Future<List<String>> fetchMinecraftShareFriends() => _enqueue(() async {
+    if (_sessionCookie == null) throw _signedOut;
+    final records = _directoryFriends(await _ready());
+    final names =
+        records
+            .where((row) => row['isFriend'] == true && row['isBot'] != true)
+            .map((row) => row['username'])
+            .whereType<String>()
+            .where(_validShareFriend.hasMatch)
+            .toSet()
+            .toList()
+          ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return List.unmodifiable(names);
+  });
+
+  static final _validShareFriend = RegExp(r'^[A-Za-z0-9_-]{3,24}$');
+
+  @override
+  Future<bool> shareMinecraftBookmark(MinecraftWorld world, String username) {
+    final session = _sessionCookie;
+    return _enqueue(() async {
+      if (session == null || !identical(_sessionCookie, session)) {
+        throw _signedOut;
+      }
+      final id = world.bookmarkId;
+      if (id == null || !_validShareFriend.hasMatch(username)) {
+        throw const MineCordException(
+          'Choose a saved world and an accepted friend.',
+        );
+      }
+      final (status, response) = await _request(
+        'POST',
+        '/api/games/servers/$id/share-bookmark',
+        body: {'username': username},
+        optionalEndpoint: true,
+      );
+      final existing = response['alreadyShared'];
+      if (response['shared'] != true ||
+          !((status == HttpStatus.ok && existing == true) ||
+              (status == HttpStatus.created && existing == false))) {
+        throw const MineCordException('Sharing was not confirmed.');
+      }
+      return existing == true;
     });
   }
 
