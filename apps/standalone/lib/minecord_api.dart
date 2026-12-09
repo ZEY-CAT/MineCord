@@ -34,6 +34,10 @@ abstract interface class MineCordApi {
   void close();
 }
 
+abstract interface class AccountPasswordApi {
+  Future<void> changePassword(String currentPassword, String newPassword);
+}
+
 final class MineCordException implements Exception {
   const MineCordException(this.message);
   final String message;
@@ -50,6 +54,7 @@ final class HttpMineCordApi
         MinecraftHubApi,
         MinecraftLinkApi,
         MessagingPrivacyApi,
+        AccountPasswordApi,
         NativeCallTransport,
         NativeGroupCallTransport {
   HttpMineCordApi()
@@ -390,6 +395,32 @@ final class HttpMineCordApi
       _fail(body, 'Could not save messaging privacy.');
     return MessagingPrivacy.fromJson(body);
   });
+
+  @override
+  Future<void> changePassword(String currentPassword, String newPassword) =>
+      _enqueue(() async {
+        if (_sessionCookie == null) throw _signedOut;
+        if (currentPassword.isEmpty ||
+            currentPassword.length > 200 ||
+            newPassword.length < 8 ||
+            newPassword.length > 200 ||
+            currentPassword == newPassword) {
+          throw const MineCordException(
+            'Enter a different password of 8–200 characters.',
+          );
+        }
+        final (status, result) = await _request(
+          'POST',
+          '/api/auth/password/change',
+          body: {
+            'currentPassword': currentPassword,
+            'newPassword': newPassword,
+          },
+        );
+        if (status != HttpStatus.ok || result['ok'] != true) {
+          _fail(result, 'MineCord could not confirm the password change.');
+        }
+      });
 
   GroupChat get groups => GroupChat(
     events: events,

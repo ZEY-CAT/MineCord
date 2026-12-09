@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'account_password_screen.dart';
 import 'android_message_alerts.dart';
 import 'android_updates.dart';
 import 'conversation_search.dart';
@@ -630,6 +631,17 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       unawaited(toggleWindowsGameSharing());
     } else if (section == 'message-alerts') {
       unawaited(toggleMessageAlerts());
+    } else if (section == 'password' && api is AccountPasswordApi) {
+      unawaited(
+        navigator.currentState?.push<void>(
+          MaterialPageRoute(
+            builder: (_) => AccountPasswordScreen(
+              key: accountKey,
+              api: api as AccountPasswordApi,
+            ),
+          ),
+        ),
+      );
     } else if (section == 'privacy' && api is MessagingPrivacyApi) {
       unawaited(
         navigator.currentState?.push<void>(
@@ -1514,6 +1526,11 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                         value: 'privacy',
                         child: Text('Messaging privacy'),
                       ),
+                      if (api is AccountPasswordApi)
+                        const PopupMenuItem(
+                          value: 'password',
+                          child: Text('Change password'),
+                        ),
                       if (api is MinecraftHubApi)
                         const PopupMenuItem(
                           value: 'minecraft',

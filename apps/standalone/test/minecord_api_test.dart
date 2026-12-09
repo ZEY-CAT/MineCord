@@ -125,6 +125,15 @@ void main() {
           await response.close();
         } else if (path == '/api/auth/me') {
           await _json(response, {'user': _me});
+        } else if (path == '/api/auth/password/change') {
+          expect(request.method, 'POST');
+          expect(request.headers.value('origin'), origin.origin);
+          final data = jsonDecode(await utf8.decoder.bind(request).join());
+          expect(data, {
+            'currentPassword': 'fixture-password',
+            'newPassword': 'replacement-only',
+          });
+          await _json(response, {'ok': true});
         } else if (path == '/api/direct-messages/privacy') {
           expect(request.headers.value('origin'), origin.origin);
           if (request.method == 'POST') {
@@ -542,6 +551,17 @@ void main() {
       expect(await client.session(), _me);
     },
   );
+
+  test('native password change uses the authenticated account route', () async {
+    final account = api as AccountPasswordApi;
+    await expectLater(
+      account.changePassword('fixture-password', 'replacement-only'),
+      throwsA(isA<MineCordException>()),
+    );
+    await api.login('tester', 'fixture-password');
+    await account.changePassword('fixture-password', 'replacement-only');
+    expect(await api.session(), _me);
+  });
 
   test(
     'credentialed HTTP and WebSocket requests do not follow redirects',
