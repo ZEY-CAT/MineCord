@@ -86,6 +86,18 @@ final class MineCordBrowserAuthBridge: NSObject, FlutterPlugin {
   }
 
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    if call.method == "supportsMinecraftLink" {
+      result(true)
+      return
+    }
+    if call.method == "openMinecraftLink" {
+      guard let raw = call.arguments as? String, let url = Self.minecraftLink(raw) else {
+        result(false)
+        return
+      }
+      result(NSWorkspace.shared.open(url))
+      return
+    }
     if call.method == "openWebApp" {
       result(NSWorkspace.shared.open(URL(string: "https://minecord-8vg2.onrender.com/app")!))
       return
@@ -107,6 +119,18 @@ final class MineCordBrowserAuthBridge: NSObject, FlutterPlugin {
       if forwardReturn(url) { handled = true }
     }
     return handled
+  }
+
+  // Open only server-issued, single-use link tickets on the existing origin.
+  // Never log the ticket or use a generic external-URL launcher.
+  private static func minecraftLink(_ raw: String) -> URL? {
+    let prefix = "https://minecord-8vg2.onrender.com/auth/minecraft/native-link?ticket="
+    guard raw.utf8.count == prefix.utf8.count + 43, raw.hasPrefix(prefix),
+          raw.utf8.dropFirst(prefix.utf8.count).allSatisfy({
+            (65...90).contains($0) || (97...122).contains($0) ||
+              (48...57).contains($0) || $0 == 45 || $0 == 95
+          }) else { return nil }
+    return URL(string: raw)
   }
 
   private static let returnScheme = "com.onrender.minecord-8vg2"
