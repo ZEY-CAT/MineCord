@@ -52,12 +52,13 @@ independent of the signed-in companion, with click-through, local dragging,
 and no startup or account sync. See the tray and pet checks before offering
 it as a tested Windows feature.
 
-The standalone browser sign-in module validates a short-lived return and
-exchanges it through the existing backend contract in isolation. Installed
-browser sign-in is not enabled yet: platform callback handling must coexist
-with or replace the older MineCord client's URL handler, and use the existing
-session-cookie transport. Do not register an experimental handler on an
-everyday Windows profile.
+Windows browser sign-in uses the installed browser, never a WebView. Once the
+server advertises support, pick a provider on the extracted app’s sign-in
+screen. This opt-in registers only the preview’s current-user return protocol;
+it never replaces an existing handler. There is no PowerShell setup for normal
+sign-in. If Windows refuses the registration, keep its protections enabled
+and use the web app or password sign-in. Installed Windows verification is
+still required.
 
 ## Android DM alerts
 

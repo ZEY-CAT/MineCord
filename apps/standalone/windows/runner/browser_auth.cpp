@@ -3,6 +3,7 @@
 #include <flutter/method_result_functions.h>
 #include <flutter/standard_method_codec.h>
 #include <shellapi.h>
+#include <shlobj.h>
 #include <shlwapi.h>
 
 #include <array>
@@ -88,6 +89,57 @@ bool IsRegisteredForThisExecutable() {
          _wcsicmp(command.data(), expected.c_str()) == 0;
 }
 
+// Only called after the user picks a sign-in provider. Never replace a
+// handler owned by another build, app, or administrator.
+bool EnableForThisExecutable() {
+  if (IsRegisteredForThisExecutable()) return true;
+  const auto executable = ExecutablePath(GetCurrentProcessId());
+  if (executable.empty() ||
+      executable.find_first_of(L"%\"") != std::wstring::npos) return false;
+  for (wchar_t ch : executable) {
+    if (ch < 32) return false;
+  }
+
+  wchar_t existing[32768]{};
+  DWORD count = _countof(existing);
+  if (AssocQueryStringW(kProtocolAssociation, ASSOCSTR_COMMAND, kProtocol,
+                       L"open", existing, &count) == S_OK) return false;
+
+  HKEY protocol = nullptr;
+  DWORD disposition = 0;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, kProtocolKey, 0, nullptr, 0,
+                     KEY_SET_VALUE | KEY_CREATE_SUB_KEY, nullptr, &protocol,
+                     &disposition) != ERROR_SUCCESS) return false;
+  if (disposition != REG_CREATED_NEW_KEY) {
+    RegCloseKey(protocol);
+    return false;
+  }
+  const auto write = [](HKEY key, const wchar_t* name,
+                        const std::wstring& value) {
+    return RegSetValueExW(
+        key, name, 0, REG_SZ, reinterpret_cast<const BYTE*>(value.c_str()),
+        static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t))) ==
+        ERROR_SUCCESS;
+  };
+  const auto command = L"\"" + executable + L"\" --browser-auth-return \"%1\"";
+  HKEY open = nullptr;
+  const bool written =
+      write(protocol, nullptr, L"URL:MineCord Preview browser sign-in") &&
+      write(protocol, L"MineCordStandalonePreview", L"browser-sign-in-v1") &&
+      RegCreateKeyExW(protocol, L"shell\\open\\command", 0, nullptr, 0,
+                      KEY_SET_VALUE, nullptr, &open, nullptr) == ERROR_SUCCESS &&
+      write(open, nullptr, command) &&
+      write(protocol, L"URL Protocol", L"");
+  if (open) RegCloseKey(open);
+  RegCloseKey(protocol);
+  SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+  if (written && IsRegisteredForThisExecutable()) return true;
+  // We only enter this path for the key created by this invocation.
+  RegDeleteTreeW(HKEY_CURRENT_USER, kProtocolKey);
+  SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
+  return false;
+}
+
 bool ForwardActivation(std::string_view url) {
   if (!IsBrowserReturn(url) || !IsRegisteredForThisExecutable()) return false;
   const HWND destination =
@@ -126,6 +178,8 @@ BrowserAuth::BrowserAuth(flutter::BinaryMessenger* messenger, HWND owner)
       [this](const auto& call, std::unique_ptr<flutter::MethodResult<Value>> result) {
         if (call.method_name() == "isReady") {
           result->Success(Value(IsRegisteredForThisExecutable()));
+        } else if (call.method_name() == "enableForSignIn") {
+          result->Success(Value(EnableForThisExecutable()));
         } else if (call.method_name() == "openWebApp") {
           const auto opened = reinterpret_cast<INT_PTR>(ShellExecuteW(
               owner_, L"open", L"https://minecord-8vg2.onrender.com/app",

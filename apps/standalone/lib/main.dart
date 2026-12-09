@@ -182,26 +182,13 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
         }
         return false;
       });
-      unawaited(checkBrowserSupport(client, platform));
+      unawaited(checkBrowserSupport(client));
     }
     inbox = NativeInboxController(loadMissedCalls: client.fetchMissedCalls);
     events = client.events.listen(onMineCordEvent);
   }
 
-  Future<void> checkBrowserSupport(
-    HttpMineCordApi client,
-    TargetPlatform platform,
-  ) async {
-    if (platform == TargetPlatform.windows) {
-      try {
-        final installed = await browserChannel.invokeMethod<bool>('isReady');
-        if (installed != true) return;
-      } on MissingPluginException {
-        return;
-      } on PlatformException {
-        return;
-      }
-    }
+  Future<void> checkBrowserSupport(HttpMineCordApi client) async {
     final supported = await client.supportsBrowserSignIn();
     if (mounted) setState(() => browserAvailable = supported);
   }
@@ -883,6 +870,17 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     ),
   ];
 
+  Future<bool> enableWindowsBrowserSignIn() async {
+    if (defaultTargetPlatform != TargetPlatform.windows) return true;
+    try {
+      return await browserChannel.invokeMethod<bool>('enableForSignIn') == true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
   Future<void> startBrowserSignIn(
     NativeOAuthProvider provider, {
     bool open = true,
@@ -903,6 +901,16 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
           : 'Preparing your browser sign-in link…';
     });
     try {
+      final ready = await enableWindowsBrowserSignIn();
+      if (!mounted || !browserAwaiting || attempt != browserAttempt) return;
+      if (!ready) {
+        setState(() {
+          browserAwaiting = false;
+          status =
+              'Windows could not enable browser sign-in for this copy. Use password sign-in or MineCord in your browser.';
+        });
+        return;
+      }
       final url = await flow.begin(provider, open: open);
       if (!mounted ||
           !browserAwaiting ||
@@ -1605,17 +1613,23 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                 onPressed: signingIn || browserAwaiting ? null : signIn,
                 child: Text(signingIn ? 'Signing in…' : 'Sign in'),
               ),
-              if (browserAvailable && !browserAwaiting)
-                PopupMenuButton<NativeOAuthProvider>(
-                  enabled: !signingIn,
-                  tooltip: 'Sign in from browser',
-                  onSelected: startBrowserSignIn,
-                  child: const Padding(
-                    padding: EdgeInsets.all(12),
-                    child: Center(child: Text('Sign in from browser')),
+              if (browserAvailable && !browserAwaiting) ...[
+                if (defaultTargetPlatform == TargetPlatform.windows)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      'Your browser opens to sign in, then Windows returns you to this preview.',
+                      textAlign: TextAlign.center,
+                    ),
                   ),
-                  itemBuilder: (_) => browserProviders,
-                ),
+                for (final provider in browserProviders)
+                  OutlinedButton(
+                    onPressed: signingIn
+                        ? null
+                        : () => unawaited(startBrowserSignIn(provider.value!)),
+                    child: provider.child,
+                  ),
+              ],
               if (browserAvailable && !browserAwaiting)
                 PopupMenuButton<NativeOAuthProvider>(
                   enabled: !signingIn,

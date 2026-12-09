@@ -1,19 +1,15 @@
 # Optional Windows preview browser sign-in
 
-No install, startup, or build action changes your Windows protocol associations.
-To opt in, extract the full preview ZIP into a folder you control. Open
-PowerShell in that folder and run:
+Extract the entire preview ZIP, then open `minecord_standalone.exe`.
+When the server supports preview sign-in, choose **Continue with Google**,
+**Continue with Microsoft**, or another provider on the sign-in screen.
+Keep the app open and click **Open MineCord** on the browser return page.
 
-```powershell
-.\Set-MineCordBrowserSignIn.ps1 -Enable
-```
-
-Open or restart **MineCord Preview** to see the browser sign-in choices when
-the MineCord server supports them. Keep the preview running while signing in,
-choose your provider, and click **Open MineCord** on the browser return page.
-A return with no running preview or no active sign-in does not create a new
-session. The preview never replaces the older MineCord client's `minecord:`
-association.
+No PowerShell setup is needed to sign in. The first provider choice registers
+a Windows return link for this user and this extracted copy only. Opening the
+app itself makes no registry changes. The preview won't replace an existing
+handler or touch the older MineCord app's `minecord:` association.
+Late callbacks with no pending sign-in do not create sessions.
 
 To opt out, run this from the same folder before moving or deleting it:
 
@@ -21,6 +17,7 @@ To opt out, run this from the same folder before moving or deleting it:
 .\Set-MineCordBrowserSignIn.ps1 -Disable
 ```
 
-Both commands affect only the current Windows user. If Windows policy blocks
-script execution or chooses a different protocol handler, leave its settings
-intact and use password sign-in. This is not a production installer or updater.
+The cleanup command only affects the current Windows user. If Windows blocks
+registration or an existing handler owns the return link, keep Windows
+protections enabled and use the web app or password sign-in. This is not a
+production installer or updater.
