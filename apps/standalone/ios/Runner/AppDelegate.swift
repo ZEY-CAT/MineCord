@@ -1,5 +1,6 @@
 import Flutter
 import UIKit
+import UserNotifications
 
 @main
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
@@ -17,6 +18,9 @@ import UIKit
     }
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "MineCordIosTestUpdateBridge") {
       MineCordIosTestUpdateBridge.register(with: registrar)
+    }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "MineCordLocalAlertBridge") {
+      MineCordLocalAlertBridge.register(with: registrar)
     }
   }
 }
@@ -128,6 +132,126 @@ final class MineCordIosTestUpdateBridge: NSObject, FlutterPlugin {
       UIApplication.shared.open(url, options: [:]) { _ in result(nil) }
     default:
       result(FlutterMethodNotImplemented)
+    }
+  }
+}
+
+// This is a generic local notification. It cannot receive DMs or keep the app
+// alive, and it does not use a push registration, device token or profile data.
+final class MineCordLocalAlertBridge: NSObject, FlutterPlugin {
+  private static let requestPrefix = "net.minecord.alert."
+  private let center = UNUserNotificationCenter.current()
+  private var userEnabled = false
+  private var generation = 0
+  private var currentID: String?
+
+  static func register(with registrar: FlutterPluginRegistrar) {
+    let channel = FlutterMethodChannel(
+      name: "net.minecord/alerts", binaryMessenger: registrar.messenger()
+    )
+    let bridge = MineCordLocalAlertBridge()
+    registrar.addMethodCallDelegate(bridge, channel: channel)
+    NotificationCenter.default.addObserver(
+      bridge, selector: #selector(clearOnActivation(_:)), name: UIApplication.didBecomeActiveNotification, object: nil
+    )
+    bridge.clearOrphans()
+  }
+
+  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    // Neither a message body nor account identifiers may cross this bridge.
+    guard call.arguments == nil else {
+      result(false)
+      return
+    }
+    switch call.method {
+    case "enable":
+      center.requestAuthorization(options: [.alert]) { granted, error in
+        DispatchQueue.main.async {
+          self.userEnabled = granted && error == nil
+          result(self.userEnabled)
+        }
+      }
+    case "show":
+      show(result)
+    case "clear":
+      clear()
+      result(true)
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  private var mayAlert: Bool {
+    UIApplication.shared.applicationState == .background
+  }
+
+  private func show(_ result: @escaping FlutterResult) {
+    guard userEnabled, mayAlert else { result(false); return }
+    generation += 1
+    let requestGeneration = generation
+    center.getNotificationSettings { settings in
+      // Permissions can change in Settings after enabling alerts in MineCord.
+      let allowed = settings.authorizationStatus == .authorized ||
+        settings.authorizationStatus == .provisional
+      DispatchQueue.main.async {
+        guard self.generation == requestGeneration, self.userEnabled,
+              self.mayAlert, allowed else {
+          result(false)
+          return
+        }
+        if let previous = self.currentID { self.remove(previous) }
+        let id = Self.requestPrefix + UUID().uuidString
+        self.currentID = id
+
+        let content = UNMutableNotificationContent()
+        content.title = "MineCord"
+        content.body = "You have a new message."
+        self.center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { error in
+          DispatchQueue.main.async {
+            guard self.currentID == id, self.mayAlert, error == nil else {
+              self.remove(id)
+              if self.currentID == id { self.currentID = nil }
+              result(false)
+              return
+            }
+            result(true)
+          }
+        }
+      }
+    }
+  }
+
+  @objc private func clearOnActivation(_ notification: Notification) {
+    clear()
+  }
+
+  private func clear() {
+    generation += 1
+    if let id = currentID { remove(id) }
+    currentID = nil
+  }
+
+  private func remove(_ id: String) {
+    center.removePendingNotificationRequests(withIdentifiers: [id])
+    center.removeDeliveredNotifications(withIdentifiers: [id])
+  }
+
+  private func clearOrphans() {
+    // A prior process may have exited without clearing its generic alert. Do
+    // not touch unrelated notifications or this process's current request.
+    center.getPendingNotificationRequests { requests in
+      self.removeOrphans(requests.map { $0.identifier })
+    }
+    center.getDeliveredNotifications { notifications in
+      self.removeOrphans(notifications.map { $0.request.identifier })
+    }
+  }
+
+  private func removeOrphans(_ identifiers: [String]) {
+    DispatchQueue.main.async {
+      for id in identifiers where id.hasPrefix(Self.requestPrefix) && id != self.currentID {
+        self.remove(id)
+      }
     }
   }
 }

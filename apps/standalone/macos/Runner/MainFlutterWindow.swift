@@ -12,6 +12,9 @@ class MainFlutterWindow: NSWindow {
     MineCordBrowserAuthBridge.register(
       with: flutterViewController.registrar(forPlugin: "MineCordBrowserAuthBridge")
     )
+    MineCordLocalAlertBridge.register(
+      with: flutterViewController.registrar(forPlugin: "MineCordLocalAlertBridge")
+    )
 
     if #available(macOS 14.0, *) {
       CallDisplayBridge.register(
