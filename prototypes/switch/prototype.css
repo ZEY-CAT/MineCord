@@ -42,3 +42,17 @@ button:focus { outline: 3px solid #b8f8a5; outline-offset: 3px; }
   body { padding: 5vh 5vw; }
   button { min-height: 64px; }
 }
+
+.preview-settings { margin-block-start: 16px; }
+.preview-settings select { font: inherit; margin-inline-start: .5em; max-width: 100%; }
+.preview-settings p { color: #bacabd; font-size: .85em; margin: .45em 0 0; }
+:root[data-display-mode="handheld"] body { max-width: 724px; padding: 16px; }
+:root[data-display-mode="handheld"] main { grid-template-columns: 1fr; }
+:root[data-display-mode="handheld"] nav { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+:root[data-display-mode="handheld"] nav button { text-align: center; padding-inline: 4px; }
+:root[data-display-mode="tv"] { font-size: 23px; }
+:root[data-display-mode="tv"] body { padding: 5vh 5vw; }
+:root[data-display-mode="tv"] main { grid-template-columns: minmax(104px, 1fr) minmax(0, 3fr); }
+:root[data-display-mode="tv"] nav { grid-template-columns: 1fr; }
+:root[data-display-mode="tv"] nav button { text-align: start; overflow-wrap: anywhere; }
+:root[data-display-mode="tv"] button { min-height: 64px; }

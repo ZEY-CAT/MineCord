@@ -9,7 +9,16 @@
   <script src="prototype.js" defer></script>
 </head>
 <body>
-  <header><img src="../../public/icons/minecord-icon.svg" alt="" width="48" height="48"><h1>MineCord</h1><span>Controller prototype</span></header>
+  <header><img src="../../public/icons/minecord-icon.svg" alt="" width="48" height="48"><h1>MineCord</h1><span>Switch family layout preview · browser only</span></header>
+  <aside class="preview-settings" aria-label="Browser preview settings">
+    <label for="display-mode">Preview layout</label>
+    <select id="display-mode" aria-describedby="display-mode-note">
+      <option value="automatic">Follow browser size</option>
+      <option value="handheld">Switch-family handheld</option>
+      <option value="tv">Switch-family TV</option>
+    </select>
+    <p id="display-mode-note">Layout rehearsal only; no Nintendo hardware is detected or connected.</p>
+  </aside>
   <main>
     <nav aria-label="Prototype screens">
       <button data-screen="Friends" aria-current="page">Friends</button>

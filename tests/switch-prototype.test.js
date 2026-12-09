@@ -15,7 +15,7 @@ function fixture({ compact = false } = {}) {
   let time = 0;
   let pads = [];
   let focused = true;
-  const document = { activeElement: null, hidden: false, hasFocus: () => focused };
+  const document = { activeElement: null, hidden: false, documentElement: { dataset: {} }, hasFocus: () => focused };
   const dispatch = (target, type, event = {}) => events.get(target)?.get(type)?.(event);
   const record = target => (type, callback) => {
     if (!events.has(target)) events.set(target, new Map());
@@ -43,7 +43,10 @@ function fixture({ compact = false } = {}) {
   const detail = node();
   const title = node();
   const status = node();
-  const selectors = { '#items': items, '#detail': detail, '#screen-title': title, '#controller-status': status };
+  const mode = node();
+  mode.value = 'automatic';
+  mode.addEventListener = record('layout');
+  const selectors = { '#display-mode': mode, '#items': items, '#detail': detail, '#screen-title': title, '#controller-status': status };
   document.querySelectorAll = selector => selector === '[data-screen]' ? tabs : [];
   document.querySelector = selector => selectors[selector];
   document.createElement = () => node();
@@ -57,7 +60,8 @@ function fixture({ compact = false } = {}) {
     cancelAnimationFrame(id) { frames.delete(id); }
   });
   return {
-    document, tabs, items, detail, status, media,
+    document, tabs, items, detail, status, media, mode,
+    layout(value) { mode.value = value; dispatch('layout', 'change'); },
     get reads() { return calls; },
     get queuedFrames() { return frames.size; },
     setPads(value) { pads = value; },
@@ -241,4 +245,28 @@ test('holding select with direction or back cannot activate after the other cont
   assert.equal(f.document.activeElement, f.items.firstElementChild);
   f.frame(1000);
   assert.equal(f.detail.textContent, '');
+});
+
+test('handheld and TV preview presets change focus axes without replacing the focused element', () => {
+  const view = fixture({ compact: false });
+  view.tabs[0].focus();
+  view.layout('handheld');
+  assert.equal(view.document.documentElement.dataset.displayMode, 'handheld');
+  assert.equal(view.document.activeElement, view.tabs[0]);
+  view.key('ArrowRight');
+  assert.equal(view.document.activeElement, view.tabs[1]);
+  view.key('ArrowDown');
+  assert.equal(view.document.activeElement, view.items.firstElementChild);
+  view.layout('tv');
+  assert.equal(view.document.activeElement, view.items.firstElementChild);
+  view.key('ArrowLeft');
+  assert.equal(view.document.activeElement, view.tabs[1]);
+  view.key('ArrowDown');
+  assert.equal(view.document.activeElement, view.tabs[2]);
+  view.layout('unknown');
+  assert.equal(view.document.documentElement.dataset.displayMode, 'automatic');
+  view.media.matches = true;
+  view.key('ArrowLeft');
+  assert.equal(view.document.activeElement, view.tabs[1]);
+  assert.equal(view.key('ArrowUp', { target: view.mode }), false);
 });

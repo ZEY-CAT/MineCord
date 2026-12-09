@@ -32,6 +32,18 @@ let primaryHeld = false;
 let secondaryHeld = false;
 let waitForNeutral = true;
 const horizontalTabs = window.matchMedia('(max-width: 480px)');
+const displayMode = document.querySelector('#display-mode');
+const displayModes = new Set(['automatic', 'handheld', 'tv']);
+let layout = 'automatic';
+
+if (displayMode) displayMode.addEventListener('change', () => {
+  layout = displayModes.has(displayMode.value) ? displayMode.value : 'automatic';
+  document.documentElement.dataset.displayMode = layout;
+});
+
+function usesHorizontalTabs() {
+  return layout === 'handheld' || (layout === 'automatic' && horizontalTabs.matches);
+}
 let activeController = null;
 let lastFocus = null;
 let frame = null;
@@ -68,7 +80,7 @@ function move(input) {
     return;
   }
   if (input === 'select') return focused.click();
-  const compact = horizontalTabs.matches;
+  const compact = usesHorizontalTabs();
   if (input === 'back' || (inItems && (compact ? input === 'up' && focused === items.firstElementChild : input === 'left'))) {
     activeTab.focus();
     return;
@@ -87,6 +99,8 @@ document.addEventListener('focusin', event => {
   if (isNavigationButton(event.target)) lastFocus = event.target;
 });
 document.addEventListener('keydown', event => {
+  // Do not swallow the native arrow keys in the browser preview's select.
+  if (event.target === displayMode && displayMode) return;
   if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey ||
       !Object.prototype.hasOwnProperty.call(keys, event.key)) return;
   const input = keys[event.key];
