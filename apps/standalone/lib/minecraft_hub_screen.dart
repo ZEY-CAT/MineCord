@@ -26,6 +26,7 @@ class _MinecraftHubScreenState extends State<MinecraftHubScreen> {
   late Future<List<MinecraftLinkedAccount>> _accounts;
   late Future<bool> _linkAvailable;
   bool _linking = false;
+  bool _savingWorld = false;
   _WorldFilter _worldFilter = _WorldFilter.all;
   static const _browser = MethodChannel('net.minecord/browser-auth');
 
@@ -39,6 +40,39 @@ class _MinecraftHubScreenState extends State<MinecraftHubScreen> {
     _worlds = widget.api.fetchMinecraftWorlds();
     _accounts = widget.api.fetchMinecraftAccounts();
     _linkAvailable = _supportsLink();
+  }
+
+  Future<void> _saveWorld() async {
+    final api = widget.api;
+    if (_savingWorld || api is! MinecraftWorldSaveApi) return;
+    setState(() => _savingWorld = true);
+    try {
+      final draft = await showDialog<MinecraftWorldDraft>(
+        context: context,
+        builder: (_) => const _SaveMinecraftWorldDialog(),
+      );
+      if (draft == null || !mounted || !identical(api, widget.api)) return;
+      await (api as MinecraftWorldSaveApi).saveMinecraftWorld(draft);
+      if (!mounted || !identical(api, widget.api)) return;
+      setState(() {
+        _worldFilter = _WorldFilter.saved;
+        _worlds = api.fetchMinecraftWorlds();
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('World saved to your account.')),
+      );
+    } on Exception {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Save wasn’t confirmed. Refresh worlds before retrying.',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _savingWorld = false);
+    }
   }
 
   Future<bool> _supportsLink() async {
@@ -314,10 +348,123 @@ class _MinecraftHubScreenState extends State<MinecraftHubScreen> {
             const Text(
               'Saved and shared server entries. A listing does not tell you if the world is online.',
             ),
+            if (widget.api is MinecraftWorldSaveApi)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton.icon(
+                  onPressed: _savingWorld ? null : _saveWorld,
+                  icon: const Icon(Icons.add),
+                  label: Text(_savingWorld ? 'Saving world…' : 'Save a world'),
+                ),
+              ),
             _worldDirectory(),
           ],
         ),
       ),
     ),
+  );
+}
+
+class _SaveMinecraftWorldDialog extends StatefulWidget {
+  const _SaveMinecraftWorldDialog();
+
+  @override
+  State<_SaveMinecraftWorldDialog> createState() =>
+      _SaveMinecraftWorldDialogState();
+}
+
+class _SaveMinecraftWorldDialogState extends State<_SaveMinecraftWorldDialog> {
+  final _name = TextEditingController();
+  final _address = TextEditingController();
+  final _port = TextEditingController();
+  var _edition = MinecraftEdition.java;
+  bool _invalid = false;
+
+  void _submit() {
+    final draft = MinecraftWorldDraft.parse(
+      _edition,
+      _name.text,
+      _address.text,
+      _port.text,
+    );
+    if (draft == null) {
+      setState(() => _invalid = true);
+      return;
+    }
+    Navigator.of(context).pop(draft);
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _address.dispose();
+    _port.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Save a Minecraft world'),
+    scrollable: true,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('Only you can see this saved entry until you share it.'),
+        DropdownButtonFormField<MinecraftEdition>(
+          initialValue: _edition,
+          decoration: const InputDecoration(labelText: 'Edition'),
+          items: [
+            for (final edition in [
+              MinecraftEdition.java,
+              MinecraftEdition.bedrock,
+            ])
+              DropdownMenuItem(value: edition, child: Text(edition.label)),
+          ],
+          onChanged: (value) => setState(() => _edition = value ?? _edition),
+        ),
+        TextField(
+          controller: _name,
+          maxLength: 64,
+          textInputAction: TextInputAction.next,
+          decoration: const InputDecoration(labelText: 'World name'),
+        ),
+        TextField(
+          controller: _address,
+          maxLength: 253,
+          keyboardType: TextInputType.url,
+          textInputAction: TextInputAction.next,
+          decoration: const InputDecoration(
+            labelText: 'Server host',
+            hintText: 'play.example.com',
+          ),
+        ),
+        TextField(
+          controller: _port,
+          maxLength: 5,
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(
+            labelText: 'Port (optional)',
+            hintText: _edition == MinecraftEdition.java ? '25565' : '19132',
+          ),
+          onSubmitted: (_) => _submit(),
+        ),
+        if (_invalid)
+          Semantics(
+            liveRegion: true,
+            child: const Text(
+              'Enter a world name and a hostname or IPv4 address. '
+              'Put the port in its own box (1–65535).',
+            ),
+          ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text('Cancel'),
+      ),
+      FilledButton(onPressed: _submit, child: const Text('Save world')),
+    ],
   );
 }

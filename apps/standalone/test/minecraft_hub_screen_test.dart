@@ -43,7 +43,53 @@ class TestLinkApi extends TestHubApi implements MinecraftLinkApi {
   }
 }
 
+class TestSaveWorldApi extends TestHubApi implements MinecraftWorldSaveApi {
+  final saved = <MinecraftWorld>[];
+  @override
+  Future<List<MinecraftWorld>> fetchMinecraftWorlds() async => [
+    ...await super.fetchMinecraftWorlds(),
+    ...saved,
+  ];
+
+  @override
+  Future<MinecraftWorld> saveMinecraftWorld(MinecraftWorldDraft draft) async {
+    final world = MinecraftWorld.parse({
+      'edition': draft.edition.name,
+      'name': draft.name,
+      'address': draft.host,
+      'port': draft.port,
+    })!;
+    saved.add(world);
+    return world;
+  }
+}
+
 void main() {
+  testWidgets('saves a private Java world from the native screen', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(660, 860);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final api = TestSaveWorldApi();
+    await tester.pumpWidget(MaterialApp(home: MinecraftHubScreen(api: api)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save a world'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save world'));
+    await tester.pumpAndSettle();
+    expect(api.saved, isEmpty);
+    await tester.enterText(find.byType(TextField).at(0), 'MineCord test');
+    await tester.enterText(find.byType(TextField).at(1), 'play.example.com');
+    await tester.enterText(find.byType(TextField).at(2), '25566');
+    await tester.tap(find.text('Save world'));
+    await tester.pumpAndSettle();
+    expect(api.saved.single.javaDirectConnect, 'play.example.com:25566');
+    expect(find.text('World saved to your account.'), findsOneWidget);
+    expect(find.text('MineCord test'), findsOneWidget);
+    expect(api.requests, 2);
+  });
   testWidgets(
     'filters shared copies without a fetch and copies the Bedrock port',
     (tester) async {

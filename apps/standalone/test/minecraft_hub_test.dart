@@ -33,6 +33,26 @@ const accounts = [
 ];
 
 void main() {
+  test('validates private bookmarks without accepting URLs or Eaglercraft', () {
+    MinecraftWorldDraft? parse(String host, String port) =>
+        MinecraftWorldDraft.parse(MinecraftEdition.bedrock, 'Test', host, port);
+    expect(parse('bedrock.example', '')?.port, isNull);
+    expect(parse('bedrock.example', '19133')?.port, 19133);
+    expect(parse('https://bedrock.example', '19133'), isNull);
+    expect(parse('play.example:1234', ''), isNull);
+    expect(parse('play.example', '65536'), isNull);
+    expect(parse('play.example', '0'), isNull);
+    expect(
+      MinecraftWorldDraft.parse(
+        MinecraftEdition.eaglercraft,
+        'Test',
+        'example.com',
+        '',
+      ),
+      isNull,
+    );
+  });
+
   test('normalizes hosts and separates edition-specific join information', () {
     final worlds = records.map(MinecraftWorld.parse).toList();
     expect(worlds[0]?.javaDirectConnect, 'play.example:25565');
@@ -81,6 +101,7 @@ void main() {
       const cookie = 'test_only_000000000000000000000000000000000';
       final requests = <String>[];
       var supported = true;
+      var confirmed = true;
       server.listen((request) async {
         final response = request.response;
         requests.add('${request.method} ${request.uri.path}');
@@ -100,7 +121,25 @@ void main() {
           );
         } else {
           expect(request.cookies.single.value, cookie);
-          if (request.uri.path == '/api/games/accounts') {
+          if (request.method == 'POST' &&
+              request.uri.path == '/api/games/servers') {
+            final payload = jsonDecode(await utf8.decoder.bind(request).join());
+            expect(payload, {
+              'edition': 'java',
+              'name': 'Private bookmark',
+              'address': 'play.example',
+              'port': 25566,
+            });
+            response.statusCode = 201;
+            response.write(
+              jsonEncode({
+                'server': {
+                  ...payload as Map<String, dynamic>,
+                  if (!confirmed) 'name': 'Unexpected',
+                },
+              }),
+            );
+          } else if (request.uri.path == '/api/games/accounts') {
             response.write(jsonEncode({'accounts': accounts}));
           } else if (supported) {
             response.write(jsonEncode({'worlds': records}));
@@ -119,6 +158,18 @@ void main() {
       await api.login('test', 'fixture');
       expect(await api.fetchMinecraftWorlds(), hasLength(3));
       expect((await api.fetchMinecraftAccounts()).first.verified, isTrue);
+      final draft = MinecraftWorldDraft.parse(
+        MinecraftEdition.java,
+        'Private bookmark',
+        'play.example',
+        '25566',
+      )!;
+      expect((await api.saveMinecraftWorld(draft)).name, 'Private bookmark');
+      confirmed = false;
+      await expectLater(
+        api.saveMinecraftWorld(draft),
+        throwsA(isA<MineCordException>()),
+      );
       supported = false;
       await expectLater(
         api.fetchMinecraftWorlds(),
@@ -134,6 +185,8 @@ void main() {
         'POST /api/auth/login',
         'GET /api/games/worlds/discover',
         'GET /api/games/accounts',
+        'POST /api/games/servers',
+        'POST /api/games/servers',
         'GET /api/games/worlds/discover',
       ]);
     },

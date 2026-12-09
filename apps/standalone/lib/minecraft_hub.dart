@@ -141,6 +141,48 @@ abstract interface class MinecraftHubApi {
   Future<List<MinecraftLinkedAccount>> fetchMinecraftAccounts();
 }
 
+/// A private server bookmark. This does not run Minecraft or share the entry.
+final class MinecraftWorldDraft {
+  const MinecraftWorldDraft._(this.edition, this.name, this.host, this.port);
+  final MinecraftEdition edition;
+  final String name;
+  final String host;
+  final int? port;
+
+  static MinecraftWorldDraft? parse(
+    MinecraftEdition edition,
+    String name,
+    String address,
+    String portText,
+  ) {
+    final title = _label(name, 64);
+    final host = _serverHost(address.trim());
+    final portInput = portText.trim();
+    final port = RegExp(r'^\d{1,5}$').hasMatch(portInput)
+        ? int.tryParse(portInput)
+        : null;
+    if (title == null ||
+        edition == MinecraftEdition.eaglercraft ||
+        host == null ||
+        host.contains(':') ||
+        (portInput.isNotEmpty && (port == null || port < 1 || port > 65535))) {
+      return null;
+    }
+    return MinecraftWorldDraft._(edition, title, host, port);
+  }
+
+  bool matches(MinecraftWorld world) =>
+      world.edition == edition &&
+      world.name == name &&
+      world.address == host &&
+      world.port == port &&
+      !world.isShared;
+}
+
+abstract interface class MinecraftWorldSaveApi {
+  Future<MinecraftWorld> saveMinecraftWorld(MinecraftWorldDraft draft);
+}
+
 abstract interface class MinecraftLinkApi {
   Future<bool> supportsMinecraftLink();
   Future<Uri> prepareMinecraftLink(MinecraftEdition edition);

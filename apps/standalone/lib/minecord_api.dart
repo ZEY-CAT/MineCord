@@ -59,6 +59,7 @@ final class HttpMineCordApi
     implements
         MineCordApi,
         MinecraftHubApi,
+        MinecraftWorldSaveApi,
         MinecraftLinkApi,
         MessagingPrivacyApi,
         AccountPasswordApi,
@@ -577,6 +578,42 @@ final class HttpMineCordApi
     'worlds',
     MinecraftWorld.parse,
   );
+
+  @override
+  Future<MinecraftWorld> saveMinecraftWorld(MinecraftWorldDraft draft) {
+    final session = _sessionCookie;
+    return _enqueue(() async {
+      if (session == null || !identical(_sessionCookie, session)) {
+        throw _signedOut;
+      }
+      final (status, response) = await _request(
+        'POST',
+        '/api/games/servers',
+        body: {
+          'edition': draft.edition.name,
+          'name': draft.name,
+          'address': draft.host,
+          if (draft.port != null) 'port': draft.port,
+        },
+        optionalEndpoint: true,
+      );
+      if (status == HttpStatus.unauthorized || status == HttpStatus.forbidden) {
+        throw _signedOut;
+      }
+      final record = response['server'];
+      final saved = record is MineCordRecord
+          ? MinecraftWorld.parse(record)
+          : null;
+      if (status != HttpStatus.created ||
+          saved == null ||
+          !draft.matches(saved)) {
+        throw const MineCordException(
+          'Save wasn’t confirmed. Refresh worlds before retrying.',
+        );
+      }
+      return saved;
+    });
+  }
 
   @override
   Future<List<MinecraftLinkedAccount>> fetchMinecraftAccounts() =>
