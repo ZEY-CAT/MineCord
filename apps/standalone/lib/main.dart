@@ -1083,7 +1083,10 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
           ? NativeOnlineSnakeController(client.onlineSnake, username: username)
           : null;
       onlineFlappy = client != null && desktop
-          ? NativeOnlineFlappyController(client.onlineFlappy, username: username)
+          ? NativeOnlineFlappyController(
+              client.onlineFlappy,
+              username: username,
+            )
           : null;
     });
     unawaited(_refreshQuestBadge());
