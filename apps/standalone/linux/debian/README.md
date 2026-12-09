@@ -5,6 +5,26 @@ not claim support for RPM systems, ARM, raw ZIP/tarball auto-updates, or Linux
 distributions without APT and systemd. A raw preview tarball does not acquire
 this update mechanism.
 
+## Package an unsigned GitHub Actions preview
+
+Use the Linux ZIP artifact from the **Standalone preview** run on the exact
+reviewed commit. Copy its full SHA-256 from the trusted Actions artifact metadata
+(not from the download itself). Use a distinct preview package version:
+
+```sh
+python3 build-from-actions.py /path/to/minecord-standalone-preview-linux.zip \
+  EXPECTED_ACTIONS_ZIP_SHA256 0.1.0~preview.26-1 /path/to/output
+bash tests/preview-deb-test.sh
+```
+
+This makes a local unsigned `.deb`; inspect it with `dpkg-deb --info` and
+`dpkg-deb --contents`. On a disposable Ubuntu 24.04 amd64 machine, a tester
+may install an independently verified copy with `sudo apt install ./FILE.deb`.
+It neither enrolls package trust nor starts the update timer. A fixture can
+prove packaging and archive rejection, not graphical operation on Linux.
+The tool uses Python 3's standard library plus the Bash, GNU coreutils,
+binutils and dpkg utilities needed by the underlying package builder.
+
 ## Build and verify offline
 
 Use a clean, reviewed Ubuntu 24.04 x86-64 Flutter **release** bundle from the
