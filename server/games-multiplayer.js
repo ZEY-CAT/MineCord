@@ -142,7 +142,7 @@ function handleGameInvite(msg, context, username, send, toUser) {
     from: username
   });
 
-  send({ type: 'game_invite_sent', inviteId, gameId: session.id, opponent });
+  send({ type: 'game_invite_sent', inviteId, gameId: session.id, gameType, opponent });
 }
 
 function handleGameAccept(msg, context, username, send, toUser) {
@@ -275,13 +275,21 @@ function handleGameAction(msg, context, username, send, toUser) {
 }
 
 // A reconnected participant can recover even a terminal board missed offline.
-function handleSnakeSync({ gameId }, username, send) {
+function handleSnakeSync(message, username, send) {
+  handleGameSync(message, username, send, GAME_TYPES.SNAKE);
+}
+
+function handleFlappySync(message, username, send) {
+  handleGameSync(message, username, send, GAME_TYPES.FLAPPY);
+}
+
+function handleGameSync({ gameId }, username, send, gameType) {
   if (typeof gameId !== 'string' || gameId.length > 100) return;
   const session = gameSessions.get(gameId);
   const player = session?.players.find(player => player.username === username);
-  if (!player || session.gameType !== GAME_TYPES.SNAKE ||
+  if (!player || session.gameType !== gameType ||
       ![GAME_STATES.PLAYING, GAME_STATES.FINISHED].includes(session.state)) {
-    send({ type: 'snake_unavailable', gameId });
+    send({ type: gameType + '_unavailable', gameId });
     return;
   }
   send({
@@ -1101,6 +1109,7 @@ module.exports = {
   handleGameAction,
   handleGameLeave,
   handleSnakeSync,
+  handleFlappySync,
   handleFriendInvite,
   handleFriendInviteAccept,
   handleFriendInviteDecline
