@@ -49,7 +49,7 @@ Architecture: amd64
 Section: net
 Priority: optional
 Maintainer: MineCord Release Engineering
-Depends: libc6 (>= 2.39), libstdc++6, libgtk-3-0t64, libglib2.0-0t64, libblkid1, liblzma5
+Depends: libc6 (>= 2.39), libstdc++6, libgtk-3-0t64, libglib2.0-0t64, libblkid1, liblzma5, libdrm2, libgbm1
 Description: MineCord desktop client
  Native MineCord desktop app with an optional OS-managed upgrade timer.
 CONTROL

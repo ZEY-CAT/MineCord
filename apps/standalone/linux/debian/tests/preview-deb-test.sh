@@ -44,6 +44,7 @@ package="$work/output/minecord-desktop_0.1.0~preview.26-1_amd64.deb"
 test "$(dpkg-deb -f "$package" Package)" = minecord-desktop
 test "$(dpkg-deb -f "$package" Architecture)" = amd64
 test "$(dpkg-deb -f "$package" Version)" = 0.1.0~preview.26-1
+dpkg-deb -f "$package" Depends | grep -q "libdrm2, libgbm1"
 dpkg-deb --raw-extract "$package" "$work/unpacked"
 test -x "$work/unpacked/usr/bin/minecord-desktop"
 test -x "$work/unpacked/usr/lib/minecord/minecord_standalone"
