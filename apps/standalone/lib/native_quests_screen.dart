@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'native_quests.dart';
 
-/// Native quest directory. Listing and refreshing do not claim rewards.
+/// Native quest directory, with recovery for missed automatic rewards.
 final class NativeQuestsScreen extends StatefulWidget {
   const NativeQuestsScreen({
     super.key,
@@ -18,15 +18,27 @@ final class NativeQuestsScreen extends StatefulWidget {
 }
 
 final class _NativeQuestsScreenState extends State<NativeQuestsScreen> {
-  late Future<NativeQuestDirectory> _results = widget.quests.fetchDirectory();
+  late Future<NativeQuestDirectory> _results = _openDirectory();
   final _attempted = <String>{};
   bool _claiming = false;
   bool _marking = false;
   String? _feedback;
 
+  Future<NativeQuestDirectory> _openDirectory() async {
+    final adapter = widget.quests;
+    final directory = await adapter.openDirectory();
+    if (mounted &&
+        identical(widget.quests, adapter) &&
+        directory.autoClaims &&
+        directory.hasNewRewards) {
+      widget.onBadgeChanged?.call(true);
+    }
+    return directory;
+  }
+
   void _reload() {
     if (_claiming || _marking) return;
-    final next = widget.quests.fetchDirectory();
+    final next = _openDirectory();
     setState(() {
       _results = next;
     });
@@ -36,7 +48,7 @@ final class _NativeQuestsScreenState extends State<NativeQuestsScreen> {
   void didUpdateWidget(covariant NativeQuestsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.quests, widget.quests)) {
-      _results = widget.quests.fetchDirectory();
+      _results = _openDirectory();
       _attempted.clear();
       _claiming = false;
       _marking = false;

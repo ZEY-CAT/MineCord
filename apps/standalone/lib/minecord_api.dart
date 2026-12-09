@@ -511,6 +511,10 @@ final class HttpMineCordApi
         requireSameSession();
         return _request('GET', '/api/quests', optionalEndpoint: true);
       }),
+      evaluateRewards: () => _enqueue(() async {
+        requireSameSession();
+        await _request('POST', '/api/quests/evaluate', optionalEndpoint: true);
+      }),
       submitClaim: (questId) => _enqueue(() {
         requireSameSession();
         return _request(

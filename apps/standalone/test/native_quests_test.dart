@@ -12,6 +12,120 @@ Map<String, dynamic> quest(String id) => {
 };
 
 void main() {
+  testWidgets('recovers a completed quest automatically from a lost reply', (
+    tester,
+  ) async {
+    var loads = 0;
+    var evaluations = 0;
+    var badge = false;
+    final api = NativeQuests(
+      load: () async {
+        loads++;
+        final credited = evaluations > 0;
+        return (
+          200,
+          {
+            'autoClaims': true,
+            'hasNewRewards': credited,
+            'quests': [
+              {
+                ...quest('hunt'),
+                'completionStatus': credited ? 'rewarded' : 'completed',
+                if (credited) ...{
+                  'claimedReward': 80,
+                  'autoCredited': true,
+                  'newReward': true,
+                },
+              },
+            ],
+          },
+        );
+      },
+      evaluateRewards: () async {
+        evaluations++;
+        throw StateError('Connection dropped after commit');
+      },
+      submitClaim: (_) async => throw StateError('Unexpected manual claim'),
+    );
+    expect((await api.fetchDirectory()).hasNewRewards, isFalse);
+    expect(evaluations, 0);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NativeQuestsScreen(
+          quests: api,
+          onBadgeChanged: (value) => badge = value,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(evaluations, 1);
+    expect(loads, 3);
+    expect(badge, isTrue);
+    expect(find.text('Credited automatically: 80 MineCreds'), findsOneWidget);
+    expect(find.text('Claim'), findsNothing);
+    await tester.tap(find.byTooltip('Refresh quests'));
+    await tester.pumpAndSettle();
+    expect(evaluations, 1);
+    expect(loads, 4);
+  });
+
+  test('never reconciles pending, unsupported or zero-credit quests', () async {
+    var loads = 0;
+    var evaluations = 0;
+    final api = NativeQuests(
+      load: () async {
+        loads++;
+        return (
+          200,
+          {
+            'autoClaims': true,
+            'quests': [
+              {...quest('hunt'), 'completionStatus': 'pending'},
+              {...quest('build'), 'completionStatus': 'unsupported'},
+              {
+                ...quest('zero'),
+                'completionStatus': 'completed',
+                'rewardCredits': 0,
+              },
+            ],
+          },
+        );
+      },
+      evaluateRewards: () async => evaluations++,
+    );
+    expect((await api.openDirectory()).hasNewRewards, isFalse);
+    expect(loads, 1);
+    expect(evaluations, 0);
+  });
+
+  test('does not return old quest status when the session expires', () async {
+    var attempted = false;
+    final api = NativeQuests(
+      load: () async => attempted
+          ? (401, <String, dynamic>{})
+          : (
+              200,
+              {
+                'autoClaims': true,
+                'quests': [
+                  {...quest('hunt'), 'completionStatus': 'completed'},
+                ],
+              },
+            ),
+      evaluateRewards: () async => attempted = true,
+    );
+    await expectLater(
+      api.openDirectory(),
+      throwsA(
+        isA<NativeQuestError>().having(
+          (error) => error.signInRequired,
+          'sign-in required',
+          isTrue,
+        ),
+      ),
+    );
+  });
+
   test(
     'automatic contract fails closed and keeps verified reward evidence',
     () async {

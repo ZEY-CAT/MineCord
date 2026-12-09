@@ -7,15 +7,47 @@ final class NativeQuests {
     required this.load,
     this.submitClaim,
     this.markRewardsSeen,
+    this.evaluateRewards,
   });
   final Future<(int, Map<String, dynamic>)> Function() load;
   final Future<(int, Map<String, dynamic>)> Function(String)? submitClaim;
   final Future<(int, Map<String, dynamic>)> Function(List<String>)?
   markRewardsSeen;
+  final Future<void> Function()? evaluateRewards;
 
   bool get canSubmitClaims => submitClaim != null;
 
   Future<List<NativeQuest>> fetch() async => (await fetchDirectory()).quests;
+
+  /// Recover a missed background award after the server confirms completion.
+  /// Browsing the directory for a badge stays read-only; only the Quests
+  /// screen asks the server to reconcile, and never submits a quest or amount.
+  Future<NativeQuestDirectory> openDirectory() async {
+    final directory = await fetchDirectory();
+    final evaluate = evaluateRewards;
+    if (evaluate == null ||
+        !directory.autoClaims ||
+        !directory.quests.any(
+          (quest) =>
+              quest.completionStatus == NativeQuestCompletion.completed &&
+              quest.reward > 0 &&
+              quest.claimedReward == null,
+        )) {
+      return directory;
+    }
+    try {
+      await evaluate();
+    } catch (_) {
+      // A lost response does not tell us whether the wallet write committed.
+      // Do not send another POST or show a reward without a durable receipt.
+    }
+    try {
+      return await fetchDirectory();
+    } on NativeQuestError catch (error) {
+      if (error.signInRequired) rethrow;
+      return directory;
+    }
+  }
 
   Future<bool> acknowledgeRewards(NativeQuestDirectory directory) async {
     final mark = markRewardsSeen;
@@ -34,7 +66,10 @@ final class NativeQuests {
   Future<NativeQuestDirectory> fetchDirectory() async {
     final (status, response) = await load();
     if (status == 401 || status == 403) {
-      throw const NativeQuestError('Sign in again to view your quests.');
+      throw const NativeQuestError(
+        'Sign in again to view your quests.',
+        signInRequired: true,
+      );
     }
     if (status == 404 || status == 501 || status == 503) {
       throw const NativeQuestError('Quests are unavailable on this server.');
@@ -141,8 +176,9 @@ final class NativeQuestReceipt {
 const _invalid = NativeQuestError('MineCord returned an invalid quest list.');
 
 final class NativeQuestError implements Exception {
-  const NativeQuestError(this.message);
+  const NativeQuestError(this.message, {this.signInRequired = false});
   final String message;
+  final bool signInRequired;
 }
 
 final class NativeQuest {
