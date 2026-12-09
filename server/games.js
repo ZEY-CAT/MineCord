@@ -149,7 +149,7 @@ function gamesRoutes(app, { data, save, requireAuth, createId, database, originA
     })) });
   });
 
-  // Discover worlds: user's own servers + friends' shared servers
+  // Discover saved worlds and copies explicitly shared with this account.
   app.get('/api/games/worlds/discover', requireAuth, (req, res) => {
     const edition = req.query.edition;
     const username = req.minecordUser.username;
@@ -158,50 +158,15 @@ function gamesRoutes(app, { data, save, requireAuth, createId, database, originA
       return res.status(400).json({ error: 'Invalid edition.' });
     }
 
-    const servers = data.gameServers || [];
-    const friends = Object.values(data.friends || {}).filter(f =>
-      f.status === 'accepted' &&
-      (f.a === username || f.b === username)
-    ).map(f => f.a === username ? f.b : f.a);
-
-    // User's own servers (all visibilities)
-    let visible = servers.filter(s => s.owner === username);
-
-    // Friends' shared servers (shared with current user)
-    const sharedWithMe = servers.filter(s =>
-      s.sharedFrom && s.sharedBy &&
-      friends.includes(s.owner) &&
-      s.sharedBy === s.owner // the owner of the shared copy is the recipient
-    );
-
-    // Also include servers shared by friends where the current user is the sharedBy target
-    // Actually, the shared copy has owner=recipient, sharedBy=sharer
-    // So we need to find servers where the current user owns a shared copy
-    const sharedCopies = servers.filter(s =>
-      s.owner === username && s.sharedFrom && s.sharedBy
-    );
-
-    // Combine: owned + shared copies + friends' original servers that were shared with this user
-    let discoverable = [...visible, ...sharedCopies];
-
-    // Add friends' original servers that were shared with this user
-    // These are servers where sharedBy is the friend and sharedFrom points to friend's original
-    friends.forEach(friend => {
-      const friendsShared = servers.filter(s =>
-        s.owner === friend && s.sharedFrom && s.sharedBy === username
-      );
-      discoverable.push(...friendsShared);
-    });
-
-    // Deduplicate by ID
+    // Sharing already creates a recipient-owned copy. Other accounts' copies
+    // can contain their own edits or notes; they never belong in this list.
     const seen = new Set();
-    discoverable = discoverable.filter(s => {
-      if (seen.has(s.id)) return false;
+    const discoverable = (data.gameServers || []).filter(s => {
+      if (s.owner !== username || (edition && s.edition !== edition) ||
+          seen.has(s.id)) return false;
       seen.add(s.id);
       return true;
     });
-
-    if (edition) discoverable = discoverable.filter(s => s.edition === edition);
 
     // Add join info to each
     const withJoinInfo = discoverable.map(s => {
