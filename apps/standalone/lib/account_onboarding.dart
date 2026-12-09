@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'community_rules_screen.dart';
 import 'minecord_api.dart';
 
 final class NativeRegistrationScreen extends StatefulWidget {
@@ -161,6 +162,10 @@ final class _CommunityState extends State<NativeCommunityOnboarding> {
         readOnly: !widget.canChooseUsername || _busy,
         autocorrect: false,
         decoration: const InputDecoration(labelText: 'Username'),
+      ),
+      TextButton(
+        onPressed: _busy ? null : () => showCommunityRules(context),
+        child: const Text('Read the community rules'),
       ),
       CheckboxListTile(
         contentPadding: EdgeInsets.zero,

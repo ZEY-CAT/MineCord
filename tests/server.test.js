@@ -286,6 +286,26 @@ test('private world saving and sharing uses the signed-in owner and accepted fri
   }
 });
 
+test('community rules are public and reachable from the website and app', { timeout: 30000 }, async () => {
+  const { child, origin } = await startServer(await availablePort());
+  try {
+    const rules = await fetch(origin + '/community-rules');
+    assert.equal(rules.status, 200);
+    assert.match(rules.headers.get('content-type'), /text\/html/);
+    const html = await rules.text();
+    assert.match(html, /<h1>MineCord Community Rules<\/h1>/);
+    assert.match(html, /Protect private information/);
+    assert.match(html, /href="\/privacy"/);
+    for (const route of ['/', '/download', '/app']) {
+      const page = await fetch(origin + route);
+      assert.equal(page.status, 200);
+      assert.match(await page.text(), /href="\/community-rules"/, route);
+    }
+  } finally {
+    await stopServer(child);
+  }
+});
+
 test('serves the app, download page, and separate developer portal routes', { timeout: 30000 }, async () => {
   const port = await availablePort();
   const configPath = path.join(tempDir, 'persistent-portal-DEV-LOGINS.json');

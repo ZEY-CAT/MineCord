@@ -63,3 +63,31 @@ Use the current questionnaire in Partner Center and answer for the **entire subm
 Preserve questionnaire answers and linked evidence in the publisher's private submission records. No IARC rating is assigned here and no questionnaire, privacy policy, screenshots, or listing has been uploaded.
 
 **Official references:** [Listing fields](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/add-and-edit-store-listing-info) · [Desktop screenshot requirements](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/screenshots-and-images) · [Store readiness](https://learn.microsoft.com/en-us/windows/apps/publish/store-readiness-checklist) · [Store privacy and UGC policies](https://learn.microsoft.com/en-us/windows/apps/publish/store-policies) · [IARC age ratings](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/age-ratings)
+
+## Community safety and reviewer acceptance
+
+[Microsoft Store policy 11.12](https://learn.microsoft.com/en-us/windows/apps/publish/store-policies#1112-user-generated-content)
+requires accessible content rules and a way to report or proactively detect
+harmful content. Blocks and account bans alone do not demonstrate a content
+reporting and removal flow.
+
+- Community rules are available before onboarding consent, from Account
+  settings, and from the public website. Verify these links on the exact
+  package and deployed website. The public analytics notice is not the
+  app-wide privacy notice; review the latter before submission.
+- **Open:** In an isolated reviewer environment, use two ordinary synthetic
+  accounts and a dedicated authorized moderator. Send synthetic channel and
+  direct messages, report a single visible message, and verify that only the
+  moderator can review the report and remove violating content. Confirm
+  removal persists after reconnect and reinstall. Check that guesses of
+  private messages return no evidence, repeats do not duplicate reports, and
+  ordinary accounts cannot retrieve the review queue.
+- **Open:** Record the SHA-256 of the exact MSIX installed in a disposable
+  Windows VM. Prove clean install, launch, OAuth return, and message send and
+  receive on that build, not a ZIP or an unsigned archive rehearsal. Keep the
+  fixture identity separate from the eventual Store identity. Do not enable
+  trust in a test signer on anyone's everyday machine.
+- Follow [policy 10.3](https://learn.microsoft.com/en-us/windows/apps/publish/store-policies#103-product-is-testable):
+  document the minimum reviewer access through Partner Center certification
+  notes only when submission is authorized. Never give reviewers real-user or
+  administrator credentials or request production message access.

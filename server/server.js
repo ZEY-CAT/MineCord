@@ -185,6 +185,8 @@ app.get('/robots.txt',(req,res)=>{
 
 app.get('/status', (_q, r) => r.sendFile(path.join(PUBLIC, 'status.html')));
 
+app.get('/community-rules', (_q, r) => r.sendFile(path.join(PUBLIC, 'community-rules.html')));
+
 app.get('/privacy',(req,res)=>{
   res.sendFile(path.join(__dirname,'../public/privacy.html'));
 });

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'account_onboarding.dart';
+import 'community_rules_screen.dart';
 import 'account_password_screen.dart';
 import 'native_message_alerts.dart';
 import 'android_updates.dart';
@@ -668,6 +669,9 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
           ),
         ),
       );
+    } else if (section == 'community-rules') {
+      final context = navigator.currentContext;
+      if (context != null) unawaited(showCommunityRules(context));
     } else if (section == 'privacy' && api is MessagingPrivacyApi) {
       unawaited(
         navigator.currentState?.push<void>(
@@ -1614,6 +1618,10 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                             const PopupMenuItem(
                               value: 'privacy',
                               child: Text('Messaging privacy'),
+                            ),
+                            const PopupMenuItem(
+                              value: 'community-rules',
+                              child: Text('Community rules'),
                             ),
                             if (api is AccountPasswordApi)
                               const PopupMenuItem(
