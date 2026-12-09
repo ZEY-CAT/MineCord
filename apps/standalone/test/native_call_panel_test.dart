@@ -40,13 +40,14 @@ class _FakeTransport implements NativeCallTransport {
   final controller = StreamController<CallFrame>.broadcast();
   final sent = <CallFrame>[];
   CallFrame? accepted;
+  Completer<CallFrame>? startAck;
   @override
   Stream<CallFrame> get callFrames => controller.stream;
   @override
   Future<List<CallFrame>> callIceServers() async => [];
   @override
   Future<CallFrame> startPrivateCall(String peer, NativeCallMedia media) =>
-      throw StateError('unexpected call start');
+      startAck?.future ?? (throw StateError('unexpected call start'));
   @override
   Future<CallFrame> acceptPrivateCall(String callId) async =>
       accepted ?? (throw StateError('unexpected acceptance'));
@@ -57,6 +58,112 @@ class _FakeTransport implements NativeCallTransport {
 }
 
 void main() {
+  for (final declined in [false, true]) {
+    testWidgets(
+      'outgoing call replays an early ${declined ? 'decline' : 'answer'} only after the start ACK',
+      (tester) async {
+        final transport = _FakeTransport()..startAck = Completer<CallFrame>();
+        late _Media device;
+        final calls = NativeCallController(
+          transport,
+          (kind, ice, out, connection, current) async =>
+              device = _Media(out, connection),
+        )..setAccount('Bob');
+        addTearDown(() async {
+          calls.dispose();
+          await transport.controller.close();
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => calls.start('Alice', NativeCallMedia.audio),
+                  child: const Text('Start voice call'),
+                ),
+              ),
+              bottomNavigationBar: NativeCallPanel(calls: calls),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Start voice call'));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Voice call with Alice · Getting media ready'),
+          findsOneWidget,
+        );
+        const offer = {
+          'description': {'type': 'offer', 'sdp': 'v=0 fixture'},
+        };
+        transport.controller.add({
+          'type': 'call_ended',
+          'callId': 'other_call',
+        });
+        transport.controller.add({
+          'type': 'call_signal',
+          'callId': 'confirmed_call',
+          'from': 'Other',
+          'data': offer,
+        });
+        if (declined) {
+          transport.controller.add({
+            'type': 'call_declined',
+            'callId': 'confirmed_call',
+            'user': 'Alice',
+          });
+        } else {
+          transport.controller.add({
+            'type': 'call_signal',
+            'callId': 'confirmed_call',
+            'from': 'Alice',
+            'data': offer,
+          });
+          transport.controller.add({
+            'type': 'call_member_joined',
+            'callId': 'confirmed_call',
+            'typeName': 'private',
+            'user': 'Alice',
+            'participants': ['Bob', 'Alice'],
+          });
+        }
+        await tester.pump();
+        expect(device.events, isEmpty);
+        expect(calls.session?.id, isNull);
+        transport.startAck!.complete({
+          'type': 'call_started',
+          'callId': 'confirmed_call',
+          'typeName': 'private',
+          'invited': ['Alice'],
+        });
+        await tester.pumpAndSettle();
+        if (declined) {
+          expect(find.text('Call ended.'), findsOneWidget);
+          expect(device.closed, true);
+          expect(calls.session, isNull);
+        } else {
+          expect(
+            find.text('Voice call with Alice · Connecting media'),
+            findsOneWidget,
+          );
+          expect(device.events, [offer]);
+          expect(
+            device.offers,
+            0,
+            reason: 'callee is the deterministic offerer',
+          );
+          device.connection(true);
+          await tester.pumpAndSettle();
+          expect(
+            find.text('Voice call with Alice · Connected'),
+            findsOneWidget,
+          );
+          calls.end();
+          await tester.pump();
+        }
+      },
+    );
+  }
+
   testWidgets(
     'call card waits for consent and reports media state, not ringing ACK',
     (tester) async {

@@ -120,6 +120,7 @@ class NativeCallSession {
   NativeCallGroupCapture? groupCapture;
   final _groupLinks = <String, _GroupCallLink>{};
   final _groupEarly = <CallFrame>[];
+  final _privateAdmissionEarly = <CallFrame>[];
   Map<String, NativeCallPeer> get groupPeers => {
     for (final link in _groupLinks.values)
       if (link.peer != null) link.name: link.peer!,
@@ -296,6 +297,16 @@ class NativeCallController extends ChangeNotifier {
           response['expiresInMs'],
           fallback: const Duration(seconds: 45),
         );
+        // Events from the accepted friend may arrive before the socket's
+        // call-start reply reaches this controller. Only the confirmed ID
+        // can reconcile the buffered events with the current session.
+        final early = List<CallFrame>.of(s._privateAdmissionEarly);
+        s._privateAdmissionEarly.clear();
+        for (final frame in early) {
+          if (!_current(s)) return;
+          if (frame['callId'] == s.id) _frame(frame);
+        }
+        if (!_current(s)) return;
         notifyListeners();
       }
     } on NativeCallException catch (error) {
@@ -644,6 +655,22 @@ class NativeCallController extends ChangeNotifier {
       }
       return;
     }
+    if (!s.group && s.id == null && s.phase == NativeCallPhase.preparing) {
+      if (_isId(id) && s._privateAdmissionEarly.length < 128) {
+        final expectedPeer = switch (type) {
+          'call_member_joined' => frame['user'] == s.peer && _hasPeer(frame, s),
+          'call_declined' || 'call_member_left' => frame['user'] == s.peer,
+          'call_signal' =>
+            frame['from'] == s.peer &&
+                frame['data'] is CallFrame &&
+                validNativeCallSignal(frame['data'] as CallFrame),
+          'call_cancelled' || 'call_ended' => true,
+          _ => false,
+        };
+        if (expectedPeer) s._privateAdmissionEarly.add(frame);
+      }
+      return;
+    }
     if (s.id == null || id != s.id) return;
     if (s.group &&
         !const {
@@ -893,6 +920,7 @@ class NativeCallController extends ChangeNotifier {
     s.timer?.cancel();
     s.early.clear();
     s._groupEarly.clear();
+    s._privateAdmissionEarly.clear();
     final capture = s.groupCapture;
     s.groupCapture = null;
     if (capture != null) unawaited(capture.close().catchError((Object _) {}));
