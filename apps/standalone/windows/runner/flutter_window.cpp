@@ -66,6 +66,23 @@ bool FlutterWindow::OnCreate() {
   // window is shown. It is a no-op if the first frame hasn't completed yet.
   flutter_controller_->ForceRedraw();
   system_tray_.Initialize(GetHandle(), &companion_);
+  message_alert_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "net.minecord/alerts",
+          &flutter::StandardMethodCodec::GetInstance());
+  message_alert_channel_->SetMethodCallHandler(
+      [this](const auto& call, auto result) {
+        const auto& method = call.method_name();
+        if (method == "enable") {
+          result->Success(flutter::EncodableValue(system_tray_.AlertsAvailable()));
+        } else if (method == "show") {
+          result->Success(flutter::EncodableValue(system_tray_.ShowMessageAlert()));
+        } else if (method == "clear") {
+          result->Success(flutter::EncodableValue(system_tray_.ClearMessageAlert()));
+        } else {
+          result->NotImplemented();
+        }
+      });
 
   desktop_companion_channel_ =
       std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
@@ -132,6 +149,10 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (message_alert_channel_) {
+    message_alert_channel_->SetMethodCallHandler(nullptr);
+    message_alert_channel_.reset();
+  }
   if (desktop_companion_channel_) {
     desktop_companion_channel_->SetMethodCallHandler(nullptr);
     desktop_companion_channel_.reset();

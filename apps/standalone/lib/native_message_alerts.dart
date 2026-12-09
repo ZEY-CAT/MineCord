@@ -3,12 +3,15 @@ import 'package:flutter/services.dart';
 import 'minecord_api.dart';
 
 /// Session-only alerts from the existing authenticated connection, not push.
-class AndroidMessageAlerts {
-  AndroidMessageAlerts({
+class NativeMessageAlerts {
+  NativeMessageAlerts({
     MethodChannel channel = const MethodChannel('net.minecord/alerts'),
-  }) : _channel = channel;
+    bool platformChecksMinimized = false,
+  }) : _channel = channel,
+       _platformChecksMinimized = platformChecksMinimized;
 
   final MethodChannel _channel;
+  final bool _platformChecksMinimized;
   final _seen = <String>{};
   String? _account;
   int _session = 0;
@@ -98,6 +101,6 @@ class AndroidMessageAlerts {
     if (!_seen.add('$type:$id')) return;
     if (_seen.length > 256) _seen.remove(_seen.first);
     // Never send a username, message body, or other account data to the OS.
-    if (enabled && _background) _invoke('show');
+    if (enabled && (_background || _platformChecksMinimized)) _invoke('show');
   }
 }

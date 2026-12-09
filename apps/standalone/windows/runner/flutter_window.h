@@ -36,6 +36,8 @@ class FlutterWindow : public Win32Window {
       performance_channel_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       desktop_companion_channel_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      message_alert_channel_;
 
   // The project to run.
   flutter::DartProject project_;

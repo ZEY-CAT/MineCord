@@ -2,21 +2,21 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:minecord_standalone/android_message_alerts.dart';
+import 'package:minecord_standalone/native_message_alerts.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('net.minecord/alerts');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  late AndroidMessageAlerts alerts;
+  late NativeMessageAlerts alerts;
   late List<MethodCall> calls;
   Completer<bool>? permission;
 
   setUp(() {
     calls = [];
     permission = null;
-    alerts = AndroidMessageAlerts(channel: channel);
+    alerts = NativeMessageAlerts(channel: channel);
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
       return call.method == 'enable' ? permission?.future ?? true : true;
@@ -36,6 +36,33 @@ void main() {
     'unread': unread,
     'message': {'id': id, 'from': from, 'to': to, 'text': 'private message'},
   };
+
+  test(
+    'Windows delegates visibility to the tray without sending chat data',
+    () async {
+      alerts = NativeMessageAlerts(
+        channel: channel,
+        platformChecksMinimized: true,
+      );
+      alerts.startSession('MineCordFan');
+      // Win32 makes the final decision because hiding the shell window can leave
+      // the Flutter lifecycle unchanged.
+      alerts.acceptFrame(dm('before-opt-in'));
+      expect(await alerts.enable(), isTrue);
+      alerts.acceptFrame(dm('before-opt-in'));
+      alerts.acceptFrame(dm('wrong-owner', to: 'someone-else'));
+      alerts.acceptFrame(dm('new'));
+      alerts.acceptFrame(dm('new'));
+      var posted = calls.where((call) => call.method == 'show').toList();
+      expect(posted, hasLength(1));
+      expect(posted.single.arguments, isNull);
+      alerts.startSession('NewOwner');
+      alerts.acceptFrame(dm('old-window', to: 'NewOwner'));
+      posted = calls.where((call) => call.method == 'show').toList();
+      expect(posted, hasLength(1));
+      expect(calls.last.method, 'clear');
+    },
+  );
 
   test('alerts only on new unread DMs to this account in background', () async {
     alerts.setBackground(true);

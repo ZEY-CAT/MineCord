@@ -25,6 +25,9 @@ class SystemTray final {
   bool close_to_tray() const { return close_to_tray_; }
   // Settings and the notification-area menu share this stored preference.
   bool SetCloseToTray(bool enabled);
+  bool AlertsAvailable();
+  bool ShowMessageAlert();
+  bool ClearMessageAlert();
 
  private:
   bool AddIcon();
@@ -41,6 +44,8 @@ class SystemTray final {
   bool icon_version_4_ = false;
   bool close_to_tray_ = false;
   bool quitting_ = false;
+  bool message_alert_pending_ = false;
+  ULONGLONG last_message_alert_ = 0;
 };
 
 #endif  // RUNNER_SYSTEM_TRAY_H_

@@ -15,3 +15,24 @@ Test with two authorized test accounts that are accepted friends. Keep personal 
 - With the main window hidden and reactions enabled, send a DM and place a call from the second account. Check generic cues first, then enable sender names and repeat. Never display DM contents. Cancel the incoming call and check that its bubble clears.
 - Disable the floating pet and confirm the overlay disappears. Close MineCord again; verify the main window does not stay in the tray when the pet is disabled.
 - Enable the pet again and choose **Quit MineCord** from the tray. Confirm both windows exit and no background alerts continue.
+
+### Windows tray message alerts
+
+Choose **Turn on message alerts for this sign-in** in the standalone app.
+The app can show a generic Windows notification for a new unread direct or
+group message while its window is minimized or hidden in the tray. It must
+stay running and connected. The notification never carries the sender, group,
+message text or an account ID. It opens the app, not a private conversation.
+Alerts start off for each sign-in; viewing the window, turning off alerts,
+or signing out dismisses any current alert. Windows may suppress alerts.
+This is not a push service and does not start the app after it quits.
+
+Windows device smoke test: sign in with two test accounts and opt in on one.
+Send an unread direct and group message while that account's window is
+minimized or hidden (space attempts at least ten seconds apart). Check that
+the generic alert appears and clicking it restores MineCord. Repeat with the
+window visible, after signing out, and after using Quit in the tray; no
+notification should appear. Also check that you can restore the existing
+window after restarting Explorer. Review both portable and packaged builds
+on Windows; Flutter tests only verify the Dart opt-in, privacy and session
+guards, not OS delivery.

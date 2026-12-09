@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 
 import 'account_onboarding.dart';
 import 'account_password_screen.dart';
-import 'android_message_alerts.dart';
+import 'native_message_alerts.dart';
 import 'android_updates.dart';
 import 'conversation_search.dart';
 
@@ -83,7 +83,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   );
   NativeInboxController? inbox;
   final friendActivity = FriendActivityController();
-  AndroidMessageAlerts? messageAlerts;
+  NativeMessageAlerts? messageAlerts;
   AndroidUpdates? androidUpdates;
   bool updateEnabled = false, updateBusy = false, updateVerified = false;
   AndroidUpdate? androidUpdate;
@@ -122,7 +122,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       client.setAppVisible(initialLifecycle == AppLifecycleState.resumed);
     }
     if (defaultTargetPlatform == TargetPlatform.android) {
-      messageAlerts = AndroidMessageAlerts();
+      messageAlerts = NativeMessageAlerts();
       final updater = androidUpdates = const AndroidUpdates();
       unawaited(
         updater.available().then((available) {
@@ -131,6 +131,9 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
           unawaited(checkAndroidUpdate());
         }),
       );
+    }
+    if (defaultTargetPlatform == TargetPlatform.windows) {
+      messageAlerts = NativeMessageAlerts(platformChecksMinimized: true);
     }
     final platform = defaultTargetPlatform;
     // Keep native calling opt-in until device permissions and media are verified.
@@ -276,7 +279,9 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     if (visible != _foreground) setState(() => _foreground = visible);
     final client = transport;
     client?.setAppVisible(visible);
-    messageAlerts?.setBackground(state == AppLifecycleState.paused);
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      messageAlerts?.setBackground(state == AppLifecycleState.paused);
+    }
     if (defaultTargetPlatform == TargetPlatform.iOS &&
         state == AppLifecycleState.paused) {
       nativeCalls?.end();
@@ -550,7 +555,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       requestingAlerts = false;
       status = allowed
           ? 'Direct and group message alerts are on while MineCord stays connected.'
-          : 'Message alerts are blocked. Check Android’s notification settings.';
+          : 'Message alerts are unavailable. Check your system notification settings.';
     });
   }
 
@@ -1553,8 +1558,8 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                                 enabled: !requestingAlerts,
                                 child: Text(
                                   alerts.enabled
-                                      ? 'Turn off Android message alerts'
-                                      : 'Turn on Android message alerts for this sign-in',
+                                      ? 'Turn off message alerts'
+                                      : 'Turn on message alerts for this sign-in',
                                 ),
                               ),
                             if (transport != null)

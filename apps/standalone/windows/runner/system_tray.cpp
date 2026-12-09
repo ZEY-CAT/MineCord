@@ -4,6 +4,7 @@
 
 #include "desktop_companion.h"
 #include "resource.h"
+#include "tray_message_alert_policy.h"
 
 namespace {
 
@@ -79,6 +80,8 @@ void SystemTray::Shutdown() {
   icon_added_ = false;
   icon_version_4_ = false;
   taskbar_created_message_ = 0;
+  message_alert_pending_ = false;
+  last_message_alert_ = 0;
 }
 
 NOTIFYICONDATAW SystemTray::IconData() const {
@@ -133,6 +136,42 @@ bool SystemTray::HideOnClose() {
   }
   ShowWindow(window_, SW_HIDE);
   return true;
+}
+
+bool SystemTray::AlertsAvailable() {
+  return !quitting_ && ConfirmIcon();
+}
+
+bool SystemTray::ShowMessageAlert() {
+  // Check actual Win32 state: closing to tray does not reliably produce the
+  // same Flutter lifecycle transitions as sending a mobile app to background.
+  if (!window_) return false;
+  const auto now = GetTickCount64();
+  if (!tray_message_alert_policy::CanPost(
+          IsWindowVisible(window_) != FALSE, IsIconic(window_) != FALSE,
+          quitting_, now, last_message_alert_)) {
+    return false;
+  }
+  if (!AlertsAvailable()) return false;
+  auto data = IconData();
+  data.uFlags = NIF_INFO | NIF_REALTIME;
+  data.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
+  lstrcpynW(data.szInfoTitle, L"MineCord", ARRAYSIZE(data.szInfoTitle));
+  lstrcpynW(data.szInfo, L"You have an unread MineCord message.",
+            ARRAYSIZE(data.szInfo));
+  if (!Shell_NotifyIconW(NIM_MODIFY, &data)) return false;
+  message_alert_pending_ = true;
+  last_message_alert_ = now;
+  return true;
+}
+
+bool SystemTray::ClearMessageAlert() {
+  if (!message_alert_pending_) return true;
+  message_alert_pending_ = false;
+  if (!window_ || !icon_added_) return false;
+  auto data = IconData();
+  data.uFlags = NIF_INFO;  // Empty szInfo dismisses the current balloon.
+  return Shell_NotifyIconW(NIM_MODIFY, &data) != FALSE;
 }
 
 void SystemTray::ShowWindowFromTray() const {
@@ -252,6 +291,10 @@ void SystemTray::OpenMenu(POINT point) {
 }
 
 bool SystemTray::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
+  if ((message == WM_SIZE && wparam != SIZE_MINIMIZED) ||
+      (message == WM_SHOWWINDOW && wparam != FALSE)) {
+    ClearMessageAlert();
+  }
   if (taskbar_created_message_ && message == taskbar_created_message_) {
     if (!ConfirmIcon()) {
       // Do not strand a click-through popup if Explorer loses its controls.
@@ -274,6 +317,14 @@ bool SystemTray::HandleMessage(UINT message, WPARAM wparam, LPARAM lparam) {
     case NIN_KEYSELECT:
     case WM_LBUTTONDBLCLK:
       ShowWindowFromTray();
+      break;
+    case NIN_BALLOONUSERCLICK:
+      ClearMessageAlert();
+      ShowWindowFromTray();
+      break;
+    case NIN_BALLOONHIDE:
+    case NIN_BALLOONTIMEOUT:
+      message_alert_pending_ = false;
       break;
     case WM_CONTEXTMENU:
     case WM_RBUTTONUP: {
