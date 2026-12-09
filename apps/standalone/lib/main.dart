@@ -28,6 +28,7 @@ import 'native_oauth.dart';
 import 'native_quests_screen.dart';
 import 'native_shop_screen.dart';
 import 'native_flappy_screen.dart';
+import 'native_paintball_screen.dart';
 import 'native_snake_screen.dart';
 import 'notifications.dart';
 import 'pet_screen.dart';
@@ -1911,6 +1912,22 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                   navigator.currentState?.push<void>(
                     MaterialPageRoute(
                       builder: (_) => const NativeFlappyScreen(),
+                    ),
+                  ),
+                ),
+              ),
+            if (const {
+              TargetPlatform.windows,
+              TargetPlatform.macOS,
+              TargetPlatform.linux,
+            }.contains(defaultTargetPlatform))
+              ListTile(
+                leading: const Icon(Icons.color_lens_outlined),
+                title: const Text('Paintball (target arena)'),
+                onTap: () => unawaited(
+                  navigator.currentState?.push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => const NativePaintballScreen(),
                     ),
                   ),
                 ),
