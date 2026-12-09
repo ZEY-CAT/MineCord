@@ -30,6 +30,7 @@ import 'native_shop_screen.dart';
 import 'native_flappy_screen.dart';
 import 'native_paintball_screen.dart';
 import 'native_snake_screen.dart';
+import 'native_tic_tac_toe_screen.dart';
 import 'notifications.dart';
 import 'pet_screen.dart';
 import 'performance_policy.dart';
@@ -1952,6 +1953,17 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                   ),
                 ),
               ),
+            ListTile(
+              leading: const Icon(Icons.grid_3x3_outlined),
+              title: const Text('Tic-tac-toe (local two-player)'),
+              onTap: () => unawaited(
+                navigator.currentState?.push<void>(
+                  MaterialPageRoute(
+                    builder: (_) => const NativeTicTacToeScreen(),
+                  ),
+                ),
+              ),
+            ),
             const Divider(),
             const ListTile(title: Text('Servers & text channels')),
             for (final thread in channels)
