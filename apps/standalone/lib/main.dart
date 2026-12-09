@@ -24,6 +24,8 @@ import 'native_call_panel.dart';
 import 'native_call_webrtc.dart';
 import 'native_calls.dart';
 import 'native_multiplayer_screen.dart';
+import 'native_online_flappy.dart';
+import 'native_online_flappy_screen.dart';
 import 'native_online_snake.dart';
 import 'native_online_snake_screen.dart';
 import 'native_oauth.dart';
@@ -95,6 +97,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   NativeCallController? nativeCalls;
   NativeMultiplayerController? multiplayer;
   NativeOnlineSnakeController? onlineSnake;
+  NativeOnlineFlappyController? onlineFlappy;
   Map<String, String> acceptedCallPeers = {};
   bool requestingAlerts = false;
   WindowsGameSharing? gameSharing;
@@ -876,6 +879,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     nativeCalls?.dispose();
     multiplayer?.dispose();
     onlineSnake?.dispose();
+    onlineFlappy?.dispose();
     if (browserAuth != null) {
       browserChannel.setMethodCallHandler(null);
       browserAuth?.cancelPending();
@@ -1063,6 +1067,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     final client = transport;
     multiplayer?.dispose();
     onlineSnake?.dispose();
+    onlineFlappy?.dispose();
     final desktop = const {
       TargetPlatform.windows,
       TargetPlatform.macOS,
@@ -1076,6 +1081,9 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
           : null;
       onlineSnake = client != null && desktop
           ? NativeOnlineSnakeController(client.onlineSnake, username: username)
+          : null;
+      onlineFlappy = client != null && desktop
+          ? NativeOnlineFlappyController(client.onlineFlappy, username: username)
           : null;
     });
     unawaited(_refreshQuestBadge());
@@ -1193,11 +1201,13 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     messageAlerts?.startSession(null);
     multiplayer?.dispose();
     onlineSnake?.dispose();
+    onlineFlappy?.dispose();
     setState(() {
       signingIn = busy;
       account = null;
       multiplayer = null;
       onlineSnake = null;
+      onlineFlappy = null;
       _newQuestRewards = false;
       selected = null;
       history = [];
@@ -1967,6 +1977,26 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                       MaterialPageRoute(
                         builder: (_) =>
                             NativeOnlineSnakeScreen(controller: snake),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (onlineFlappy case final flappy?)
+              ListenableBuilder(
+                listenable: flappy,
+                builder: (context, child) => ListTile(
+                  leading: Badge(
+                    isLabelVisible: flappy.hasIncomingInvite,
+                    child: const Icon(Icons.flight_takeoff),
+                  ),
+                  title: const Text('Flappy (online)'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => unawaited(
+                    navigator.currentState?.push<void>(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            NativeOnlineFlappyScreen(controller: flappy),
                       ),
                     ),
                   ),
