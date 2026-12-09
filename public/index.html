@@ -853,7 +853,7 @@ function handleGameInvite(msg) {
 
 function handleGameState(msg) {
   if (!me) return;
-  if (msg.started && currentGame !== msg.gameType && Object.hasOwn(gameHandlers, msg.gameType)) {
+  if (msg.started && currentGame !== msg.gameType && ['chess', 'snake', 'flappy', 'paintball'].includes(msg.gameType)) {
     openGame(msg.gameType);
   }
   const handler = gameHandlers[msg.gameType];

@@ -377,3 +377,36 @@ test('Paintball uses the accepted spawn and sends scaled aim with keyboard contr
     deleteGameSession(session.id);
   }
 });
+
+
+test('the browser opens the correct renderer before applying a started match accepted from chat', () => {
+  const html = readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
+  const begin = html.indexOf('function handleGameState(msg) {');
+  const end = html.indexOf('function handleGameAction(msg) {', begin);
+  assert.ok(begin >= 0 && end > begin);
+  const seen = [];
+  const context = {
+    me: { username: 'BrowserFixture' },
+    currentGame: null,
+    gameHandlers: Object.create(null),
+    openGame(game) {
+      seen.push(['open', game]);
+      context.currentGame = game;
+      context.gameHandlers[game] = { onGameState: frame => seen.push(['state', frame.gameType]) };
+    },
+  };
+  vm.runInNewContext(html.slice(begin, end) + `
+    for (const gameType of ['flappy', 'snake', 'chess', 'paintball']) {
+      handleGameState({ gameType, started: true });
+    }
+    handleGameState({ gameType: 'unregistered', started: true });
+    handleGameState({ gameType: 'flappy', started: false });
+  `, context);
+  assert.deepEqual(seen, [
+    ['open', 'flappy'], ['state', 'flappy'],
+    ['open', 'snake'], ['state', 'snake'],
+    ['open', 'chess'], ['state', 'chess'],
+    ['open', 'paintball'], ['state', 'paintball'],
+    ['state', 'flappy'],
+  ]);
+});
