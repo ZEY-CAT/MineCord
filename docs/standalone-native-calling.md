@@ -5,6 +5,8 @@ voice and video on Android, iOS, macOS, Windows and Linux. Preview builds
 request microphone and, for video, camera access only when the caller starts
 or the recipient accepts. Desktop and iOS hardware, permissions and
 browser interoperability must be checked before release.
+Desktop and Android CI preview artifacts include this flag, so testers can
+exercise calls directly after sign-in. Stable workflow defaults are unchanged.
 
 The native group-call chooser only appears if the authenticated socket's
 `ready` frame advertises `callLeaveSupported`. It starts with accepted friends

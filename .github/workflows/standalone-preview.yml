@@ -112,7 +112,7 @@ jobs:
         run: Join-Path $env:RUNNER_TEMP 'flutter/bin' | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - run: flutter pub get --enforce-lockfile
       - if: matrix.build == 'windows' || matrix.build == 'linux' || matrix.build == 'macos'
-        run: flutter build "${{ matrix.build }}" --release ${{ startsWith(github.ref, 'refs/tags/standalone-preview-') && '--dart-define=MINECORD_PREVIEW_NATIVE_CALLS=true' || '' }}
+        run: flutter build "${{ matrix.build }}" --release --dart-define=MINECORD_PREVIEW_NATIVE_CALLS=true
       - name: Archive the executable Linux preview
         if: matrix.build == 'linux'
         run: |
@@ -140,7 +140,7 @@ jobs:
           ditto -c -k --keepParent --sequesterRsrc "$app" build/macos/MineCord-macOS-universal-unsigned.zip
           unzip -tq build/macos/MineCord-macOS-universal-unsigned.zip
       - if: matrix.build == 'apk'
-        run: flutter build apk ${{ startsWith(github.ref, 'refs/tags/standalone-preview-') && '--release --dart-define=MINECORD_PREVIEW_NATIVE_CALLS=true' || '--debug' }}
+        run: flutter build apk ${{ startsWith(github.ref, 'refs/tags/standalone-preview-') && '--release' || '--debug' }} --dart-define=MINECORD_PREVIEW_NATIVE_CALLS=true
       - name: Verify APK installation and first launch
         if: matrix.build == 'apk' && !startsWith(github.ref, 'refs/tags/standalone-preview-')
         timeout-minutes: 12
