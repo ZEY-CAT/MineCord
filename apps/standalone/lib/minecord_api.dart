@@ -169,6 +169,15 @@ final class HttpMineCordApi
     return value.whereType<String>().toList(growable: false);
   }
 
+  void _expireSession(Cookie expected, {bool banned = false}) {
+    if (!identical(_sessionCookie, expected)) return;
+    _sessionCookie = null;
+    _disconnect();
+    if (!_events.isClosed) {
+      _events.add({'type': 'session_expired', 'banned': banned});
+    }
+  }
+
   Future<(int, MineCordRecord)> _request(
     String method,
     String path, {
@@ -214,6 +223,16 @@ final class HttpMineCordApi
         bytes.addAll(data);
       }
       final value = _record(jsonDecode(utf8.decode(bytes)));
+      // Match the server's sign-in-required/ban envelopes, not an arbitrary
+      // feature-specific 401 (for example an expired provider handoff).
+      if (session != null &&
+          ((response.statusCode == HttpStatus.unauthorized &&
+                  (path == '/api/auth/me' ||
+                      value['error'] == 'Please sign in again.')) ||
+              (response.statusCode == HttpStatus.forbidden &&
+                  value['code'] == 'account_banned'))) {
+        _expireSession(session, banned: value['code'] == 'account_banned');
+      }
       if (acceptSession && response.statusCode == HttpStatus.ok) {
         final cookies = response.cookies.where(
           (cookie) =>
@@ -813,7 +832,7 @@ final class HttpMineCordApi
     } on WebSocketException catch (error) {
       if (error.httpStatusCode == HttpStatus.unauthorized ||
           error.httpStatusCode == HttpStatus.forbidden) {
-        _sessionCookie = null;
+        _expireSession(session);
         throw _signedOut;
       }
       throw _unavailable;
@@ -870,7 +889,13 @@ final class HttpMineCordApi
         }
       },
       onDone: () {
-        if (_socket == socket) _disconnect(retry: true);
+        if (_socket != socket) return;
+        if (socket.closeCode == 1008 &&
+            socket.closeReason == 'Sign in required.') {
+          _expireSession(session);
+        } else {
+          _disconnect(retry: true);
+        }
       },
       onError: (Object _) {
         if (_socket == socket) _disconnect(retry: true);

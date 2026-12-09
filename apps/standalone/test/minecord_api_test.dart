@@ -63,6 +63,7 @@ void main() {
   late List<WebSocket> sockets;
   late List<MineCordRecord> commands;
   late bool redirectHttp;
+  late bool expireSession;
   late bool redirectSocket;
   late bool loggedOut;
   late bool redirectTargetReached;
@@ -72,7 +73,7 @@ void main() {
 
   setUp(() async {
     redirectHttp = redirectSocket = loggedOut = redirectTargetReached = false;
-    rejectSend = holdSend = false;
+    rejectSend = holdSend = expireSession = false;
     sockets = [];
     commands = [];
     lastSend = Completer<(WebSocket, String)>();
@@ -151,6 +152,10 @@ void main() {
             'preferences': changed ? {'name': 'Misty'} : null,
             'cosmetics': {'ownedAccessories': []},
           });
+        } else if (path == '/api/calls/missed' && expireSession) {
+          await _json(response, {
+            'error': 'Please sign in again.',
+          }, status: HttpStatus.unauthorized);
         } else if (path == '/api/calls/missed') {
           expect(request.method, 'GET');
           await _json(response, {
@@ -515,6 +520,28 @@ void main() {
     socket.add(jsonEncode({..._ack(id, ok: true), 'savedItem': stored}));
     expect(await send, stored);
   });
+
+  test(
+    'expired online session closes once and permits a fresh sign-in',
+    () async {
+      await api.login('tester', 'fixture-password');
+      final client = api as HttpMineCordApi;
+      final expired = client.events.firstWhere(
+        (event) => event['type'] == 'session_expired',
+      );
+      expireSession = true;
+      await expectLater(
+        client.fetchMissedCalls(),
+        throwsA(isA<MineCordException>()),
+      );
+      expect(await expired, {'type': 'session_expired', 'banned': false});
+      expect(await client.session(), isNull);
+      expect(loggedOut, isFalse);
+      expireSession = false;
+      expect(await client.login('tester', 'fixture-password'), _me);
+      expect(await client.session(), _me);
+    },
+  );
 
   test(
     'credentialed HTTP and WebSocket requests do not follow redirects',

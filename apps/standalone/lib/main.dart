@@ -195,6 +195,18 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
 
   void onMineCordEvent(MineCordRecord frame) {
     if (!mounted || account == null) return;
+    if (frame['type'] == 'session_expired') {
+      _clearAccount(
+        busy: false,
+        message: frame['banned'] == true
+            ? 'This account cannot sign in.'
+            : 'Your session ended. Sign in again to use online features.',
+      );
+      navigator.currentState?.popUntil((route) => route.isFirst);
+      final sharing = gameSharing;
+      if (sharing != null) unawaited(sharing.stop().catchError((Object _) {}));
+      return;
+    }
     if (frame['type'] == 'quest_reward' && frame['hasNewRewards'] == true) {
       _questBadgeRequest++;
       setState(() => _newQuestRewards = true);
@@ -1116,8 +1128,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> signOut() async {
-    if (signingIn) return;
+  int _clearAccount({required bool busy, String? message}) {
     final g = ++generation;
     inbox?.startSession(null);
     friendActivity.startSession(null);
@@ -1125,7 +1136,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     messageAlerts?.startSession(null);
     multiplayer?.dispose();
     setState(() {
-      signingIn = true;
+      signingIn = busy;
       account = null;
       multiplayer = null;
       _newQuestRewards = false;
@@ -1145,8 +1156,14 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       sending = false;
       _pendingSend = null;
       showingChat = false;
-      status = null;
+      status = message;
     });
+    return g;
+  }
+
+  Future<void> signOut() async {
+    if (signingIn) return;
+    final g = _clearAccount(busy: true);
     try {
       await gameSharing?.stop();
       await api.logout();
