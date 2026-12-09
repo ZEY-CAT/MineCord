@@ -20,6 +20,17 @@ node apps/standalone/tool/windows-store/package.js 'C:\MineCord\FlutterRelease' 
 
 This runs normal MakeAppx validation, unpacks the resulting MSIX into a clean temporary directory, rejects changed or unexpected files, and prints the package SHA-256. Use an output location on an NTFS volume supporting hard links; the final package filename appears only after verification succeeds, and the tool never replaces an existing package. The fixture is unsigned and is neither an installable release nor something to upload. Do not weaken signing or alter the user's PC to force an install. A separately authorized, disposable Windows test environment is required for installed-package tests.
 
+## Linux archive rehearsal
+
+[Microsoft’s cross-platform MSIX SDK](https://learn.microsoft.com/en-us/windows/msix/msix-sdk/msix-linux) can pack and validate an archive before a test machine is available. Build the official `makemsix` tool with packing and XML validation enabled. With a fixture stage only:
+
+```sh
+makemsix pack -d StoreFixtureStage -p MineCordLinuxRehearsalFixture.msix
+makemsix unpack -p MineCordLinuxRehearsalFixture.msix -d StoreFixtureUnpacked -ss
+```
+
+The second command allows extraction of that local, unsigned test fixture only. Compare each staged file's SHA-256 with its extracted counterpart. Do not install, submit, or distribute the fixture. Archive round-tripping does not replace Windows package validation, installed OAuth testing, or WACK.
+
 ## Owner-approved Store candidate
 
 1. The owner handles Partner Center account/listing prerequisites and agreements, without purchasing services. Once an app listing is authorized, copy the exact **Package/Identity/Name**, **Package/Identity/Publisher**, and **Package/Properties/PublisherDisplayName** from Partner Center Product identity into a local JSON file with keys `name`, `publisher`, and `publisherDisplayName`, respectively. The Store identity cannot be the direct-download package name (`ZEYCAT.MineCord.Standalone`) or the fixture name. This is public identity metadata, not secret signing material; never put keys or passwords in the JSON.
@@ -40,12 +51,8 @@ cd "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit"
 
 Record the SHA-256 printed by the packager alongside the XML/HTML report. Read the verdict and all failures or skipped cases; producing a report or passing the kit is not proof that Microsoft has approved the submission. If the kit won't accept the unsigned candidate on that environment, keep certification pending rather than weakening signature trust on the user's machine.
 
-## Listing worksheet (draft, not submitted)
+## Listing preparation
 
-- **Product name:** MineCord.
-- **Description:** A standalone Minecraft-themed app for chatting and playing with friends. Describe only features verified in the exact Store build and clarify that MineCord is independent, not endorsed by Mojang or Microsoft.
-- **Platform:** Windows desktop x64; verify minimum Windows version and dependencies on a clean machine before listing.
-- **Privacy and support:** Confirm current public privacy/support URLs, camera and microphone disclosures, account setup, and how to report or remove user-generated content. Keep Analytics out of authenticated surfaces. Use only verified screenshots and the official MineCord logo.
-- **Certification notes:** Explain the full-trust desktop capability for the Flutter Win32 runner; microphone and webcam are used for calls, with OS-controlled access. If reviewers need credentials, prepare an isolated test account through an authorized channel, never a personal account or repository secret.
+[Draft listing, privacy disclosures, screenshot capture plan and IARC preparation](standalone-windows-store-listing.md).
 
 References: [Store readiness checklist](https://learn.microsoft.com/en-us/windows/apps/publish/store-readiness-checklist), [package version rules](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/package-version-numbering), [MSIX package uploads](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/upload-app-packages), [Store signing](https://learn.microsoft.com/en-us/windows/msix/package/sign-msix-package-guide), and [Microsoft MakeAppx](https://learn.microsoft.com/en-us/windows/msix/package/create-app-package-with-makeappx-tool).
