@@ -283,6 +283,10 @@ function handleFlappySync(message, username, send) {
   handleGameSync(message, username, send, GAME_TYPES.FLAPPY);
 }
 
+function handlePaintballSync(message, username, send) {
+  handleGameSync(message, username, send, GAME_TYPES.PAINTBALL);
+}
+
 function handleGameSync({ gameId }, username, send, gameType) {
   if (typeof gameId !== 'string' || gameId.length > 100) return;
   const session = gameSessions.get(gameId);
@@ -1110,6 +1114,7 @@ module.exports = {
   handleGameLeave,
   handleSnakeSync,
   handleFlappySync,
+  handlePaintballSync,
   handleFriendInvite,
   handleFriendInviteAccept,
   handleFriendInviteDecline
