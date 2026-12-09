@@ -33,7 +33,7 @@ function send(socket, message, predicate) {
   return answer;
 }
 
-test('real HTTP and websocket: accepted friends play online Snake, reconnect to final board, and outsiders get no board', { timeout: 25000 }, async t => {
+async function playOnlineGame(t, gameType) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'minecord-snake-ci-'));
   let child;
   const sockets = [];
@@ -84,7 +84,7 @@ test('real HTTP and websocket: accepted friends play online Snake, reconnect to 
   async function open(cookie) {
     const socket = new WebSocket(origin.replace('http', 'ws'), { headers: { Cookie: cookie, Origin: origin } });
     sockets.push(socket);
-    assert.equal((await waitFor(socket, frame => frame.type === 'ready')).onlineSnakeSync, true);
+    assert.equal((await waitFor(socket, frame => frame.type === 'ready'))[gameType === 'snake' ? 'onlineSnakeSync' : 'onlineFlappySync'], true);
     return socket;
   }
 
@@ -93,7 +93,7 @@ test('real HTTP and websocket: accepted friends play online Snake, reconnect to 
   const bob = await open(await account('SnakeFixtureBob'));
   const outsider = await open(await account('SnakeFixtureViewer'));
   const before = await send(alice, {
-    type: 'game_invite', gameType: 'snake', opponent: 'SnakeFixtureBob',
+    type: 'game_invite', gameType, opponent: 'SnakeFixtureBob',
   }, frame => frame.type === 'error');
   assert.match(before.message, /accepted friends/i);
   const friendRequest = waitFor(bob, frame => frame.type === 'friend_request');
@@ -103,7 +103,7 @@ test('real HTTP and websocket: accepted friends play online Snake, reconnect to 
     frame => frame.type === 'friend_status' && frame.status === 'accepted');
   const invitation = waitFor(bob, frame => frame.type === 'game_invite');
   const receipt = await send(alice, {
-    type: 'game_invite', gameType: 'snake', opponent: 'SnakeFixtureBob',
+    type: 'game_invite', gameType, opponent: 'SnakeFixtureBob',
   }, frame => frame.type === 'game_invite_sent');
   const offered = await invitation;
   assert.equal(receipt.gameId, offered.gameId);
@@ -112,21 +112,31 @@ test('real HTTP and websocket: accepted friends play online Snake, reconnect to 
   const bobStarted = await send(bob, { type: 'game_accept', inviteId: offered.inviteId },
     frame => frame.type === 'game_state' && frame.gameId === gameId);
   assert.deepEqual((await aliceStarted).gameData, bobStarted.gameData);
-  const denied = await send(outsider, { type: 'snake_sync', gameId }, frame => frame.type === 'snake_unavailable');
-  assert.deepEqual(denied, { type: 'snake_unavailable', gameId });
+  const syncType = gameType + '_sync';
+  const unavailable = gameType + '_unavailable';
+  const denied = await send(outsider, { type: syncType, gameId }, frame => frame.type === unavailable);
+  assert.deepEqual(denied, { type: unavailable, gameId });
 
-  const aliceTick = waitFor(alice, frame => frame.gameId === gameId &&
-    frame.gameData?.snakes?.SnakeFixtureAlice?.body[0]?.y === 4);
-  const bobTick = waitFor(bob, frame => frame.gameId === gameId &&
-    frame.gameData?.snakes?.SnakeFixtureAlice?.body[0]?.y === 4);
-  alice.send(JSON.stringify({ type: 'game_action', gameId, action: { type: 'direction', direction: 'up' } }));
+  const changed = frame => frame.gameId === gameId && (gameType === 'snake'
+    ? frame.gameData?.snakes?.SnakeFixtureAlice?.body[0]?.y === 4
+    : frame.lastAction?.by === 'SnakeFixtureAlice' &&
+      frame.gameData?.birds?.SnakeFixtureAlice?.velocity === -8);
+  const aliceTick = waitFor(alice, changed);
+  const bobTick = waitFor(bob, changed);
+  const action = gameType === 'snake' ? { type: 'direction', direction: 'up' } : { type: 'flap' };
+  alice.send(JSON.stringify({ type: 'game_action', gameId, action }));
   assert.deepEqual((await aliceTick).gameData, (await bobTick).gameData);
   alice.close();
   const ended = await waitFor(bob, frame => frame.gameId === gameId && frame.state === 'finished');
   const connectedAgain = await open(aliceCookie);
-  const recovered = await send(connectedAgain, { type: 'snake_sync', gameId },
+  const recovered = await send(connectedAgain, { type: syncType, gameId },
     frame => frame.type === 'game_state' && frame.gameId === gameId);
   assert.equal(recovered.state, 'finished');
   assert.deepEqual(recovered.gameData, ended.gameData);
   assert.equal(recovered.winner, ended.winner);
-});
+}
+
+for (const gameType of ['snake', 'flappy']) {
+  test(`real HTTP and websocket: accepted friends play online ${gameType}, recover the final board, and outsiders get no board`,
+    { timeout: 25000 }, t => playOnlineGame(t, gameType));
+}
