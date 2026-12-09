@@ -38,7 +38,7 @@ function availablePort() {
   });
 }
 
-async function startServer(port, ownerUserId = '', developerLoginsPath = '', ringTimeout = '', nitroGrantUsername = '') {
+async function startServer(port, ownerUserId = '', developerLoginsPath = '', ringTimeout = '', nitroGrantUsername = '', questFile = '') {
   const origin = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ['server/server.js'], {
     cwd: path.resolve(__dirname, '..'),
@@ -50,6 +50,8 @@ async function startServer(port, ownerUserId = '', developerLoginsPath = '', rin
       APP_URL: origin,
       DATABASE_URL: databaseFile,
       MINECORD_DEV_LOGINS_PATH: developerLoginsPath,
+      MINECORD_QUESTS_FILE: questFile,
+      MINECORD_QUEST_REWARDS_MODE: questFile ? 'automatic' : '',
       APP_OWNER_USER_ID: ownerUserId,
       APP_OWNER_USERNAME: '',
       APP_OWNER_NITRO_USERNAME: nitroGrantUsername,
@@ -183,6 +185,61 @@ async function closeSocket(socket) {
   socket.close();
   await closed;
 }
+
+test('accepting a friendship automatically credits each player and notifies their sockets', { timeout: 30000 }, async () => {
+  const file = path.join(tempDir, 'friendship-quest.json');
+  writeFileSync(file, JSON.stringify({ quests: [{
+    id: 'first-friendship', title: 'Make a friend', description: 'Accept a friend request.',
+    rewardCredits: 45, completion: { type: 'friend-accepted', startsAt: new Date().toISOString() }
+  }] }));
+  const { origin, child } = await startServer(await availablePort(), '', '', '', '', file);
+  const sockets = [];
+  try {
+    const alice = await createAccount(origin, 'quest_alice');
+    const bob = await createAccount(origin, 'quest_bob');
+    const a = (await openSocket(origin, alice)).socket;
+    sockets.push(a);
+    const b = (await openSocket(origin, bob)).socket;
+    sockets.push(b);
+    const directory = async cookie => {
+      const r = await fetch(origin + '/api/quests', { headers: { Cookie: cookie } });
+      assert.equal(r.status, 200);
+      return r.json();
+    };
+    assert.equal((await directory(alice)).quests[0].completionStatus, 'pending');
+    const invitation = waitFor(b, m => m.type === 'friend_request' && m.from === 'quest_alice');
+    a.send(JSON.stringify({ type: 'friend_request', to: 'quest_bob' }));
+    await invitation;
+    assert.equal((await directory(bob)).hasNewRewards, false);
+
+    const awards = Promise.all(sockets.map(s => waitFor(s, m => m.type === 'quest_reward')));
+    b.send(JSON.stringify({ type: 'friend_accept', with: 'quest_alice' }));
+    assert.deepEqual(await awards, sockets.map(() => ({ type: 'quest_reward', hasNewRewards: true })));
+    for (const cookie of [alice, bob]) {
+      const listing = await directory(cookie);
+      assert.equal(listing.hasNewRewards, true);
+      assert.equal(listing.quests[0].completionStatus, 'rewarded');
+      assert.equal(listing.quests[0].claimedReward, 45);
+      assert.equal(listing.quests[0].newReward, true);
+      const r = await fetch(origin + '/api/quests/evaluate', {
+        method: 'POST', headers: { Cookie: cookie, Origin: origin }
+      });
+      assert.equal(r.status, 200);
+      assert.deepEqual((await r.json()).newRewards, []);
+    }
+    const seen = await fetch(origin + '/api/quests/rewards/seen', {
+      method: 'POST',
+      headers: { Cookie: alice, Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ questIds: ['first-friendship'] })
+    });
+    assert.equal(seen.status, 200);
+    assert.equal((await directory(alice)).hasNewRewards, false);
+    assert.equal((await directory(bob)).hasNewRewards, true);
+  } finally {
+    await Promise.all(sockets.map(closeSocket));
+    await stopServer(child);
+  }
+});
 
 test('serves the app, download page, and separate developer portal routes', { timeout: 30000 }, async () => {
   const port = await availablePort();

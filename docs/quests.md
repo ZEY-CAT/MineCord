@@ -1,36 +1,79 @@
 # Edit the MineCord quest list
 
-The MineCord owner edits a private JSON file outside the project. For example, on Windows, save it as `D:\MinecordPrivateData\quests.json` (UTF-8). Set `MINECORD_QUESTS_FILE` to that full path in the environment used to start the local server. The server does not change the file. It reads the file each time a signed-in player opens Quests, so edits require no restart once the path is set.
+Set `MINECORD_QUESTS_FILE` to an absolute path to a private UTF-8 JSON file
+outside the repository and public directories. For example, on Windows use
+`D:\MinecordPrivateData\quests.json`. The server reads but never edits the
+file. A hosted server needs its own private copy; the PC copy does not change
+the public site.
 
-Copy this generic example and replace its fields:
+The deployed server keeps the previous quest behavior unless you explicitly set
+`MINECORD_QUEST_REWARDS_MODE=automatic`. Before switching, audit the actual
+hosted definitions with the read-only command below and add verified completion
+rules to the objectives that can be detected. Keep the same quest IDs so nobody
+is paid twice. In automatic mode nobody needs a key. If an objective cannot be
+verified, it can remain visible but will not pay until a detector is added.
+To pause automatic rewards, leave this setting unset at the next restart;
+already-earned credits and receipts remain preserved.
 
 ```json
 {
   "quests": [
     {
+      "id": "link-java",
+      "title": "Link Minecraft Java",
+      "description": "Verify your Java profile through Microsoft in MineCord.",
+      "rewardCredits": 100,
+      "completion": {
+        "type": "minecraft-java-linked",
+        "startsAt": "2026-12-08T00:00:00Z"
+      }
+    },
+    {
       "id": "first-build",
       "title": "Show off a build",
-      "description": "Build something you like and share it with your friends.",
+      "description": "Build something you like and show it to a friend.",
       "imageUrl": "https://images.example.com/first-build.png",
-      "rewardCredits": 100,
-      "published": false
+      "rewardCredits": 0
     }
   ]
 }
 ```
 
-- Each ID is unique, at most 48 characters, and uses lowercase letters, digits, or hyphens. IDs start with a letter or digit.
-- Titles are limited to 80 characters and descriptions to 500. Rewards are whole numbers from 0 to 10,000 MineCreds. At most 50 entries and 64 KiB total are accepted.
-- Images are optional. Use a public HTTPS URL from a host you trust, without embedded credentials or expiring access tokens. Players' browsers load the image from its host without sending a referrer. Choose an image you have permission to share.
-- Set `published` to `true` to show the quest, or `false` to keep it private. Omitting `published` publishes it. Signed-in players receive only the approved display fields of published entries, not the JSON file or extra owner notes.
-- Rewards are descriptive by default. MineCord never verifies completion or awards them automatically. To approve a player after you verify their completion, look up their exact MineCord username using the owner-only **Find an account ID** box in Quests and add an entry like this at the top level of your private file alongside `quests`:
+- Valid quests are public to signed-in players by default. Set
+  `"published": false` to keep a draft hidden. Unique IDs use up to 48
+  lowercase letters, digits or hyphens and start with a letter or digit.
+  Titles support 80 characters, descriptions 500, rewards 0–10,000 MineCreds;
+  the maximum is 50 entries and 64 KiB. Optional images must be public HTTPS
+  URLs without credentials. Avoid private information in display fields.
+- Set `completion.type` to `minecraft-java-linked`,
+  `minecraft-bedrock-linked`, `friend-accepted`, or
+  `official-server-greeting`. The first two use verified Microsoft profile
+  links, and the third uses a MineCord friendship accepted on the server.
+  The greeting detector checks only the verified official server's
+  `#general` channel for a saved, unedited greeting by that player.
+  For example, “Hi”, “Hello everyone!”, or “Hey MineCord!” qualifies.
+  DMs, other servers, and edited messages do not count. No extra message
+  copy is retained or exposed in the quest response.
+- For tracked quests, set `startsAt` to the UTC publication time in the exact
+  format shown above (milliseconds are optional). Older actions do not
+  count. An intentionally earlier timestamp can include eligible dated
+  actions, so do not choose a past date unless that is what you intend.
+  Existing friendships without a trusted acceptance timestamp never count.
+  If the rule or date is missing or unsupported, the entry stays visible
+  but cannot automatically complete or award credits.
+- MineCord records completion once per quest ID and account. It credits the
+  configured amount automatically and shows a notification for new positive
+  rewards. Zero-credit quests still record completion without a reward
+  notification. Don't reuse a quest ID for a different objective. No account
+  IDs, individual approval keys, player claims or private chat are needed.
+  Historic rewards already paid stay in player wallets; obsolete
+  `approvedClaims` are ignored.
 
-  ```json
-  "approvedClaims": [
-    { "questId": "first-build", "accountId": "usr-example-1234abcd" }
-  ]
-  ```
+If the file path is unset, the list is empty. If JSON or published display
+fields are invalid, the list is temporarily unavailable. Never upload
+credentials or commit the actual private list to source control.
 
-  Use the exact account ID returned by MineCord, not a display name, username, or GitHub account. The matching signed-in player can then choose **Claim reward** once after onboarding. The server credits the quest's current configured amount and records the claim under the account ID and quest ID. Draft and zero-reward quests cannot be claimed. No other player receives the approval list or sees who is approved. Remove an unclaimed approval to withdraw it, but this does not roll back a reward already claimed. Do not recycle quest IDs for new quests because receipts are retained.
-
-**Hosting:** A file on your PC does not change a hosted MineCord instance. Review the finished list, then explicitly copy it through your hosting dashboard's private configuration or private file mechanism so the running service can read a persistent/private path. Set `MINECORD_QUESTS_FILE` on the service to that path. Do not commit the actual list or put it in publicly served files. An unset path gives an empty list. Invalid JSON or an invalid published entry returns a temporary error; save valid JSON first. No file is uploaded by the application.
+Use `node scripts/inspect-quest-json.js "D:\MinecordPrivateData\quests.json"`
+to audit the file locally. It lists draft, tracked, and published-but-unverified
+quest IDs and may suggest a detector for a narrowly matching title. It never
+changes the file, declares activities completed, or prints private approval IDs.
