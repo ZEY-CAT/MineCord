@@ -51,3 +51,11 @@ who is still connected is not torn down. Recovery is best-effort and bounded
 to two attempts per link lifetime. The answering endpoint waits for the
 same offerer as normal. Physical network handover and TURN relay validation
 are still required before treating recovery as release-verified.
+
+Native peers isolate invalid, duplicate or late trickle candidates from SDP
+failures. If a candidate includes an ICE username fragment, it is matched
+against the accepted remote SDP; a bounded queue holds early candidates until
+their generation is negotiated. A rejected candidate does not stop other
+candidates, including TURN relays, from trying the same link. Credentials and
+candidate data are not logged. This is routing robustness, not confirmation
+that a real relay or cross-network call connected.

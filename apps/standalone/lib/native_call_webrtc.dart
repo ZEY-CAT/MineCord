@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 import 'native_call_macos_share.dart';
+import 'native_remote_ice.dart';
 import 'native_calls.dart';
 import 'native_screen_share.dart';
 
@@ -182,10 +183,17 @@ class WebRtcCallPeer implements NativeCallPeer, NativeCallIceRecovery {
   final void Function(CallFrame) _send;
   final void Function(bool) _connection;
   final _localIce = <CallFrame>[];
-  final _remoteIce = <RTCIceCandidate>[];
+  late final _remoteIce = NativeRemoteIce(
+    (value) => _pc.addCandidate(
+      RTCIceCandidate(
+        value['candidate'] as String,
+        value['sdpMid'] as String?,
+        value['sdpMLineIndex'] as int?,
+      ),
+    ),
+  );
   bool _closed = false;
   bool _localSent = false;
-  bool _hasRemoteDescription = false;
   bool _hasRemoteAudio = false;
   MacOsCallDisplayProvider? _displayProvider;
   NativeScreenShareController<MediaStreamTrack>? displayShare;
@@ -412,28 +420,13 @@ class WebRtcCallPeer implements NativeCallPeer, NativeCallIceRecovery {
         RTCSessionDescription(value['sdp'] as String, kind),
       );
       if (_closed) return;
-      _hasRemoteDescription = true;
-      final pending = List<RTCIceCandidate>.of(_remoteIce);
-      _remoteIce.clear();
-      for (final candidate in pending) {
-        if (_closed) return;
-        await _pc.addCandidate(candidate);
-      }
+      await _remoteIce.remoteDescriptionApplied(value['sdp'] as String);
       if (kind == 'offer' && !_closed) {
         final answer = await _pc.createAnswer();
         if (!_closed) await _publish(answer);
       }
     } else if (signal['candidate'] case final CallFrame value) {
-      final candidate = RTCIceCandidate(
-        value['candidate'] as String,
-        value['sdpMid'] as String?,
-        value['sdpMLineIndex'] as int?,
-      );
-      if (_hasRemoteDescription) {
-        await _pc.addCandidate(candidate);
-      } else if (_remoteIce.length < 128) {
-        _remoteIce.add(candidate);
-      }
+      await _remoteIce.receive(value);
     }
   }
 
@@ -481,7 +474,7 @@ class WebRtcCallPeer implements NativeCallPeer, NativeCallIceRecovery {
     _pc.onConnectionState = null;
     _pc.onTrack = null;
     _localIce.clear();
-    _remoteIce.clear();
+    _remoteIce.close();
     final stopping = _ownsLocal ? _disposeLocal(_local) : Future<void>.value();
     if (localVideo != null) localVideo!.srcObject = null;
     if (remoteVideo != null) remoteVideo!.srcObject = null;
