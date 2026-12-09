@@ -36,3 +36,18 @@ notification should appear. Also check that you can restore the existing
 window after restarting Explorer. Review both portable and packaged builds
 on Windows; Flutter tests only verify the Dart opt-in, privacy and session
 guards, not OS delivery.
+
+### Apple local message alerts
+
+On macOS and in the iPhone/iPad tester, the same session-only switch asks
+the system for permission before posting a generic alert. On Mac it can
+post while MineCord is inactive or its window is minimized. On iPhone/iPad
+it only posts while the OS allows the running app to receive a message
+while backgrounded. It cannot notify after iOS suspends or terminates the
+app. No APNs enrollment, paid service, or background wake is used.
+
+Repeat the two-account check above with each Apple build, allowing and then
+denying notifications. Verify that the notification contains no account or
+chat information, clears when MineCord becomes active, and never appears
+after signing out. On iOS/iPadOS, repeat with the tester suspended; no
+notification is expected. Native build and device checks remain separate.

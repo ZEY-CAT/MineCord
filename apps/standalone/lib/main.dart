@@ -132,8 +132,12 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
         }),
       );
     }
-    if (defaultTargetPlatform == TargetPlatform.windows) {
+    if (defaultTargetPlatform == TargetPlatform.windows ||
+        defaultTargetPlatform == TargetPlatform.macOS) {
       messageAlerts = NativeMessageAlerts(platformChecksMinimized: true);
+    }
+    if (defaultTargetPlatform == TargetPlatform.iOS) {
+      messageAlerts = NativeMessageAlerts();
     }
     final platform = defaultTargetPlatform;
     // Keep native calling opt-in until device permissions and media are verified.
@@ -279,7 +283,8 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     if (visible != _foreground) setState(() => _foreground = visible);
     final client = transport;
     client?.setAppVisible(visible);
-    if (defaultTargetPlatform == TargetPlatform.android) {
+    if (defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS) {
       messageAlerts?.setBackground(state == AppLifecycleState.paused);
     }
     if (defaultTargetPlatform == TargetPlatform.iOS &&
