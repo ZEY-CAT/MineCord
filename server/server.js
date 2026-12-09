@@ -907,7 +907,7 @@ function decorateMessages(messages){return messages.map(message=>{
  const author=data.users[message.from];
  return {...message,role:author?.role||roles.ROLES.MEMBER,...(author?.isBot?{botName:author.displayName.replace(/ \(BOT\)$/,'')}: {})};
 })}
-function sendReady(ws,username){const pending=pendingFriendRequestsFor(username),dmPeers=dmPeersFor(username),friends=acceptedFriendsFor(username);send(ws,{type:'ready',maxCallParticipants:MAX_CALL_PARTICIPANTS,communities:{official:officialServer.availability(data.users[username]),nitro:nitroServer.availability(data.users[username])},callLeaveSupported:true,me:pub(data.users[username]),servers:data.servers.filter(server=>serverHasMember(server,username)).map(serverForMemberView),online:onlineFor(username),members:visibleProfilesFor(username),friends,activities:Object.fromEntries([username,...friends].map(name=>[name,activityPresenceFor(name,username)]).filter(([,activity])=>activity)),pendingInvites:Object.entries(data.invites).filter(([,inv])=>inviteIsUsable(inv)&&inv.target===username).map(([code,inv])=>{const s=data.servers.find(x=>x.id===inv.serverId);return{code,serverId:inv.serverId,serverName:s?.name||'Server',from:inv.createdBy,expires:inv.expires}}),dmPeers,dmUnread:dmUnreadSummary(username),pendingFriendRequests:pending.incoming,sentFriendRequests:pending.outgoing,dmLastMessages:Object.fromEntries(dmPeers.map(peer=>{const messages=data.messages[`dm:${pair(username,peer)}`]||[];return[peer,messages[messages.length-1]||null]})),groupDms:groupDmsFor(username),groupUnread:groupUnreadSummary(username),groupLastMessages:groupLastMessages(username),serverMemberProfiles:serverMemberProfiles(username),onlineSnakeSync:true,onlineFlappySync:true,onlinePaintballSync:true})}
+function sendReady(ws,username){const pending=pendingFriendRequestsFor(username),dmPeers=dmPeersFor(username),friends=acceptedFriendsFor(username);send(ws,{type:'ready',maxCallParticipants:MAX_CALL_PARTICIPANTS,communities:{official:officialServer.availability(data.users[username]),nitro:nitroServer.availability(data.users[username])},callLeaveSupported:true,me:pub(data.users[username]),servers:data.servers.filter(server=>serverHasMember(server,username)).map(serverForMemberView),online:onlineFor(username),members:visibleProfilesFor(username),friends,activities:Object.fromEntries([username,...friends].map(name=>[name,activityPresenceFor(name,username)]).filter(([,activity])=>activity)),pendingInvites:Object.entries(data.invites).filter(([,inv])=>inviteIsUsable(inv)&&inv.target===username).map(([code,inv])=>{const s=data.servers.find(x=>x.id===inv.serverId);return{code,serverId:inv.serverId,serverName:s?.name||'Server',from:inv.createdBy,expires:inv.expires}}),dmPeers,dmUnread:dmUnreadSummary(username),pendingFriendRequests:pending.incoming,sentFriendRequests:pending.outgoing,dmLastMessages:Object.fromEntries(dmPeers.map(peer=>{const messages=data.messages[`dm:${pair(username,peer)}`]||[];return[peer,messages[messages.length-1]||null]})),groupDms:groupDmsFor(username),groupUnread:groupUnreadSummary(username),groupLastMessages:groupLastMessages(username),serverMemberProfiles:serverMemberProfiles(username),onlineSnakeSync:true,onlineFlappySync:true,onlinePaintballSync:true,onlineTicTacToe:true})}
 function broadcastActivity(username){for(const [client,viewer] of clients)if(canViewActivity(viewer,username))send(client,{type:'activity_update',username,activity:activityPresenceFor(username,viewer)})}
 function updateActivity(username,game,active,details={}){if(!data.gameActivities[username])data.gameActivities[username]={};if(!active){delete data.gameActivities[username][game];if(!Object.keys(data.gameActivities[username]).length)delete data.gameActivities[username]}else{const previous=data.gameActivities[username][game],now=Date.now();data.gameActivities[username][game]={startedAt:previous?.startedAt||now,lastSeenAt:now,source:game,playerName:details.playerName||null,serverName:details.serverName||null}}save();broadcastActivity(username)}
 const GAME_NAMES={java:'Minecraft Java',bedrock:'Minecraft Bedrock',eaglercraft:'Eaglercraft'};
@@ -1168,6 +1168,14 @@ function removeNitroVoice(server,username){
 }
 function otherSocketInRoom(username,room,ws){for(const [other,name] of clients)if(other!==ws&&name===username&&socketRooms.get(other)?.has(room))return true;return false}
 function otherSocketInCall(username,callId,ws){for(const [other,name] of clients)if(other!==ws&&name===username&&socketCalls.get(other)?.has(callId))return true;return false}
+function ticTacToeReady(username){return [...clients].some(([socket,name])=>username===name&&socket.ticTacToeReady&&socket.readyState===1)}
+function toTicTacToeSockets(username,payload){for(const [socket,name] of clients)if(name===username&&socket.ticTacToeReady)send(socket,payload)}
+function broadcastTicTacToeConnection(username,connected){
+ for(const game of multiplayer.getGameSessionsForUser(username))if(game.gameType==='tic_tac_toe'&&game.state!=='waiting'){
+  for(const player of game.players)if(player.username!==username)
+   toTicTacToeSockets(player.username,{type:'tic_tac_toe_peer_connection',gameId:game.id,connected});
+ }
+}
 function otherSocketConnected(username,ws){for(const [other,name] of clients)if(other!==ws&&name===username)return true;return false}
 function toOtherSockets(name,ws,payload){for(const [client,user] of clients)if(user===name&&client!==ws)send(client,payload)}
 function toCallSocketsForUser(name,callId,payload){for(const [client,user] of clients)if(user===name&&socketCalls.get(client)?.has(callId))send(client,payload)}
@@ -1500,13 +1508,18 @@ if(m.type==='call_signal'){
  return;
 }
 /* multiplayer games */
-if(m.type==='game_invite'){multiplayer.handleGameInvite(m,{data,users:data.users,clients,isAcceptedFriend,clean,toUser},username,payload=>send(ws,payload),toUser);return}
-if(m.type==='game_accept'){multiplayer.handleGameAccept(m,{data,users:data.users,clients,clean,toUser},username,payload=>send(ws,payload),toUser);return}
+if(m.type==='tic_tac_toe_ready'){if(!ws.ticTacToeReady){ws.ticTacToeReady=true;broadcastTicTacToeConnection(username,true)}return}
+if(m.type==='game_invite'){
+ const destination=m.gameType==='tic_tac_toe'?toTicTacToeSockets:toUser;
+ multiplayer.handleGameInvite(m,{data,users:data.users,clients,isAcceptedFriend,clean,toUser,ticTacToeReady},username,payload=>send(ws,payload),destination);return
+}
+if(m.type==='game_accept'){multiplayer.handleGameAccept(m,{data,users:data.users,clients,isAcceptedFriend,ticTacToeReady,clean,toUser},username,payload=>send(ws,payload),toUser);return}
 if(m.type==='game_decline'){multiplayer.handleGameDecline(m,{data,users:data.users,clients,clean,toUser},username,payload=>send(ws,payload),toUser);return}
 if(m.type==='snake_sync'){multiplayer.handleSnakeSync(m,username,payload=>send(ws,payload));return}
 if(m.type==='flappy_sync'){multiplayer.handleFlappySync(m,username,payload=>send(ws,payload));return}
 if(m.type==='paintball_sync'){multiplayer.handlePaintballSync(m,username,payload=>send(ws,payload));return}
 if(m.type==='game_action'){multiplayer.handleGameAction(m,{data,users:data.users,clients,clean,toUser},username,payload=>send(ws,payload),toUser);return}
+if(m.type==='tic_tac_toe_sync'){multiplayer.handleTicTacToeSync(m,username,payload=>send(ws,payload));return}
 if(m.type==='game_leave'){multiplayer.handleGameLeave(m,{data,users:data.users,clients,clean,toUser},username,payload=>send(ws,payload),toUser);return}
 if(m.type==='friend_invite'){multiplayer.handleFriendInvite(m,{data,users:data.users,clients,isAcceptedFriend,clean,toUser},username,payload=>send(ws,payload),toUser);return}
 if(m.type==='friend_invite_accept'){multiplayer.handleFriendInviteAccept(m,{data,users:data.users,clients,clean,toUser},username,payload=>send(ws,payload),toUser);return}
@@ -1516,6 +1529,7 @@ if(m.type==='friend_invite_decline'){multiplayer.handleFriendInviteDecline(m,{da
 ws.on('close',()=>{
  if(!username)return;
  clients.delete(ws);
+ if(ws.ticTacToeReady&&!ticTacToeReady(username))broadcastTicTacToeConnection(username,false);
  if (![...clients.values()].includes(username) && multiplayer.getGameSessionsForUser(username).some(game=>game.state==='playing')) broadcastActivity(username);
  const roomsForSocket=socketRooms.get(ws)||new Set();
  for(const room of roomsForSocket){

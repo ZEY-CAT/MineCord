@@ -89,17 +89,22 @@ async function playOnlineGame(t, gameType) {
     return cookie;
   }
 
-  async function open(cookie) {
+  async function open(cookie, registerGame = true) {
     const socket = new WebSocket(origin.replace('http', 'ws'), { headers: { Cookie: cookie, Origin: origin } });
     sockets.push(socket);
-    const capability = { snake: 'onlineSnakeSync', flappy: 'onlineFlappySync', paintball: 'onlinePaintballSync' }[gameType];
+    const capability = { snake: 'onlineSnakeSync', flappy: 'onlineFlappySync', paintball: 'onlinePaintballSync', tic_tac_toe: 'onlineTicTacToe' }[gameType];
     assert.equal((await waitFor(socket, frame => frame.type === 'ready'))[capability], true);
+    if (gameType === 'tic_tac_toe' && registerGame) {
+      // hello's reply is a processing barrier, not a timing assumption.
+      socket.send(JSON.stringify({ type: 'tic_tac_toe_ready' }));
+      await send(socket, { type: 'hello' }, frame => frame.type === 'ready');
+    }
     return socket;
   }
 
   const aliceCookie = await account('SnakeFixtureAlice');
   const alice = await open(aliceCookie);
-  const bob = await open(await account('SnakeFixtureBob'));
+  const bob = await open(await account('SnakeFixtureBob'), gameType !== 'tic_tac_toe');
   const outsider = await open(await account('SnakeFixtureViewer'));
   const before = await send(alice, {
     type: 'game_invite', gameType, opponent: 'SnakeFixtureBob',
@@ -110,6 +115,14 @@ async function playOnlineGame(t, gameType) {
   await friendRequest;
   await send(bob, { type: 'friend_accept', with: 'SnakeFixtureAlice' },
     frame => frame.type === 'friend_status' && frame.status === 'accepted');
+  if (gameType === 'tic_tac_toe') {
+    const unsupported = await send(alice, {
+      type: 'game_invite', gameType, opponent: 'SnakeFixtureBob',
+    }, frame => frame.type === 'error');
+    assert.match(unsupported.message, /standalone app/i);
+    bob.send(JSON.stringify({ type: 'tic_tac_toe_ready' }));
+    await send(bob, { type: 'hello' }, frame => frame.type === 'ready');
+  }
   const invitation = waitFor(bob, frame => frame.type === 'game_invite');
   const receipt = await send(alice, {
     type: 'game_invite', gameType, opponent: 'SnakeFixtureBob',
@@ -125,6 +138,73 @@ async function playOnlineGame(t, gameType) {
   const unavailable = gameType + '_unavailable';
   const denied = await send(outsider, { type: syncType, gameId }, frame => frame.type === unavailable);
   assert.deepEqual(denied, { type: unavailable, gameId });
+
+  if (gameType === 'tic_tac_toe') {
+    assert.equal(bobStarted.yourColor, 'o');
+    assert.deepEqual(bobStarted.gameData.board, Array(9).fill(null));
+    const messageFor = action => ({ type: 'game_action', gameId, action });
+    const broadcast = async (actor, action, predicate) => {
+      const matches = frame => frame.gameId === gameId && frame.type === 'game_state' && predicate(frame);
+      const a = waitFor(alice, matches);
+      const b = waitFor(bob, matches);
+      actor.send(JSON.stringify(messageFor(action)));
+      assert.deepEqual((await a).gameData, (await b).gameData);
+      return b;
+    };
+    const error = frame => frame.type === 'error';
+    assert.match((await send(bob, messageFor({ type: 'move', cell: 0, round: 1, revision: 0 }), error)).message, /not available/i);
+    assert.match((await send(outsider, messageFor({ type: 'move', cell: 0, round: 1, revision: 0 }), error)).message, /not a player/i);
+    let rev = 0;
+    for (const i of [0, 3, 1, 4, 2]) {
+      const mark = rev % 2 ? 'o' : 'x';
+      const frame = await broadcast(
+        mark === 'x' ? alice : bob, { type: 'move', cell: i, round: 1, revision: rev++ },
+        event => event.gameData?.board?.[i] === mark,
+      );
+      assert.equal(frame.gameData.revision, rev);
+      if (i === 2) {
+        assert.equal(frame.state, 'finished');
+        assert.equal(frame.winner, 'SnakeFixtureAlice');
+        assert.equal(frame.gameData.scores.x, 1);
+      }
+    }
+    const firstVote = await broadcast(alice, { type: 'rematch', round: 1 },
+      frame => frame.gameData?.rematch?.includes('x'));
+    assert.equal(firstVote.state, 'finished');
+    assert.match((await send(alice, messageFor({ type: 'rematch', round: 1 }), error)).message, /no longer available/i);
+    const secondRound = await broadcast(bob, { type: 'rematch', round: 1 },
+      frame => frame.gameData?.round === 2);
+    assert.equal(secondRound.state, 'playing');
+    assert.deepEqual(secondRound.gameData.scores, { x: 1, o: 0, draws: 0 });
+    assert.match((await send(alice, messageFor({ type: 'move', cell: 5, round: 1, revision: 0 }), error)).message, /board has changed/i);
+    rev = 0;
+    let latest;
+    for (const i of [0, 1, 2, 4, 3, 5, 7, 6, 8]) {
+      const mark = rev % 2 ? 'o' : 'x';
+      latest = await broadcast(mark === 'x' ? alice : bob,
+        { type: 'move', cell: i, round: 2, revision: rev++ },
+        frame => frame.gameData?.board?.[i] === mark);
+    }
+    assert.equal(latest.state, 'finished');
+    assert.equal(latest.winner, null);
+    assert.equal(latest.reason, 'draw');
+    assert.equal(latest.gameData.scores.draws, 1);
+    const disconnected = waitFor(bob, frame => frame.type === 'tic_tac_toe_peer_connection' && frame.connected === false);
+    alice.close();
+    await disconnected;
+    const restored = waitFor(bob, frame => frame.type === 'tic_tac_toe_peer_connection' && frame.connected === true);
+    const connectedAgain = await open(aliceCookie);
+    await restored;
+    const recovered = await send(connectedAgain, { type: syncType, gameId },
+      frame => frame.type === 'game_state' && frame.gameId === gameId);
+    assert.deepEqual(recovered.gameData, latest.gameData);
+    const left = waitFor(bob, frame => frame.type === 'game_leave' && frame.gameId === gameId);
+    connectedAgain.send(JSON.stringify({ type: 'game_leave', gameId }));
+    await left;
+    assert.deepEqual(await send(bob, { type: syncType, gameId }, frame => frame.type === unavailable),
+      { type: unavailable, gameId });
+    return;
+  }
 
   let ended;
   if (gameType === 'paintball') {
@@ -177,3 +257,6 @@ for (const gameType of ['snake', 'flappy', 'paintball']) {
   test(`real HTTP and websocket: accepted friends play online ${gameType}, recover the final board, and outsiders get no board`,
     { timeout: 25000 }, t => playOnlineGame(t, gameType));
 }
+
+test('real HTTP and websocket: Tic-tac-toe invitation, synchronization, win, draw, rematch, disconnect, reconnect and leave',
+  { timeout: 25000 }, t => playOnlineGame(t, 'tic_tac_toe'));

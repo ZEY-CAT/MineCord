@@ -1,10 +1,12 @@
 const { randomUUID } = require('node:crypto');
+const ticTacToe = require('./tic-tac-toe');
 
 const GAME_TYPES = {
   CHESS: 'chess',
   SNAKE: 'snake',
   FLAPPY: 'flappy',
-  PAINTBALL: 'paintball'
+  PAINTBALL: 'paintball',
+  TIC_TAC_TOE: 'tic_tac_toe'
 };
 
 const GAME_STATES = {
@@ -27,7 +29,7 @@ function generateGameId() {
 }
 
 function createGameSession(gameType, creator, opponent) {
-  const id = generateGameId();
+  const id = gameType === GAME_TYPES.TIC_TAC_TOE ? 'game-' + randomUUID() : generateGameId();
   const session = {
     id,
     gameType,
@@ -127,6 +129,21 @@ function handleGameInvite(msg, context, username, send, toUser) {
     return;
   }
 
+  if (gameType === GAME_TYPES.TIC_TAC_TOE &&
+      (!context.ticTacToeReady?.(username) || !context.ticTacToeReady?.(opponent))) {
+    send({ type: 'error', message: 'Both players must open the current MineCord standalone app.' });
+    return;
+  }
+
+  if (gameType === GAME_TYPES.TIC_TAC_TOE &&
+      [...getGameSessionsForUser(username), ...getGameSessionsForUser(opponent)]
+        .some(s => s.gameType === gameType &&
+          (s.state === GAME_STATES.PLAYING ||
+           (s.state === GAME_STATES.WAITING && s.inviteExpires >= Date.now())))) {
+    send({ type: 'error', message: 'A player is already in a Tic-tac-toe match or invitation.' });
+    return;
+  }
+
   const session = createGameSession(gameType, username, opponent);
   session.toUser = toUser;
   const inviteId = 'invite-' + randomUUID();
@@ -171,6 +188,12 @@ function handleGameAccept(msg, context, username, send, toUser) {
   }
   if (session.state !== GAME_STATES.WAITING || player.ready) {
     send({ type: 'error', message: 'This game invitation is no longer awaiting acceptance.' });
+    return;
+  }
+  if (session.gameType === GAME_TYPES.TIC_TAC_TOE &&
+      (!context.isAcceptedFriend?.(session.players[0].username, username) ||
+       !session.players.every(p => context.ticTacToeReady?.(p.username)))) {
+    send({ type: 'error', message: 'Both friends must be connected in the current standalone app.' });
     return;
   }
   player.ready = true;
@@ -235,10 +258,6 @@ function handleGameAction(msg, context, username, send, toUser) {
     send({ type: 'error', message: 'Game not found.' });
     return;
   }
-  if (session.state !== GAME_STATES.PLAYING) {
-    send({ type: 'error', message: 'Game is not in progress.' });
-    return;
-  }
   const player = session.players.find(p => p.username === username);
   if (!player) {
     send({ type: 'error', message: 'You are not a player in this game.' });
@@ -250,6 +269,31 @@ function handleGameAction(msg, context, username, send, toUser) {
     return;
   }
 
+  if (session.gameType === GAME_TYPES.TIC_TAC_TOE &&
+      session.state === GAME_STATES.FINISHED && action.type === 'rematch') {
+    const board = session.gameData;
+    if (action.round !== board.round || board.rematch.includes(player.color)) {
+      send({ type: 'error', message: 'This rematch request is no longer available.' });
+      return;
+    }
+    board.rematch.push(player.color);
+    board.revision++;
+    session.updatedAt = Date.now();
+    if (board.rematch.length === 2) {
+      session.gameData = ticTacToe.newBoard(board.round + 1, board.scores);
+      session.state = GAME_STATES.PLAYING;
+      session.winner = null;
+      session.finishReason = null;
+      session.finishedAt = null;
+    }
+    broadcastGameState(session);
+    return;
+  }
+
+  if (session.state !== GAME_STATES.PLAYING) {
+    send({ type: 'error', message: 'Game is not in progress.' });
+    return;
+  }
   if (session.gameType === GAME_TYPES.CHESS && expireChessClock(session, Date.now())) {
     broadcastGameState(session);
     return;
@@ -287,6 +331,10 @@ function handlePaintballSync(message, username, send) {
   handleGameSync(message, username, send, GAME_TYPES.PAINTBALL);
 }
 
+function handleTicTacToeSync(message, username, send) {
+  handleGameSync(message, username, send, GAME_TYPES.TIC_TAC_TOE);
+}
+
 function handleGameSync({ gameId }, username, send, gameType) {
   if (typeof gameId !== 'string' || gameId.length > 100) return;
   const session = gameSessions.get(gameId);
@@ -321,6 +369,11 @@ function handleGameLeave(msg, context, username, send, toUser) {
 
 function initializeGameData(session) {
   switch (session.gameType) {
+    case GAME_TYPES.TIC_TAC_TOE:
+      session.players[0].color = 'x';
+      session.players[1].color = 'o';
+      session.gameData = ticTacToe.newBoard();
+      break;
     case GAME_TYPES.CHESS:
       session.gameData = {
         board: [
@@ -413,6 +466,11 @@ function generatePaintballObstacles() {
 
 function processGameAction(session, player, action) {
   switch (session.gameType) {
+    case GAME_TYPES.TIC_TAC_TOE: {
+      const result = ticTacToe.applyMove(session.gameData, player.color, action);
+      if (result.reason === 'line') result.winner = player.username;
+      return result;
+    }
     case GAME_TYPES.CHESS:
       return processChessAction(session, player, action);
     case GAME_TYPES.SNAKE:
@@ -1115,6 +1173,7 @@ module.exports = {
   handleSnakeSync,
   handleFlappySync,
   handlePaintballSync,
+  handleTicTacToeSync,
   handleFriendInvite,
   handleFriendInviteAccept,
   handleFriendInviteDecline
