@@ -10,6 +10,7 @@ import 'native_calls.dart';
 import 'native_oauth.dart';
 import 'native_online_flappy.dart';
 import 'native_online_paintball.dart';
+import 'native_online_tic_tac_toe.dart';
 import 'native_online_snake.dart';
 import 'native_multiplayer.dart';
 import 'native_quests.dart';
@@ -142,6 +143,7 @@ final class HttpMineCordApi
   bool _onlineSnakeSync = false;
   bool _onlineFlappySync = false;
   bool _onlinePaintballSync = false;
+  bool _onlineTicTacToe = false;
 
   @override
   bool get groupCallsSupported =>
@@ -946,6 +948,25 @@ final class HttpMineCordApi
     },
   );
 
+  late final onlineTicTacToe = NativeOnlineTicTacToe(
+    events: events,
+    fetchFriends: fetchFriends,
+    supportsSync: () => chatSocketReady && _onlineTicTacToe,
+    exchange: (request, matches) => _enqueue(
+      () => _exchange(
+        request,
+        matches,
+        timeoutMessage: 'The server did not confirm the Tic-tac-toe request.',
+      ),
+    ),
+    send: (frame) async {
+      final socket = _socket;
+      if (!chatSocketReady || socket == null) throw _unavailable;
+      // Real-time turns must not queue behind history or reopen an old match.
+      socket.add(jsonEncode(frame));
+    },
+  );
+
   Future<void> markDirectRead(String peer) => _enqueue(() async {
     await _connect();
     final socket = _socket;
@@ -1040,6 +1061,9 @@ final class HttpMineCordApi
             _onlineSnakeSync = response['onlineSnakeSync'] == true;
             _onlineFlappySync = response['onlineFlappySync'] == true;
             _onlinePaintballSync = response['onlinePaintballSync'] == true;
+            _onlineTicTacToe = response['onlineTicTacToe'] == true;
+            if (_onlineTicTacToe)
+              socket.add(jsonEncode({'type': 'tic_tac_toe_ready'}));
           }
           if (!_events.isClosed &&
               (_callTypes.contains(response['type']) ||
@@ -1062,6 +1086,8 @@ final class HttpMineCordApi
                     'snake_unavailable',
                     'flappy_unavailable',
                     'paintball_unavailable',
+                    'tic_tac_toe_unavailable',
+                    'tic_tac_toe_peer_connection',
                     'quest_reward',
                     'message',
                   }.contains(response['type']))) {
@@ -1097,6 +1123,9 @@ final class HttpMineCordApi
       if (_socket != socket) throw _unavailable;
       _socketReadyAt = DateTime.now();
       _sendAppVisibility();
+      if (_onlineTicTacToe && !_events.isClosed) {
+        _events.add({'type': 'tic_tac_toe_transport_ready'});
+      }
       if (background && !_events.isClosed) {
         _events.add({'type': 'chat_transport_reconnected'});
       }

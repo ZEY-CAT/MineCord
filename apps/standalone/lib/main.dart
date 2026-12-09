@@ -37,6 +37,8 @@ import 'native_flappy_screen.dart';
 import 'native_paintball_screen.dart';
 import 'native_snake_screen.dart';
 import 'native_tic_tac_toe_screen.dart';
+import 'native_online_tic_tac_toe.dart';
+import 'native_online_tic_tac_toe_screen.dart';
 import 'notifications.dart';
 import 'pet_screen.dart';
 import 'performance_policy.dart';
@@ -101,6 +103,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   NativeOnlineSnakeController? onlineSnake;
   NativeOnlineFlappyController? onlineFlappy;
   NativeOnlinePaintballController? onlinePaintball;
+  NativeOnlineTicTacToeController? onlineTicTacToe;
   Map<String, String> acceptedCallPeers = {};
   bool requestingAlerts = false;
   WindowsGameSharing? gameSharing;
@@ -884,6 +887,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     onlineSnake?.dispose();
     onlineFlappy?.dispose();
     onlinePaintball?.dispose();
+    onlineTicTacToe?.dispose();
     if (browserAuth != null) {
       browserChannel.setMethodCallHandler(null);
       browserAuth?.cancelPending();
@@ -1073,6 +1077,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     onlineSnake?.dispose();
     onlineFlappy?.dispose();
     onlinePaintball?.dispose();
+    onlineTicTacToe?.dispose();
     final desktop = const {
       TargetPlatform.windows,
       TargetPlatform.macOS,
@@ -1096,6 +1101,12 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       onlinePaintball = client != null && desktop
           ? NativeOnlinePaintballController(
               client.onlinePaintball,
+              username: username,
+            )
+          : null;
+      onlineTicTacToe = client != null
+          ? NativeOnlineTicTacToeController(
+              client.onlineTicTacToe,
               username: username,
             )
           : null;
@@ -1217,6 +1228,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     onlineSnake?.dispose();
     onlineFlappy?.dispose();
     onlinePaintball?.dispose();
+    onlineTicTacToe?.dispose();
     setState(() {
       signingIn = busy;
       account = null;
@@ -1224,6 +1236,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       onlineSnake = null;
       onlineFlappy = null;
       onlinePaintball = null;
+      onlineTicTacToe = null;
       _newQuestRewards = false;
       selected = null;
       history = [];
@@ -2069,6 +2082,26 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                 ),
               ),
             ),
+            if (onlineTicTacToe case final online?)
+              ListenableBuilder(
+                listenable: online,
+                builder: (context, child) => ListTile(
+                  leading: Badge(
+                    isLabelVisible: online.hasIncomingInvite,
+                    child: const Icon(Icons.grid_3x3_outlined),
+                  ),
+                  title: const Text('Tic-tac-toe (online)'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => unawaited(
+                    navigator.currentState?.push<void>(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            NativeOnlineTicTacToeScreen(controller: online),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             const Divider(),
             const ListTile(title: Text('Servers & text channels')),
             for (final thread in channels)

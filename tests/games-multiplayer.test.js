@@ -16,7 +16,7 @@ function startGame(gameType) {
   const session = createGameSession(gameType, 'GameAlice', 'GameBob');
   session.inviteId = `test-${session.id}`;
   session.inviteExpires = Date.now() + 60_000;
-  const context = { data: { users: { GameAlice: {}, GameBob: {} } }, users: {}, clients: new Map(), clean: value => value };
+  const context = { data: { users: { GameAlice: {}, GameBob: {} } }, users: {}, clients: new Map(), clean: value => value, isAcceptedFriend: () => true, ticTacToeReady: () => true };
   const events = [];
   handleGameAccept({ inviteId: session.inviteId }, context, 'GameBob', () => {}, (username, payload) => events.push({ username, payload }));
   assert.equal(session.state, 'playing');
