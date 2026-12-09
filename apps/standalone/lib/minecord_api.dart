@@ -8,6 +8,7 @@ import 'minecord_presence.dart';
 import 'minecraft_hub.dart';
 import 'native_calls.dart';
 import 'native_oauth.dart';
+import 'native_online_flappy.dart';
 import 'native_online_snake.dart';
 import 'native_multiplayer.dart';
 import 'native_quests.dart';
@@ -137,6 +138,7 @@ final class HttpMineCordApi
   ];
   bool _callLeaveSupported = false;
   bool _onlineSnakeSync = false;
+  bool _onlineFlappySync = false;
 
   @override
   bool get groupCallsSupported =>
@@ -867,6 +869,25 @@ final class HttpMineCordApi
     },
   );
 
+  late final onlineFlappy = NativeOnlineFlappy(
+    events: events,
+    fetchFriends: fetchFriends,
+    supportsSync: () => chatSocketReady && _onlineFlappySync,
+    exchange: (request, matches) => _enqueue(
+      () => _exchange(
+        request,
+        matches,
+        timeoutMessage: 'The server did not confirm the Flappy request.',
+      ),
+    ),
+    send: (frame) async {
+      final socket = _socket;
+      if (!chatSocketReady || socket == null) throw _unavailable;
+      // Real-time turns must not queue behind history or reopen an old match.
+      socket.add(jsonEncode(frame));
+    },
+  );
+
   Future<void> markDirectRead(String peer) => _enqueue(() async {
     await _connect();
     final socket = _socket;
@@ -959,6 +980,7 @@ final class HttpMineCordApi
           if (response['type'] == 'ready') {
             _callLeaveSupported = response['callLeaveSupported'] == true;
             _onlineSnakeSync = response['onlineSnakeSync'] == true;
+            _onlineFlappySync = response['onlineFlappySync'] == true;
           }
           if (!_events.isClosed &&
               (_callTypes.contains(response['type']) ||
@@ -979,6 +1001,7 @@ final class HttpMineCordApi
                     'game_invite_declined',
                     'game_leave',
                     'snake_unavailable',
+                    'flappy_unavailable',
                     'quest_reward',
                     'message',
                   }.contains(response['type']))) {
