@@ -37,9 +37,14 @@
                 <ListView.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" /></DataTemplate></ListView.ItemTemplate>
             </ListView>
             <Grid Grid.Row="2" Grid.Column="1">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                <TextBox x:Name="Composer" Header="Message" MaxLength="2000" TextWrapping="Wrap" IsEnabled="False" />
-                <Button x:Name="Send" Content="Send" Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Bottom"
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="Composer" Header="Message" MaxLength="2000" TextWrapping="Wrap" IsEnabled="False"
+                         PreventKeyboardDisplayOnProgrammaticFocus="True" AutomationProperties.Name="Message draft" />
+                <Button x:Name="TypeMessage" Content="Type" Grid.Column="1" Margin="8,0,0,0" VerticalAlignment="Bottom"
+                        Click="TypeMessageClicked" IsEnabled="False" AutomationProperties.Name="Open message keyboard" />
+                <Button x:Name="Send" Content="Send" Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Bottom"
                         Click="SendClicked" IsEnabled="False" />
             </Grid>
         </Grid>

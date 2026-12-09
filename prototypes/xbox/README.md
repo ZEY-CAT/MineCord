@@ -9,6 +9,15 @@ history on selection or refresh, confirmed sends, and sign-out. Suspend clears
 the local session and chat rather than leaving private content on a shared display.
 It does not persist credentials or claim remote revocation on suspend.
 
+Select a conversation, use **Type** to focus the native message editor and
+request the [system input pane](https://learn.microsoft.com/en-us/uwp/api/windows.ui.viewmanagement.inputpane),
+then use **Send** separately. Pane dismissal is not a send. If the system keeps
+a hardware keyboard active, the focused editor still accepts typing. Focus
+returns to Type only while the same conversation and its draft still have focus.
+On an authorized Xbox, also verify that opening/closing the pane without a
+hardware keyboard preserves the draft, and that switching rooms or suspending
+while the pane is open does not restore obsolete focus or text.
+
 No Xbox/social APIs, calling, background microphone, push notifications, OAuth,
 friend management, creating or managing groups, activity sharing, or retail update path is wired
 here yet. There are no Eaglercraft controls or game code. An Xbox-compatible

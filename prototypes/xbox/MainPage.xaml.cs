@@ -1,6 +1,8 @@
 using System;
 using System.Linq;
 using System.Threading.Tasks;
+using Windows.UI.Core;
+using Windows.UI.ViewManagement;
 using Windows.UI.Xaml;
 using Windows.UI.Xaml.Automation.Peers;
 using Windows.UI.Xaml.Controls;
@@ -13,11 +15,58 @@ namespace MineCord.Xbox
         private ConsoleRoom current;
         private bool busy;
         private int generation;
+        private InputPane inputPane;
+        private ConsoleRoom keyboardRoom;
 
         public MainPage()
         {
             InitializeComponent();
-            Loaded += (_, __) => Username.Focus(FocusState.Programmatic);
+            Loaded += PageLoaded;
+            Unloaded += PageUnloaded;
+        }
+
+        private void PageLoaded(object sender, RoutedEventArgs args)
+        {
+            if (inputPane == null)
+            {
+                inputPane = InputPane.GetForCurrentView();
+                inputPane.Hiding += KeyboardHiding;
+            }
+            Username.Focus(FocusState.Programmatic);
+        }
+
+        private void PageUnloaded(object sender, RoutedEventArgs args)
+        {
+            keyboardRoom = null;
+            if (inputPane == null) return;
+            inputPane.Hiding -= KeyboardHiding;
+            inputPane = null;
+        }
+
+        private void TypeMessageClicked(object sender, RoutedEventArgs args)
+        {
+            if (busy || current == null || !Composer.Focus(FocusState.Programmatic)) return;
+
+            // The UWP input pane is best-effort. A physical keyboard can type into
+            // the focused edit control without the pane; Enter does not send.
+            keyboardRoom = current;
+            if (inputPane?.TryShow() != true) keyboardRoom = null;
+        }
+
+        private async void KeyboardHiding(InputPane sender, InputPaneVisibilityEventArgs args)
+        {
+            var target = keyboardRoom;
+            keyboardRoom = null;
+            if (target == null) return;
+            var expectedGeneration = generation;
+            await Dispatcher.RunAsync(CoreDispatcherPriority.Low, () =>
+            {
+                // Never steal focus from a different control, room or account.
+                if (generation == expectedGeneration && !busy && inputPane == sender &&
+                    target.SameConversation(current) &&
+                    ReferenceEquals(FocusManager.GetFocusedElement(), Composer))
+                    TypeMessage.Focus(FocusState.Programmatic);
+            });
         }
 
         private async Task RunAsync(Func<int, Task> action, string failure)
@@ -26,7 +75,7 @@ namespace MineCord.Xbox
             var run = generation;
             busy = true;
             SignIn.IsEnabled = Reload.IsEnabled = SignOut.IsEnabled = false;
-            Send.IsEnabled = Rooms.IsEnabled = false;
+            Send.IsEnabled = Rooms.IsEnabled = TypeMessage.IsEnabled = false;
             try { await action(run); }
             catch (Exception)
             {
@@ -38,7 +87,7 @@ namespace MineCord.Xbox
                 {
                     busy = false;
                     SignIn.IsEnabled = Reload.IsEnabled = SignOut.IsEnabled = Rooms.IsEnabled = true;
-                    Send.IsEnabled = current != null;
+                    Send.IsEnabled = TypeMessage.IsEnabled = current != null;
                     Composer.IsEnabled = current != null;
                 }
             }
@@ -91,13 +140,15 @@ namespace MineCord.Xbox
         public void HidePrivateChat()
         {
             generation++;
+            keyboardRoom = null;
+            inputPane?.TryHide();
             api.Dispose();
             api = new MineCordConsoleClient();
             busy = false;
             current = null;
             Rooms.ItemsSource = Messages.ItemsSource = null;
             Composer.Text = Username.Text = Password.Password = "";
-            Composer.IsEnabled = Send.IsEnabled = false;
+            Composer.IsEnabled = Send.IsEnabled = TypeMessage.IsEnabled = false;
             SignIn.IsEnabled = Reload.IsEnabled = SignOut.IsEnabled = Rooms.IsEnabled = true;
             ChatPanel.Visibility = Visibility.Collapsed;
             LoginPanel.Visibility = Visibility.Visible;
@@ -136,6 +187,10 @@ namespace MineCord.Xbox
         {
             if (!(args.ClickedItem is ConsoleRoom room)) return;
             await RunAsync(run => LoadMessagesAsync(run, room), "MineCord could not open that conversation.");
+            if (!busy && room.SameConversation(current) &&
+                (FocusManager.GetFocusedElement() == null ||
+                 ReferenceEquals(FocusManager.GetFocusedElement(), Rooms)))
+                TypeMessage.Focus(FocusState.Programmatic);
         }
 
         private async Task LoadMessagesAsync(int run, ConsoleRoom room)
@@ -143,6 +198,8 @@ namespace MineCord.Xbox
             var sameRoom = room.SameConversation(current);
             if (!sameRoom)
             {
+                keyboardRoom = null;
+                inputPane?.TryHide();
                 current = null;
                 Messages.ItemsSource = null;
                 Composer.Text = "";
