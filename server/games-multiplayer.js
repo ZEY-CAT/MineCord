@@ -1,3 +1,5 @@
+const { randomUUID } = require('node:crypto');
+
 const GAME_TYPES = {
   CHESS: 'chess',
   SNAKE: 'snake',
@@ -127,7 +129,7 @@ function handleGameInvite(msg, context, username, send, toUser) {
 
   const session = createGameSession(gameType, username, opponent);
   session.toUser = toUser;
-  const inviteId = 'invite-' + Date.now().toString(36);
+  const inviteId = 'invite-' + randomUUID();
 
   session.inviteId = inviteId;
   session.inviteExpires = Date.now() + 60000;
@@ -270,6 +272,23 @@ function handleGameAction(msg, context, username, send, toUser) {
   if (action.type !== 'controls' || session.gameType !== GAME_TYPES.PAINTBALL) {
     broadcastGameState(session, { lastAction: { by: username, action, result } });
   }
+}
+
+// A reconnected participant can recover even a terminal board missed offline.
+function handleSnakeSync({ gameId }, username, send) {
+  if (typeof gameId !== 'string' || gameId.length > 100) return;
+  const session = gameSessions.get(gameId);
+  const player = session?.players.find(player => player.username === username);
+  if (!player || session.gameType !== GAME_TYPES.SNAKE ||
+      ![GAME_STATES.PLAYING, GAME_STATES.FINISHED].includes(session.state)) {
+    send({ type: 'snake_unavailable', gameId });
+    return;
+  }
+  send({
+    type: 'game_state', gameId, gameType: session.gameType, state: session.state,
+    gameData: session.gameData, players: session.players, yourColor: player.color,
+    winner: session.winner || null, reason: session.finishReason || null
+  });
 }
 
 function handleGameLeave(msg, context, username, send, toUser) {
@@ -1081,6 +1100,7 @@ module.exports = {
   handleGameDecline,
   handleGameAction,
   handleGameLeave,
+  handleSnakeSync,
   handleFriendInvite,
   handleFriendInviteAccept,
   handleFriendInviteDecline
