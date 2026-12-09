@@ -13,6 +13,7 @@ final class CallDisplayBridge: NSObject {
   private var observer: CallDisplayPickerObserver?
   private var selection: (String, SCContentFilter)?
   private var starting: FlutterResult?
+  private var startTimer: DispatchWorkItem?
   private var capture: CallDisplayCapture?
   private var waiters: [FlutterResult] = []
 
@@ -64,11 +65,18 @@ final class CallDisplayBridge: NSObject {
       starting = result
       let session = CallDisplayCapture(factory: factory)
       capture = session
+      let timeout = DispatchWorkItem { [weak self, weak session] in
+        guard let self, let session, self.capture === session else { return }
+        self.stop(session)
+      }
+      startTimer = timeout
+      DispatchQueue.main.asyncAfter(deadline: .now() + 10, execute: timeout)
       do {
         try session.start(filter: selected.1) { [weak self, weak session] (ok: Bool) in
           guard let self, let session, self.capture === session,
             let completion = self.starting else { return }
           self.starting = nil
+          self.clearStartTimer()
           if ok {
             tracks.setObject(LocalVideoTrack(track: session.track), forKey: session.id as NSString)
             completion(session.id)
@@ -100,16 +108,31 @@ final class CallDisplayBridge: NSObject {
       }
       selection = nil
       finishChoice(nil)
-      if starting != nil, let capture { stop(capture) }
+      // The OS can acknowledge just before Dart's cancellation is handled.
+      // Ownership is still exact, so do not leave that stream running while
+      // Dart rejects the late result.
+      if let capture {
+        stop(capture)
+      } else {
+        owner = nil
+        SCContentSharingPicker.shared.isActive = false
+      }
       result(nil)
     default:
       result(FlutterMethodNotImplemented)
     }
   }
 
+  private func clearStartTimer() {
+    startTimer?.cancel()
+    startTimer = nil
+  }
+
   private func stop(_ session: CallDisplayCapture) {
     guard capture === session else { return }
     capture = nil
+    owner = nil
+    clearStartTimer()
     session.stop()
     FlutterWebRTCPlugin.instance(for: messenger)?
       .localTracks?.removeObject(forKey: session.id)
@@ -196,10 +219,12 @@ private final class CallDisplayCapture: NSObject, SCStreamOutput, SCStreamDelega
     try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: output)
     self.stream = stream
     self.ended = ended
-    stream.startCapture { [weak self, weak stream] error in
+    // Hold the exact OS stream until the start acknowledgement. A stop while
+    // startup is pending can race macOS starting afterward, even if the call
+    // object has already gone away. Terminate that late stream, never reuse it.
+    stream.startCapture { [weak self, stream] error in
       DispatchQueue.main.async {
-        guard let self, let stream else { return }
-        if self.stream !== stream {
+        guard let self, self.stream === stream else {
           if error == nil { stream.stopCapture { _ in } }
           return
         }
@@ -216,6 +241,7 @@ private final class CallDisplayCapture: NSObject, SCStreamOutput, SCStreamDelega
     stream = nil
     ended = nil
     SCContentSharingPicker.shared.isActive = false
+    try? previous?.removeStreamOutput(self, type: .screen)
     previous?.stopCapture { _ in }
   }
 

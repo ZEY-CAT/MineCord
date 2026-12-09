@@ -18,21 +18,24 @@ tested on physical devices or against production.
 ## macOS native screen-sharing preview
 
 The native call panel no longer sends users to a browser. Windows, Linux,
-mobile, and native group calls do not offer screen sharing yet.
+and mobile do not offer screen sharing yet.
 
 On macOS 14 or later, opt a dedicated tester build in with both
 `--dart-define=MINECORD_PREVIEW_NATIVE_CALLS=true` and
 `--dart-define=MINECORD_PREVIEW_NATIVE_MACOS_SHARE=true`. The opt-in remains
 off in ordinary native packages until an Xcode build and device checks pass.
-Only an admitted, connected one-to-one video call shows the control. The
+A connected private video call, or a video group with no peer admission in
+progress, can start sharing. Group membership changes stop a share rather than
+sending a desktop to someone who was not present at selection. The
 native [ScreenCaptureKit picker](https://developer.apple.com/documentation/screencapturekit/sccontentsharingpicker)
 returns the exact display or window as an `SCContentFilter`. The bridge does
 not enumerate sources or use `getDisplayMedia`. It starts a 720p-or-lower,
 15 FPS video-only stream with the selected filter in the same WebRTC factory.
 It does not send system audio. The controller attaches the display track only
 after the native start acknowledgment and stops it before restoring the camera.
-Cancellation, hang-up, and OS stop are handled independently of the camera's
-mute preference. No version is represented as device-verified.
+The call control can cancel a pending picker or startup. Native start times
+out after ten seconds; even an acknowledgement arriving after hang-up is
+stopped. Cancellation, hang-up, and OS stop are independent of camera mute. No version is represented as device-verified.
 
 Check a packaged macOS 14+ build on a window and a separate display: reject
 and retry the chooser, stop in the macOS menu bar, hang up during selection

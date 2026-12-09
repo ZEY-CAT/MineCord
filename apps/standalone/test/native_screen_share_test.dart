@@ -174,6 +174,64 @@ void main() {
     },
   );
 
+  test('the call control can cancel an open picker exactly once', () async {
+    final provider = _Provider();
+    final cancellation = Completer<void>();
+    int cancelCount = 0;
+    final controller = NativeScreenShareController<String>(
+      provider: provider,
+      cameraTrack: 'camera',
+      replaceOutgoingVideo: (track) async => fail('Unexpected sender switch'),
+      cancelPending: () {
+        cancelCount++;
+        return cancellation.future;
+      },
+    );
+    final starting = controller.start();
+    expect(controller.canCancelStart, true);
+    final stopping = controller.stop();
+    expect(controller.canCancelStart, false);
+    expect(controller.stop(), same(stopping));
+    expect(cancelCount, 1);
+    expect(await controller.start(), NativeScreenShareResult.busy);
+    provider.consent.complete(NativeDisplaySelection());
+    expect(await starting, NativeScreenShareResult.cancelled);
+    expect(provider.received, isNull);
+    expect(controller.canStart, false);
+    cancellation.complete();
+    await stopping;
+    expect(controller.canStart, true);
+  });
+
+  test(
+    'cancel after consent but before native start stops both paths',
+    () async {
+      final provider = _Provider();
+      int cancelCount = 0;
+      final controller = NativeScreenShareController<String>(
+        provider: provider,
+        cameraTrack: 'camera',
+        replaceOutgoingVideo: (track) async => fail('Unexpected sender switch'),
+        cancelPending: () async {
+          cancelCount++;
+        },
+      );
+      final selection = NativeDisplaySelection();
+      provider.consent.complete(selection);
+      final starting = controller.start();
+      await _tick();
+      expect(provider.received, same(selection));
+      expect(controller.canCancelStart, true);
+      await controller.stop();
+      expect(cancelCount, 1);
+      final lateCapture = _Capture(selection);
+      provider.started.complete(lateCapture);
+      expect(await starting, NativeScreenShareResult.cancelled);
+      expect(lateCapture.stopped, true);
+      expect(controller.sharing, false);
+    },
+  );
+
   test('a picker result received after hangup cannot start capture', () async {
     final provider = _Provider();
     final controller = NativeScreenShareController<String>(

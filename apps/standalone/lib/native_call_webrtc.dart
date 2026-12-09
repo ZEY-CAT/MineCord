@@ -23,7 +23,6 @@ class WebRtcGroupCapture implements NativeCallGroupCapture {
   final RTCVideoRenderer? localVideo;
   bool _closed = false;
   NativeGroupDisplayAudience<MediaStreamTrack>? _audience;
-  MacOsCallDisplayProvider? _displayProvider;
   NativeScreenShareController<MediaStreamTrack>? displayShare;
   final displayState = ValueNotifier<int>(0);
 
@@ -37,7 +36,6 @@ class WebRtcGroupCapture implements NativeCallGroupCapture {
     final share = displayShare;
     if (share != null && (share.busy || share.sharing)) {
       unawaited(share.stop());
-      unawaited(_displayProvider!.cancelPending());
     }
     _displayChanged();
   }
@@ -48,12 +46,12 @@ class WebRtcGroupCapture implements NativeCallGroupCapture {
   ) async {
     final provider = MacOsCallDisplayProvider();
     if (!await provider.probe() || _closed) return;
-    _displayProvider = provider;
     displayShare = NativeScreenShareController(
       provider: provider,
       cameraTrack: camera,
       replaceOutgoingVideo: audience.replaceOutgoingVideo,
       onChanged: _displayChanged,
+      cancelPending: provider.cancelPending,
     );
     _displayChanged();
   }
@@ -149,14 +147,13 @@ class WebRtcGroupCapture implements NativeCallGroupCapture {
     _closed = true;
     _audience?.onAudienceChanged = null;
     final stopShare = displayShare?.dispose();
-    final cancel = _displayProvider?.cancelPending();
     displayState.dispose();
     final stop = WebRtcCallPeer._disposeLocal(_local);
     if (localVideo != null) {
       localVideo!.srcObject = null;
       await WebRtcCallPeer._ignore(localVideo!.dispose);
     }
-    await Future.wait([stop, ?stopShare, ?cancel]);
+    await Future.wait([stop, ?stopShare]);
   }
 }
 
@@ -195,7 +192,6 @@ class WebRtcCallPeer implements NativeCallPeer, NativeCallIceRecovery {
   bool _closed = false;
   bool _localSent = false;
   bool _hasRemoteAudio = false;
-  MacOsCallDisplayProvider? _displayProvider;
   NativeScreenShareController<MediaStreamTrack>? displayShare;
   final displayState = ValueNotifier<int>(0);
 
@@ -209,12 +205,12 @@ class WebRtcCallPeer implements NativeCallPeer, NativeCallIceRecovery {
   ) async {
     final provider = MacOsCallDisplayProvider();
     if (!await provider.probe() || _closed) return;
-    _displayProvider = provider;
     displayShare = NativeScreenShareController(
       provider: provider,
       cameraTrack: camera,
       replaceOutgoingVideo: sender.replaceTrack,
       onChanged: _displayChanged,
+      cancelPending: provider.cancelPending,
     );
     _displayChanged();
   }
@@ -468,7 +464,6 @@ class WebRtcCallPeer implements NativeCallPeer, NativeCallIceRecovery {
     _closed = true;
     _groupDisplayAudience?.remove(this);
     final stoppingShare = displayShare?.dispose() ?? Future<void>.value();
-    await _displayProvider?.cancelPending();
     displayState.dispose();
     _pc.onIceCandidate = null;
     _pc.onConnectionState = null;

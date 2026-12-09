@@ -38,11 +38,15 @@ final class NativeScreenShareController<T extends Object> {
     required this.cameraTrack,
     required this.replaceOutgoingVideo,
     this.onChanged,
+    this.cancelPending,
   });
 
   final NativeConsentedDisplayProvider<T>? provider;
   final T cameraTrack;
   final void Function()? onChanged;
+
+  /// Cancels the OS chooser or a selected source whose start has not resolved.
+  final Future<void> Function()? cancelPending;
 
   /// Implementations must never reacquire the camera or change its mute flag.
   /// When restoring it fails, the controller asks to detach the video instead.
@@ -50,6 +54,7 @@ final class NativeScreenShareController<T extends Object> {
 
   bool _disposed = false;
   bool _starting = false;
+  bool _cancelRequested = false;
   bool _attached = false;
   int _generation = 0;
   NativeStartedDisplayCapture<T>? _capture;
@@ -57,6 +62,8 @@ final class NativeScreenShareController<T extends Object> {
   Future<void>? _stopping;
 
   bool get supported => !_disposed && provider?.isSupported == true;
+  bool get canCancelStart =>
+      !_disposed && _starting && !_cancelRequested && cancelPending != null;
   bool get busy => _starting || _stopping != null;
   bool get canStart => supported && !busy && _capture == null;
   bool get sharing => _attached && _capture?.isLive == true;
@@ -70,10 +77,11 @@ final class NativeScreenShareController<T extends Object> {
       return NativeScreenShareResult.busy;
     }
     _starting = true;
-    onChanged?.call();
     final generation = ++_generation;
+    onChanged?.call();
     bool current() => !_disposed && generation == _generation;
     try {
+      if (!current()) return NativeScreenShareResult.cancelled;
       final selected = await source.chooseSource();
       if (!current() || selected == null) {
         return NativeScreenShareResult.cancelled;
@@ -113,6 +121,7 @@ final class NativeScreenShareController<T extends Object> {
       return NativeScreenShareResult.failed;
     } finally {
       _starting = false;
+      _cancelRequested = false;
       onChanged?.call();
     }
   }
@@ -123,13 +132,20 @@ final class NativeScreenShareController<T extends Object> {
   /// Stops immediately even while camera restoration is waiting for the
   /// sender bridge. A late chooser/start result can never attach a track.
   Future<void> stop() {
-    _generation++;
     if (_stopping case final operation?) return operation;
+    _generation++;
     final capture = _capture;
     _capture = null;
-    onChanged?.call();
-    if (capture == null) return Future<void>.value();
-    final stopping = _release(capture);
+    final cancellation = _starting && !_cancelRequested ? cancelPending : null;
+    if (_starting) _cancelRequested = true;
+    final cancelling = cancellation == null
+        ? null
+        : _cancelNativeStart(cancellation);
+    final stopping = capture == null ? null : _release(capture);
+    if (capture == null && cancelling == null) {
+      onChanged?.call();
+      return Future<void>.value();
+    }
     final restoring = _serial(() async {
       if (!_attached) return;
       _attached = false;
@@ -143,11 +159,15 @@ final class NativeScreenShareController<T extends Object> {
         }
       }
     });
-    final completion = Future.wait([stopping, restoring]).then((_) {
+    final completion = Future.wait([?cancelling, ?stopping, restoring]).then((
+      _,
+    ) {
       _stopping = null;
       onChanged?.call();
     });
-    return _stopping = completion;
+    _stopping = completion;
+    onChanged?.call();
+    return completion;
   }
 
   Future<void> dispose() {
@@ -160,6 +180,14 @@ final class NativeScreenShareController<T extends Object> {
     // Ensure a bridge error does not poison later camera teardown.
     _sendOperations = run.catchError((Object _) {});
     return run;
+  }
+
+  Future<void> _cancelNativeStart(Future<void> Function() cancel) async {
+    try {
+      await cancel();
+    } catch (_) {
+      // A late native result is still rejected by the generation check.
+    }
   }
 
   Future<void> _release(NativeStartedDisplayCapture<T> capture) async {

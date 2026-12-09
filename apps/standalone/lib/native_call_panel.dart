@@ -26,19 +26,23 @@ class _NativeScreenShareButton extends StatelessWidget {
     builder: (context, _, child) {
       final share = controller();
       if (share == null || !share.supported) return const SizedBox.shrink();
+      final cancelling = share.canCancelStart;
+      final stopping = share.sharing;
       return IconButton(
-        tooltip: share.sharing
+        tooltip: stopping
             ? 'Stop sharing screen'
+            : cancelling
+            ? 'Cancel screen sharing'
             : group
             ? 'Share screen with current group'
             : 'Share screen',
         icon: Icon(
-          share.sharing ? Icons.stop_screen_share : Icons.screen_share,
+          stopping || cancelling ? Icons.stop_screen_share : Icons.screen_share,
         ),
-        onPressed: !share.sharing && (!share.canStart || !canBegin())
+        onPressed: !stopping && !cancelling && (!share.canStart || !canBegin())
             ? null
             : () async {
-                if (share.sharing) {
+                if (stopping || cancelling) {
                   await share.stop();
                   return;
                 }
