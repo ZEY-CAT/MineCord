@@ -26,6 +26,8 @@ import 'native_calls.dart';
 import 'native_multiplayer_screen.dart';
 import 'native_online_flappy.dart';
 import 'native_online_flappy_screen.dart';
+import 'native_online_paintball.dart';
+import 'native_online_paintball_screen.dart';
 import 'native_online_snake.dart';
 import 'native_online_snake_screen.dart';
 import 'native_oauth.dart';
@@ -98,6 +100,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   NativeMultiplayerController? multiplayer;
   NativeOnlineSnakeController? onlineSnake;
   NativeOnlineFlappyController? onlineFlappy;
+  NativeOnlinePaintballController? onlinePaintball;
   Map<String, String> acceptedCallPeers = {};
   bool requestingAlerts = false;
   WindowsGameSharing? gameSharing;
@@ -880,6 +883,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     multiplayer?.dispose();
     onlineSnake?.dispose();
     onlineFlappy?.dispose();
+    onlinePaintball?.dispose();
     if (browserAuth != null) {
       browserChannel.setMethodCallHandler(null);
       browserAuth?.cancelPending();
@@ -1068,6 +1072,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     multiplayer?.dispose();
     onlineSnake?.dispose();
     onlineFlappy?.dispose();
+    onlinePaintball?.dispose();
     final desktop = const {
       TargetPlatform.windows,
       TargetPlatform.macOS,
@@ -1085,6 +1090,12 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       onlineFlappy = client != null && desktop
           ? NativeOnlineFlappyController(
               client.onlineFlappy,
+              username: username,
+            )
+          : null;
+      onlinePaintball = client != null && desktop
+          ? NativeOnlinePaintballController(
+              client.onlinePaintball,
               username: username,
             )
           : null;
@@ -1205,12 +1216,14 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     multiplayer?.dispose();
     onlineSnake?.dispose();
     onlineFlappy?.dispose();
+    onlinePaintball?.dispose();
     setState(() {
       signingIn = busy;
       account = null;
       multiplayer = null;
       onlineSnake = null;
       onlineFlappy = null;
+      onlinePaintball = null;
       _newQuestRewards = false;
       selected = null;
       history = [];
@@ -2000,6 +2013,26 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                       MaterialPageRoute(
                         builder: (_) =>
                             NativeOnlineFlappyScreen(controller: flappy),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            if (onlinePaintball case final paintball?)
+              ListenableBuilder(
+                listenable: paintball,
+                builder: (context, child) => ListTile(
+                  leading: Badge(
+                    isLabelVisible: paintball.hasIncomingInvite,
+                    child: const Icon(Icons.color_lens_outlined),
+                  ),
+                  title: const Text('Paintball (online)'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => unawaited(
+                    navigator.currentState?.push<void>(
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            NativeOnlinePaintballScreen(controller: paintball),
                       ),
                     ),
                   ),
