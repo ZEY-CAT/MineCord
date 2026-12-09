@@ -81,12 +81,13 @@ async function beginMicrosoftSignIn(origin, returnTo) {
   return { state, cookie };
 }
 
-async function beginNativeMicrosoftSignIn(origin) {
+async function beginNativeMicrosoftSignIn(origin, client) {
   const verifier = crypto.randomBytes(32).toString('base64url');
   const clientState = crypto.randomBytes(32).toString('base64url');
   const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
   const startUrl = new URL('/auth/microsoft', origin);
   startUrl.searchParams.set('native', '1');
+  if (client) startUrl.searchParams.set('native_client', client);
   startUrl.searchParams.set('client_state', clientState);
   startUrl.searchParams.set('code_challenge', challenge);
   const response = await fetch(startUrl, { redirect: 'manual' });
@@ -466,6 +467,61 @@ test('native OAuth cancellation returns only a correlated safe error link', asyn
   assert.equal(deepLink.searchParams.get('state'), clientState);
   assert.equal(deepLink.searchParams.get('error'), 'cancelled');
   assert.equal(deepLink.searchParams.has('code'), false);
+});
+
+test('standalone OAuth isolates its return scheme and browser page from older apps', async t => {
+  const files = createTestFiles();
+  const server = await startServer(files.databaseFile, files.preloadFile);
+  t.after(async () => {
+    await stopServer(server.child);
+    rmSync(files.directory, { recursive: true, force: true });
+  });
+
+  const cap = await fetch(server.origin + '/api/auth/native/capabilities');
+  assert.equal(cap.status, 200);
+  assert.deepEqual(await cap.json(), { standaloneBrowserSignIn: true });
+  assert.match(cap.headers.get('cache-control'), /no-store/);
+  const ignored = await fetch(server.origin + '/auth/microsoft?native=1&native_client=https://elsewhere.test', {redirect:'manual'});
+  assert.equal(ignored.status, 400);
+  assert.equal(ignored.headers.get('location'), null);
+
+  for (const cancelled of [false, true]) {
+    const { verifier, clientState, oauthState, cookie } = await beginNativeMicrosoftSignIn(server.origin, 'standalone');
+    const callback = await fetch(server.origin + '/auth/microsoft/callback?' + new URLSearchParams({
+      state: oauthState,
+      ...(cancelled ? {error: 'access_denied'} : {code: 'approved-test-code'})
+    }), {headers:{Cookie:cookie}, redirect:'manual'});
+    assert.equal(callback.status, 200);
+    assert.equal(callback.headers.get('location'), null);
+    assert.equal(callback.headers.get('referrer-policy'), 'no-referrer');
+    assert.match(callback.headers.get('cache-control'), /no-store/);
+    assert.match(callback.headers.get('content-security-policy'), /default-src 'none'/);
+    assert.ok(!callback.headers.getSetCookie().some(value => value.startsWith('mc_session=')));
+    const html = await callback.text();
+    assert.match(html, /Open MineCord/);
+    assert.doesNotMatch(html, /<script|elsewhere\.test/i);
+    const link = new URL(html.match(/href="([^"]+)"/)[1].replaceAll('&amp;', '&'));
+    assert.equal(link.protocol, 'com.onrender.minecord-8vg2:');
+    assert.equal(link.hostname, 'oauth');
+    assert.equal(link.searchParams.get('state'), clientState);
+    if (cancelled) {
+      assert.equal(link.pathname, '/error');
+      assert.equal(link.searchParams.get('error'), 'cancelled');
+      assert.equal(link.searchParams.has('code'), false);
+      continue;
+    }
+    assert.equal(link.pathname, '/complete');
+    const code = link.searchParams.get('code');
+    assert.match(code, /^[A-Za-z0-9_-]{43}$/);
+    const exchange = (v) => fetch(server.origin + '/api/auth/native/exchange', {
+      method:'POST',
+      headers:{'Content-Type':'application/json', Origin:server.origin},
+      body:JSON.stringify({code,state:clientState,verifier:v})
+    });
+    assert.equal((await exchange(crypto.randomBytes(32).toString('base64url'))).status, 401);
+    assert.equal((await exchange(verifier)).status, 200);
+    assert.equal((await exchange(verifier)).status, 401);
+  }
 });
 
 test('OAuth onboarding requires a unique handle and friends can find it after restart', async t => {
