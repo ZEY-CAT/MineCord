@@ -130,4 +130,14 @@ test('web /app server settings need a capability and confirmed owner timeout; au
   await until(()=>js("document.querySelector('#serverTimeoutSettings details').textContent.includes('<img')"),'Saved moderation receipt did not render');
   assert.deepEqual(posted,[{action:'timeout',username:'synthetic_peer',durationMinutes:3,reason:dangerous}]);
   assert.equal(await js("window.__bad===1 || !!document.querySelector('#serverTimeoutSettings details img')"),false);
+  await js(`(() => {
+    let shown;
+    window.showAlert=(message,title)=>shown={message,title};
+    handle({...window.fixtureReady,serverTimeouts:{'fixture-server':Date.now()+100000}});
+    currentServer=window.fixtureServer;
+    joinServerVoice();
+    window.timeoutVoiceAlert=shown;
+  })()`);
+  assert.equal(await js("window.timeoutVoiceAlert?.title"),'Server timeout');
+
 });

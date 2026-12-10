@@ -22,6 +22,15 @@
     return result;
   };
 
+  const joinVoice = window.joinServerVoice;
+  window.joinServerVoice = function () {
+    if (enabled && Number(ownTimeouts[currentServer?.id]) > Date.now()) {
+      showAlert('You cannot join voice while timed out in this server.', 'Server timeout');
+      return Promise.resolve();
+    }
+    return joinVoice.apply(this, arguments);
+  };
+
   const renderServer = window.renderServerSettings;
   window.renderServerSettings = function () {
     renderServer.apply(this, arguments);
