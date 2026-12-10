@@ -447,6 +447,31 @@ function serverForMemberView(server){
 updaterRoutes(app,{data,save,requireAuth,originAllowed,APP_OWNER_USER_ID});
 shopModule.shopRoutes(app,{data,save,requireAuth,originAllowed,createId:id,canOfferNitro:()=>nitroServer.isConfigured(), canNitroPing:()=>trusted.nitroPingsEnabled(),canClaimFreeNitro:user=>nitroServer.isConfigured()&&hasFreeNitroOffer(user),canUseShop:user=>user.id===APP_OWNER_USER_ID||user.role!==roles.ROLES.NEW_MEMBER,hasUnlimitedCredits:user=>user.id===APP_OWNER_USER_ID||user.role===roles.ROLES.APP_OWNER,onCosmeticsChanged:user=>{for(const [client,viewer] of clients){if(viewer===user.username)send(client,{type:'profile',me:pub(user)});else if(isAcceptedFriend(viewer,user.username))send(client,{type:'friend_profile',user:pub(user,viewer)})}}});
 bans.banRoutes(app,{data,save,requireAuth,originAllowed,ownerUserId:APP_OWNER_USER_ID,createId:id,database,disconnectUser});
+const moderationEnabled=process.env.MINECORD_MODERATION_ENABLED==='true';
+require('./moderation').mountModeration(app,{
+ enabled:moderationEnabled,
+ database,requireAuth,originAllowed,
+ eligibleReporter:eligibleDirectMessageAccount,
+ canReview:user=>Boolean(user&&!user.isBot&&APP_OWNER_USER_ID&&user.id===APP_OWNER_USER_ID),
+ getVisibleMessage(user,kind,scope,messageId){
+  let messages;
+  if(kind==='channel'){
+   if(!channelForUser(user.username,scope,'text'))return null;
+   messages=data.messages[scope]||[];
+  }else{
+   const peer=directMessagePeerFor(user.username,scope);
+   if(!peer||!canAccessDM(user.username,peer))return null;
+   messages=existingDirectMessages(user.username,peer);
+  }
+  const message=messages.find(item=>item.id===messageId);
+  if(!message||message.from===user.username||typeof message.text!=='string')return null;
+  if(kind==='dm'&&message.to!==undefined&&message.to!==user.username)return null;
+  const subject=Object.hasOwn(data.users,message.from)?data.users[message.from]:null;
+  if(!subject?.id||subject.id===user.id)return null;
+  return {subjectId:subject.id,channelScope:kind==='channel'?scope:null,text:message.text.slice(0,2000)};
+ }
+});
+
 const trusted=trustedContacts({data,ownerId:APP_OWNER_USER_ID,notify:toUser,
  hasNitro:userId=>shopModule.hasNitro(data,userId),
  blockedRoots:[path.resolve(__dirname,'..'),PUBLIC]});
@@ -909,7 +934,7 @@ function decorateMessages(messages){return messages.map(message=>{
  const author=data.users[message.from];
  return {...message,role:author?.role||roles.ROLES.MEMBER,...(author?.isBot?{botName:author.displayName.replace(/ \(BOT\)$/,'')}: {})};
 })}
-function sendReady(ws,username){const pending=pendingFriendRequestsFor(username),dmPeers=dmPeersFor(username),friends=acceptedFriendsFor(username);send(ws,{type:'ready',maxCallParticipants:MAX_CALL_PARTICIPANTS,communities:{official:officialServer.availability(data.users[username]),nitro:nitroServer.availability(data.users[username])},callLeaveSupported:true,me:pub(data.users[username]),servers:data.servers.filter(server=>serverHasMember(server,username)).map(serverForMemberView),online:onlineFor(username),members:visibleProfilesFor(username),friends,activities:Object.fromEntries([username,...friends].map(name=>[name,activityPresenceFor(name,username)]).filter(([,activity])=>activity)),pendingInvites:Object.entries(data.invites).filter(([,inv])=>inviteIsUsable(inv)&&inv.target===username).map(([code,inv])=>{const s=data.servers.find(x=>x.id===inv.serverId);return{code,serverId:inv.serverId,serverName:s?.name||'Server',from:inv.createdBy,expires:inv.expires}}),dmPeers,dmUnread:dmUnreadSummary(username),pendingFriendRequests:pending.incoming,sentFriendRequests:pending.outgoing,dmLastMessages:Object.fromEntries(dmPeers.map(peer=>{const messages=data.messages[`dm:${pair(username,peer)}`]||[];return[peer,messages[messages.length-1]||null]})),groupDms:groupDmsFor(username),groupUnread:groupUnreadSummary(username),groupLastMessages:groupLastMessages(username),serverMemberProfiles:serverMemberProfiles(username),onlineSnakeSync:true,onlineFlappySync:true,onlinePaintballSync:true,onlineTicTacToe:true})}
+function sendReady(ws,username){const pending=pendingFriendRequestsFor(username),dmPeers=dmPeersFor(username),friends=acceptedFriendsFor(username);send(ws,{type:'ready',...(moderationEnabled&&eligibleDirectMessageAccount(data.users[username])?{messageReporting:true}:{}),maxCallParticipants:MAX_CALL_PARTICIPANTS,communities:{official:officialServer.availability(data.users[username]),nitro:nitroServer.availability(data.users[username])},callLeaveSupported:true,me:pub(data.users[username]),servers:data.servers.filter(server=>serverHasMember(server,username)).map(serverForMemberView),online:onlineFor(username),members:visibleProfilesFor(username),friends,activities:Object.fromEntries([username,...friends].map(name=>[name,activityPresenceFor(name,username)]).filter(([,activity])=>activity)),pendingInvites:Object.entries(data.invites).filter(([,inv])=>inviteIsUsable(inv)&&inv.target===username).map(([code,inv])=>{const s=data.servers.find(x=>x.id===inv.serverId);return{code,serverId:inv.serverId,serverName:s?.name||'Server',from:inv.createdBy,expires:inv.expires}}),dmPeers,dmUnread:dmUnreadSummary(username),pendingFriendRequests:pending.incoming,sentFriendRequests:pending.outgoing,dmLastMessages:Object.fromEntries(dmPeers.map(peer=>{const messages=data.messages[`dm:${pair(username,peer)}`]||[];return[peer,messages[messages.length-1]||null]})),groupDms:groupDmsFor(username),groupUnread:groupUnreadSummary(username),groupLastMessages:groupLastMessages(username),serverMemberProfiles:serverMemberProfiles(username),onlineSnakeSync:true,onlineFlappySync:true,onlinePaintballSync:true,onlineTicTacToe:true})}
 function broadcastActivity(username){for(const [client,viewer] of clients)if(canViewActivity(viewer,username))send(client,{type:'activity_update',username,activity:activityPresenceFor(username,viewer)})}
 function updateActivity(username,game,active,details={}){if(!data.gameActivities[username])data.gameActivities[username]={};if(!active){delete data.gameActivities[username][game];if(!Object.keys(data.gameActivities[username]).length)delete data.gameActivities[username]}else{const previous=data.gameActivities[username][game],now=Date.now();data.gameActivities[username][game]={startedAt:previous?.startedAt||now,lastSeenAt:now,source:game,playerName:details.playerName||null,serverName:details.serverName||null}}save();broadcastActivity(username)}
 const GAME_NAMES={java:'Minecraft Java',bedrock:'Minecraft Bedrock',eaglercraft:'Eaglercraft'};

@@ -134,6 +134,21 @@ const schema = `
     item_id TEXT NOT NULL, amount INTEGER NOT NULL, kind TEXT NOT NULL,
     idempotency_key TEXT, created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS moderation_reports (
+    id TEXT PRIMARY KEY, reporter_id TEXT NOT NULL, subject_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('channel', 'dm')),
+    message_id TEXT NOT NULL, channel_scope TEXT, message_text TEXT,
+    reason TEXT NOT NULL, description TEXT,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'dismissed', 'reviewed')),
+    created_at INTEGER NOT NULL, resolved_at INTEGER, UNIQUE (reporter_id, message_id)
+  );
+  CREATE INDEX IF NOT EXISTS moderation_reports_queue ON moderation_reports(status, created_at, id);
+  CREATE INDEX IF NOT EXISTS moderation_reports_rate ON moderation_reports(reporter_id, created_at);
+  CREATE TABLE IF NOT EXISTS moderation_report_audit (
+    report_id TEXT NOT NULL REFERENCES moderation_reports(id), actor_id TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('submitted', 'dismissed', 'reviewed')),
+    created_at INTEGER NOT NULL, PRIMARY KEY (report_id, action)
+  );
   CREATE TABLE IF NOT EXISTS account_merge_audit (
     id TEXT PRIMARY KEY, target_user_id TEXT NOT NULL, source_user_id TEXT NOT NULL,
     created_at INTEGER NOT NULL, summary TEXT NOT NULL
@@ -684,4 +699,64 @@ function saveMeteredTurnCredential(userId, credential) {
   credential.createdAt, credential.expiresAt);
 }
 
-module.exports = { loadState, writeState, appendChatMessage, saveChatCursor, createSession, findSession, deleteSession, deleteSessionsForUser, pruneSessions, createOAuthState, getOAuthState, consumeOAuthState, createNativeAuthHandoff, consumeNativeAuthHandoff, createActivityPairing, claimActivityPairing, findActivityConnector, hasActivityConnector, revokeActivityToken, revokeActivityConnector, findMeteredTurnCredential, saveMeteredTurnCredential };
+// This queue is deliberately independent of app_state and the chat export/history path.
+function moderationTransaction(update) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    // Reject an older process's view of membership or message evidence during a rollout.
+    assertFreshSnapshot();
+    const result = update();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    try { db.exec('ROLLBACK'); } catch { /* preserve the original failure */ }
+    throw error;
+  }
+}
+
+function fileModerationReport({ id, reporterId, kind, messageId, reason, description, evidence, at, since, limit }) {
+  return moderationTransaction(() => {
+    const existing = db.prepare('SELECT id, status FROM moderation_reports WHERE reporter_id = ? AND message_id = ?')
+      .get(reporterId, messageId);
+    if (existing) return existing;
+    const recent = db.prepare('SELECT COUNT(*) AS count FROM moderation_reports WHERE reporter_id = ? AND created_at > ?')
+      .get(reporterId, since);
+    if (Number(recent.count) >= limit) return { rateLimited: true };
+    run(`INSERT INTO moderation_reports
+      (id, reporter_id, subject_id, kind, message_id, channel_scope, message_text, reason, description, status, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+    id, reporterId, evidence.subjectId, kind, messageId, evidence.channelScope, evidence.text, reason, description, at);
+    run("INSERT INTO moderation_report_audit VALUES (?, ?, 'submitted', ?)", id, reporterId, at);
+    return { id, status: 'pending', created: true };
+  });
+}
+
+function listPendingModerationReports(cutoff) {
+  const rows = db.prepare(`SELECT id, subject_id, kind, message_id, channel_scope, message_text, reason, description, created_at
+    FROM moderation_reports WHERE status = 'pending' AND created_at > ?
+    ORDER BY created_at, id LIMIT 50`).all(cutoff);
+  return rows.map(row => ({
+    reportId: row.id, kind: row.kind, subjectId: row.subject_id, messageId: row.message_id,
+    channelScope: row.channel_scope, messageText: row.message_text, reason: row.reason,
+    description: row.description, createdAt: Number(row.created_at)
+  }));
+}
+
+function resolveModerationReport(reportId, actorId, decision, at) {
+  return moderationTransaction(() => {
+    const report = db.prepare('SELECT status FROM moderation_reports WHERE id = ?').get(reportId);
+    if (!report || report.status !== 'pending') return report;
+    // Resolution preserves the audit record without retaining the message body or free-text description.
+    run('UPDATE moderation_reports SET status = ?, resolved_at = ?, message_text = NULL, description = NULL WHERE id = ?',
+      decision, at, reportId);
+    run('INSERT INTO moderation_report_audit VALUES (?, ?, ?, ?)', reportId, actorId, decision, at);
+    return { status: decision };
+  });
+}
+
+function expireModerationEvidence(cutoff) {
+  run(`UPDATE moderation_reports SET message_text = NULL, description = NULL
+    WHERE created_at <= ? AND (message_text IS NOT NULL OR description IS NOT NULL)`, cutoff);
+}
+
+module.exports = { fileModerationReport, listPendingModerationReports, resolveModerationReport, expireModerationEvidence, loadState, writeState, appendChatMessage, saveChatCursor, createSession, findSession, deleteSession, deleteSessionsForUser, pruneSessions, createOAuthState, getOAuthState, consumeOAuthState, createNativeAuthHandoff, consumeNativeAuthHandoff, createActivityPairing, claimActivityPairing, findActivityConnector, hasActivityConnector, revokeActivityToken, revokeActivityConnector, findMeteredTurnCredential, saveMeteredTurnCredential };

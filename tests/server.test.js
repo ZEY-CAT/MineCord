@@ -38,7 +38,7 @@ function availablePort() {
   });
 }
 
-async function startServer(port, ownerUserId = '', developerLoginsPath = '', ringTimeout = '', nitroGrantUsername = '', questsFilename = '', questRewardsMode = '') {
+async function startServer(port, ownerUserId = '', developerLoginsPath = '', ringTimeout = '', nitroGrantUsername = '', questsFilename = '', questRewardsMode = '', moderationEnabled = false) {
   const origin = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ['server/server.js'], {
     cwd: path.resolve(__dirname, '..'),
@@ -52,6 +52,7 @@ async function startServer(port, ownerUserId = '', developerLoginsPath = '', rin
       MINECORD_DEV_LOGINS_PATH: developerLoginsPath,
       MINECORD_QUESTS_FILE: questsFilename,
       MINECORD_QUEST_REWARDS_MODE: questRewardsMode,
+      MINECORD_MODERATION_ENABLED: moderationEnabled ? 'true' : '',
       APP_OWNER_USER_ID: ownerUserId,
       APP_OWNER_USERNAME: '',
       APP_OWNER_NITRO_USERNAME: nitroGrantUsername,
@@ -1444,6 +1445,116 @@ async function httpJson(origin, pathname, options = {}) {
   try { json = JSON.parse(text); } catch {}
   return { response, json, text };
 }
+
+test('moderation reports only visible messages, limits abuse, and persists private review', { timeout: 30000 }, async () => {
+  const endpoint = '/api/moderation/reports';
+  const port = await availablePort();
+  let running = await startServer(port);
+  const sockets = [];
+  const status = r => r.response.status;
+  const request = (cookie, body, route = endpoint) =>
+    httpJson(running.origin, route, { cookie, body, method: body ? 'POST' : 'GET' });
+  const restart = async ownerId => {
+    await Promise.allSettled(sockets.splice(0).map(closeSocket));
+    await stopServer(running.child);
+    running = await startServer(port, ownerId, '', '', '', '', '', true);
+  };
+  try {
+    const owner = await createAccount(running.origin, 'safety_owner');
+    const receiver = await createAccount(running.origin, 'safety_receiver');
+    const sender = await createAccount(running.origin, 'safety_sender');
+    const outsider = await createAccount(running.origin, 'safety_outsider');
+    assert.equal(status(await request(receiver, undefined, '/api/moderation/status')), 404);
+    assert.equal(status(await request(receiver, {})), 404);
+    const ownerId = (await request(owner, undefined, '/api/auth/me')).json.user.id;
+    await restart(ownerId);
+    assert.equal(status(await request(undefined)), 401);
+    assert.equal(status(await request(receiver)), 403);
+    assert.deepEqual((await request(receiver, undefined, '/api/moderation/status')).json, { enabled: true, canReview: false });
+    assert.deepEqual((await request(owner, undefined, '/api/moderation/status')).json, { enabled: true, canReview: true });
+    const receiverSession = await openSocket(running.origin, receiver);
+    const recv = receiverSession.socket;
+    const send = (await openSocket(running.origin, sender)).socket;
+    sockets.push(recv, send);
+    assert.equal(receiverSession.ready.messageReporting, true);
+    const arrived = waitFor(recv, m => m.type === 'dm' && m.message.text === 'Selected report text');
+    send.send(JSON.stringify({ type: 'dm', to: 'safety_receiver', text: 'Selected report text' }));
+    const dm = (await arrived).message;
+    await sendAndWait(send, { type: 'dm', to: 'safety_receiver', text: 'Nearby confidential context' },
+      m => m.type === 'dm' && m.message.text === 'Nearby confidential context');
+    const report = { kind: 'dm', scope: 'safety_sender', messageId: dm.id, reason: 'harassment', description: 'A test description' };
+    const forged = await request(outsider, report);
+    assert.equal(status(forged), 404);
+    assert.deepEqual(forged.json, (await request(outsider, { ...report, messageId: 'dm-missing' })).json);
+    assert.equal(status(await request(sender, { ...report, scope: 'safety_receiver' })), 404);
+    assert.equal(status(await request(receiver, { ...report, description: 'x'.repeat(501) })), 400);
+    const csrf = await fetch(running.origin + endpoint, { method: 'POST',
+      headers: { Cookie: receiver, Origin: 'https://unrelated.invalid', 'Content-Type': 'application/json' },
+      body: JSON.stringify(report) });
+    assert.equal(csrf.status, 403);
+    const created = await request(receiver, { ...report, messageText: 'client-forged evidence' });
+    assert.equal(status(created), 201);
+    assert.equal(created.response.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(Object.keys(created.json).sort(), ['reportId','status']);
+    const retry = await request(receiver, { ...report, reason: 'spam' });
+    assert.equal(status(retry), 200);
+    assert.deepEqual(retry.json, created.json);
+
+    const { server } = await sendAndWait(send, { type: 'create_server', name: 'Safety fixture' }, m => m.type === 'server_created');
+    const invite = await request(sender, { serverId: server.id }, '/api/invite/create');
+    assert.equal(status(invite), 200);
+    assert.equal(status(await request(receiver, { code: invite.json.code }, '/api/invite/accept')), 200);
+    const scope = server.id + ':general';
+    const channelReports = [];
+    for (let i = 0; i < 10; i++) {
+      const text = 'Channel report item ' + i;
+      const got = waitFor(recv, m => m.type === 'message' && m.item.text === text);
+      send.send(JSON.stringify({ type: 'message', scope, text }));
+      const messageId = (await got).item.id;
+      const body = { kind: 'channel', scope, messageId, reason: 'spam' };
+      if (i === 0) assert.equal(status(await request(outsider, body)), 404);
+      const result = await request(receiver, body);
+      assert.equal(status(result), i === 9 ? 429 : 201);
+      if (i < 9) channelReports.push(result.json.reportId);
+    }
+    await restart(ownerId);
+    const queue = await request(owner);
+    assert.equal(status(queue), 200);
+    assert.equal(queue.response.headers.get('cache-control'), 'no-store');
+    assert.equal(queue.json.reports.length, 10);
+    const dmEvidence = queue.json.reports.find(row => row.reportId === created.json.reportId);
+    assert.equal(dmEvidence.messageText, 'Selected report text');
+    assert.equal(dmEvidence.channelScope, null);
+    assert.equal(dmEvidence.reason, 'harassment');
+    assert.equal(dmEvidence.description, 'A test description');
+    assert.equal(Object.hasOwn(dmEvidence, 'reporterId'), false);
+    assert.doesNotMatch(queue.text, /Nearby confidential context|client-forged evidence/);
+    assert.equal(queue.json.reports.find(row => row.reportId === channelReports[0]).channelScope, scope);
+    assert.equal(status(await request(sender)), 403, 'owning a server does not grant platform queue access');
+    const resolve = endpoint + '/' + dmEvidence.reportId + '/resolve';
+    assert.equal(status(await request(receiver, { decision: 'reviewed' }, resolve)), 403);
+    assert.equal(status(await request(owner, { decision: 'removed' }, resolve)), 400);
+    const reviewed = await request(owner, { decision: 'reviewed' }, resolve);
+    assert.equal(status(reviewed), 200);
+    assert.deepEqual((await request(owner, { decision: 'reviewed' }, resolve)).json, reviewed.json);
+    assert.equal(status(await request(owner, { decision: 'dismissed' }, resolve)), 409);
+    assert.equal((await request(owner)).json.reports.length, 9);
+    assert.equal((await request(receiver, report)).json.status, 'reviewed');
+    const { DatabaseSync } = require('node:sqlite');
+    const store = new DatabaseSync(databaseFile, { readOnly: true });
+    try {
+      const row = store.prepare('SELECT message_text, description FROM moderation_reports WHERE id = ?').get(dmEvidence.reportId);
+      assert.equal(row.message_text, null);
+      assert.equal(row.description, null);
+      const audit = store.prepare('SELECT actor_id, action FROM moderation_report_audit WHERE report_id = ? ORDER BY created_at').all(dmEvidence.reportId);
+      assert.deepEqual(audit.map(item => item.action), ['submitted', 'reviewed']);
+      assert.equal(audit[1].actor_id, ownerId);
+    } finally { store.close(); }
+  } finally {
+    await Promise.allSettled(sockets.map(closeSocket));
+    await stopServer(running.child);
+  }
+});
 
 test('HTTP invitations: create, preview, accept, list, revoke, and authorization', { timeout: 60000 }, async () => {
   const port = await availablePort();
