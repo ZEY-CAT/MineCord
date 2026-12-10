@@ -1,7 +1,7 @@
 const { randomUUID } = require('node:crypto');
 
 const REASONS = new Set(['harassment', 'hate', 'spam', 'privacy', 'threat', 'other']);
-const DECISIONS = new Set(['dismissed', 'reviewed']);
+const DECISIONS = new Set(['dismissed', 'reviewed', 'removed']);
 const EVIDENCE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const REPORT_WINDOW_MS = 60 * 60 * 1000;
 const REPORT_LIMIT = 10;
@@ -11,8 +11,8 @@ function boundedString(value, max) {
 }
 
 function mountModeration(app, {
-  enabled, database, requireAuth, originAllowed, eligibleReporter, canReview,
-  getVisibleMessage, now = Date.now
+  enabled, database, requireAuth, originAllowed, eligibleReporter, reviewAccess,
+  getVisibleMessage, prepareRemove, notifyRemoval, now = Date.now
 }) {
   const prefix = '/api/moderation/reports';
   app.use('/api/moderation', (_req, res, next) => {
@@ -23,7 +23,7 @@ function mountModeration(app, {
   if (!enabled) return;
   app.get('/api/moderation/status', requireAuth, (req, res) => {
     const user = req.minecordUser;
-    return res.json({ enabled: eligibleReporter(user), canReview: canReview(user) });
+    return res.json({ enabled: eligibleReporter(user), canReview: Boolean(reviewAccess(user)) });
   });
   const reporterAttempts = new Map();
   function expireEvidence() {
@@ -39,8 +39,9 @@ function mountModeration(app, {
     try { expireEvidence(); } catch { console.warn('[moderation] Evidence cleanup unavailable.'); }
   }, 60 * 60 * 1000).unref();
 
-  function owner(req, res, next) {
-    if (!canReview(req.minecordUser)) return res.status(403).json({ error: 'Moderator access required.' });
+  function reviewer(req, res, next) {
+    req.moderationAccess = reviewAccess(req.minecordUser);
+    if (!req.moderationAccess) return res.status(403).json({ error: 'Moderator access required.' });
     next();
   }
   function sameOrigin(req, res, next) {
@@ -88,28 +89,42 @@ function mountModeration(app, {
     }
   });
 
-  app.get(prefix, requireAuth, owner, (_req, res) => {
+  app.get(prefix, requireAuth, reviewer, (req, res) => {
     try {
-      return res.json({ reports: database.listPendingModerationReports(now() - EVIDENCE_AGE_MS) });
+      return res.json({ reports: database.listPendingModerationReports(now() - EVIDENCE_AGE_MS, req.moderationAccess) });
     } catch {
       return unavailable(res);
     }
   });
 
-  app.post(prefix + '/:reportId/resolve', requireAuth, owner, sameOrigin, (req, res) => {
+  app.post(prefix + '/:reportId/resolve', requireAuth, sameOrigin, reviewer, (req, res) => {
     const { reportId } = req.params;
     const decision = req.body?.decision;
     if (!/^[0-9a-f-]{36}$/i.test(reportId) || !DECISIONS.has(decision)) {
       return res.status(400).json({ error: 'Choose a valid report and review outcome.' });
     }
+    let result;
     try {
-      const result = database.resolveModerationReport(reportId, req.minecordUser.id, decision, now());
-      if (!result) return res.status(404).json({ error: 'Report not found.' });
-      if (result.status !== decision) return res.status(409).json({ error: 'Report already resolved.' });
-      return res.json({ reportId, status: result.status });
+      const at = now();
+      result = database.resolveModerationReport({
+        reportId, actorId: req.minecordUser.id, decision, at, cutoff: at - EVIDENCE_AGE_MS,
+        access: req.moderationAccess, prepareRemove
+      });
     } catch {
       return unavailable(res);
     }
+    if (!result) return res.status(404).json({ error: 'Report not found.' });
+    if (result.problem) return res.status(409).json({
+      code: result.problem,
+      error: result.problem === 'message_changed'
+        ? 'The message changed after this report. Review the report without removing it.'
+        : 'The reported message is no longer available for removal.'
+    });
+    if (result.status !== decision) return res.status(409).json({ error: 'Report already resolved.' });
+    if (result.mutation) {
+      try { notifyRemoval(result.mutation); } catch { console.warn('[moderation] Message removal notification unavailable.'); }
+    }
+    return res.json({ reportId, status: result.status });
   });
 }
 
