@@ -101,6 +101,24 @@ class _OnboardingFixtureApi extends FixtureApi implements AccountOnboardingApi {
   }
 }
 
+class _ReportFixtureApi extends FixtureApi implements MessageReportingApi {
+  _ReportFixtureApi(this.canReportMessage);
+
+  @override
+  final bool canReportMessage;
+
+  final requests = <(bool, String, String, String, String)>[];
+
+  @override
+  Future<void> reportMessage({
+    required bool channel,
+    required String scope,
+    required String messageId,
+    required String reason,
+    required String description,
+  }) async => requests.add((channel, scope, messageId, reason, description));
+}
+
 class _SettingsFixtureApi extends FixtureApi implements MessagingPrivacyApi {
   @override
   Future<MessagingPrivacy> fetchMessagingPrivacy() async =>
@@ -124,6 +142,37 @@ Future<void> signIn(WidgetTester tester, FixtureApi api) async {
 }
 
 void main() {
+  testWidgets('reports the selected confirmed DM from native chat', (
+    tester,
+  ) async {
+    final api = _ReportFixtureApi(true)..sent.add('My own message');
+    await signIn(tester, api);
+    await tester.tap(find.text('Friend').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Hey from the backend'), findsOneWidget);
+    expect(find.text('My own message'), findsOneWidget);
+    expect(find.byTooltip('Report message'), findsOneWidget);
+    await tester.tap(find.byTooltip('Report message'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Harassment').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Send report'));
+    await tester.pumpAndSettle();
+    expect(api.requests, [(false, 'friend', 'welcome', 'harassment', '')]);
+    expect(find.text('Report sent.'), findsOneWidget);
+  });
+
+  testWidgets('leaves reporting hidden on unsupported servers', (tester) async {
+    final api = _ReportFixtureApi(false);
+    await signIn(tester, api);
+    await tester.tap(find.text('Friend').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Hey from the backend'), findsOneWidget);
+    expect(find.byTooltip('Report message'), findsNothing);
+  });
+
   testWidgets(
     'signup opens native rules; online directory waits for confirmation',
     (tester) async {

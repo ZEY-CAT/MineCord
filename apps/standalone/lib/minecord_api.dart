@@ -47,6 +47,17 @@ abstract interface class AccountPasswordApi {
   Future<void> changePassword(String currentPassword, String newPassword);
 }
 
+abstract interface class MessageReportingApi {
+  bool get canReportMessage;
+  Future<void> reportMessage({
+    required bool channel,
+    required String scope,
+    required String messageId,
+    required String reason,
+    required String description,
+  });
+}
+
 final class MineCordException implements Exception {
   const MineCordException(this.message);
   final String message;
@@ -67,6 +78,7 @@ final class HttpMineCordApi
         MessagingPrivacyApi,
         AccountPasswordApi,
         AccountOnboardingApi,
+        MessageReportingApi,
         NativeCallTransport,
         NativeGroupCallTransport {
   HttpMineCordApi()
@@ -103,6 +115,42 @@ final class HttpMineCordApi
   final HttpClient _http = HttpClient();
   final _events = StreamController<MineCordRecord>.broadcast();
   Stream<MineCordRecord> get events => _events.stream;
+  bool _messageReporting = false;
+
+  @override
+  bool get canReportMessage =>
+      _messageReporting && _socket?.readyState == WebSocket.open;
+
+  @override
+  Future<void> reportMessage({
+    required bool channel,
+    required String scope,
+    required String messageId,
+    required String reason,
+    required String description,
+  }) => _enqueue(() async {
+    if (_sessionCookie == null) throw _signedOut;
+    if (!canReportMessage) {
+      throw const MineCordException('Reporting is unavailable here.');
+    }
+    final (status, body) = await _request(
+      'POST',
+      '/api/moderation/reports',
+      body: {
+        'kind': channel ? 'channel' : 'dm',
+        'scope': scope,
+        'messageId': messageId,
+        'reason': reason,
+        if (description.isNotEmpty) 'description': description,
+      },
+    );
+    if ((status != HttpStatus.ok && status != HttpStatus.created) ||
+        body['reportId'] is! String ||
+        (body['reportId'] as String).isEmpty ||
+        !const {'pending', 'reviewed', 'dismissed'}.contains(body['status'])) {
+      _fail(body, 'MineCord could not confirm the report.');
+    }
+  });
 
   static const _callTypes = {
     'ready',
@@ -1105,6 +1153,7 @@ final class HttpMineCordApi
           final response = jsonDecode(event);
           if (response is! MineCordRecord) return;
           if (response['type'] == 'ready') {
+            _messageReporting = response['messageReporting'] == true;
             _callLeaveSupported = response['callLeaveSupported'] == true;
             _onlineSnakeSync = response['onlineSnakeSync'] == true;
             _onlineFlappySync = response['onlineFlappySync'] == true;
@@ -1378,6 +1427,7 @@ final class HttpMineCordApi
   }
 
   void _disconnect({bool retry = false, bool keepRetryBudget = false}) {
+    _messageReporting = false;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     final socket = _socket;

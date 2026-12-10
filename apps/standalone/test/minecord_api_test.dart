@@ -69,11 +69,16 @@ void main() {
   late bool redirectTargetReached;
   late bool rejectSend;
   late bool holdSend;
+  late bool allowReports;
+  late bool rejectReport;
+  late List<Object?> postedReports;
   late Completer<(WebSocket, String)> lastSend;
 
   setUp(() async {
     redirectHttp = redirectSocket = loggedOut = redirectTargetReached = false;
     rejectSend = holdSend = expireSession = false;
+    allowReports = rejectReport = false;
+    postedReports = [];
     sockets = [];
     commands = [];
     lastSend = Completer<(WebSocket, String)>();
@@ -140,6 +145,20 @@ void main() {
           await response.close();
         } else if (path == '/api/auth/me') {
           await _json(response, {'user': _me});
+        } else if (path == '/api/moderation/reports') {
+          expect(request.method, 'POST');
+          expect(request.headers.value('origin'), origin.origin);
+          postedReports.add(
+            jsonDecode(await utf8.decoder.bind(request).join()),
+          );
+          if (rejectReport) {
+            await _json(response, {'error': 'Please wait.'}, status: 429);
+          } else {
+            await _json(response, {
+              'reportId': 'synthetic-report',
+              'status': 'pending',
+            }, status: 201);
+          }
         } else if (path == '/api/onboarding/complete') {
           expect(request.method, 'POST');
           expect(request.headers.value('origin'), origin.origin);
@@ -204,13 +223,17 @@ void main() {
         } else if (path == '/') {
           final socket = await WebSocketTransformer.upgrade(request);
           sockets.add(socket);
-          socket.add(jsonEncode(_snapshot));
+          socket.add(
+            jsonEncode({..._snapshot, 'messageReporting': allowReports}),
+          );
           socket.listen((event) {
             final command = jsonDecode(event as String) as MineCordRecord;
             commands.add(command);
             switch (command['type']) {
               case 'hello':
-                socket.add(jsonEncode(_snapshot));
+                socket.add(
+                  jsonEncode({..._snapshot, 'messageReporting': allowReports}),
+                );
               case 'app_visibility':
                 expect(command.keys, unorderedEquals(['type', 'visible']));
                 expect(command['visible'], isA<bool>());
@@ -278,6 +301,43 @@ void main() {
     await Future.wait(sockets.map((socket) => socket.close()));
     await server.close(force: true);
   });
+
+  test(
+    'reports only a message identifier when the server advertises support',
+    () async {
+      final http = api as HttpMineCordApi;
+      await api.login('tester', 'fixture-password');
+      await api.fetchFriends();
+      Future<void> report() => http.reportMessage(
+        channel: false,
+        scope: 'friend',
+        messageId: 'msg_1',
+        reason: 'spam',
+        description: 'Synthetic note',
+      );
+      expect(http.canReportMessage, isFalse);
+      await expectLater(report(), throwsA(isA<MineCordException>()));
+      expect(postedReports, isEmpty);
+
+      allowReports = true;
+      await api.fetchFriends();
+      expect(http.canReportMessage, isTrue);
+      await report();
+      expect(postedReports, [
+        {
+          'kind': 'dm',
+          'scope': 'friend',
+          'messageId': 'msg_1',
+          'reason': 'spam',
+          'description': 'Synthetic note',
+        },
+      ]);
+      rejectReport = true;
+      await expectLater(report(), throwsA(isA<MineCordException>()));
+      await api.logout();
+      expect(http.canReportMessage, isFalse);
+    },
+  );
 
   test(
     'activity updates and friend removal arrive on the authenticated socket',

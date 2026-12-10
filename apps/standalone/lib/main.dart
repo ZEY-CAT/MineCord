@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import 'account_onboarding.dart';
 import 'community_rules_screen.dart';
+import 'report_message_dialog.dart';
 import 'account_password_screen.dart';
 import 'native_message_alerts.dart';
 import 'android_updates.dart';
@@ -118,6 +119,8 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   final navigator = GlobalKey<NavigatorState>();
   HttpMineCordApi? get transport =>
       api is HttpMineCordApi ? api as HttpMineCordApi : null;
+  MessageReportingApi? get reporting =>
+      api is MessageReportingApi ? api as MessageReportingApi : null;
 
   @override
   void initState() {
@@ -2141,6 +2144,40 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     ],
   );
 
+  Future<void> reportChatMessage(
+    BuildContext context,
+    _Thread thread,
+    String messageId,
+  ) async {
+    final client = reporting;
+    if (client == null || !client.canReportMessage || account == null) return;
+    final session = generation;
+    final messenger = ScaffoldMessenger.of(context);
+    final accepted = await showReportMessageDialog(
+      context,
+      send: (reason, description) {
+        if (!mounted || generation != session || account == null) {
+          throw const MineCordException('Sign in again before reporting.');
+        }
+        return client.reportMessage(
+          channel: thread.serverId != null,
+          scope: thread.serverId == null
+              ? thread.id
+              : '${thread.serverId}:${thread.id}',
+          messageId: messageId,
+          reason: reason,
+          description: description,
+        );
+      },
+    );
+    if (accepted == true &&
+        mounted &&
+        generation == session &&
+        messenger.mounted) {
+      messenger.showSnackBar(const SnackBar(content: Text('Report sent.')));
+    }
+  }
+
   Widget chat() {
     final thread = selected;
     if (thread == null)
@@ -2213,9 +2250,27 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                       index--;
                     }
                     final row = history[history.length - index - 1];
+                    final id = label(row['id']);
+                    final sender = label(row['from']);
+                    final opponentMessage =
+                        sender.isNotEmpty &&
+                        sender.toLowerCase() !=
+                            label(account?['username']).toLowerCase();
                     return ListTile(
                       title: Text(label(row['from'], 'MineCord')),
                       subtitle: SelectableText(label(row['text'])),
+                      trailing:
+                          id.isNotEmpty &&
+                              opponentMessage &&
+                              reporting?.canReportMessage == true
+                          ? IconButton(
+                              tooltip: 'Report message',
+                              icon: const Icon(Icons.flag_outlined),
+                              onPressed: () => unawaited(
+                                reportChatMessage(context, thread, id),
+                              ),
+                            )
+                          : null,
                     );
                   },
                 ),
