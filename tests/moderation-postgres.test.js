@@ -24,7 +24,7 @@ async function loopbackPort() {
   });
 }
 
-test('isolated PostgreSQL: installing moderation preserves existing accounts, sessions, and messages', {
+test('isolated PostgreSQL: moderation and extended reports preserve existing accounts, sessions, and messages', {
   skip: bin ? false : 'set MINECORD_TEST_POSTGRES_BIN to local PostgreSQL binaries',
   timeout: 60_000
 }, async () => {
@@ -72,7 +72,14 @@ test('isolated PostgreSQL: installing moderation preserves existing accounts, se
         },
         friends: { 'buddy::reporter': { a: 'buddy', b: 'reporter', by: 'buddy', status: 'accepted' } },
         servers: [],
-        messages: { 'dm:buddy::reporter': [{ id: 'original', from: 'buddy', to: 'reporter', text: 'Original test message', at }, { id: 'http-visible', from: 'buddy', to: 'reporter', text: 'HTTP fixture message', at }] }
+        groupDms: { 'pg-group': { id: 'pg-group', name: 'fixture secret group', owner: 'buddy', members: ['reporter', 'buddy', 'owner'], createdAt: at } },
+        messages: {
+          'dm:buddy::reporter': [{ id: 'original', from: 'buddy', to: 'reporter', text: 'Original test message', at }, { id: 'http-visible', from: 'buddy', to: 'reporter', text: 'HTTP fixture message', at }],
+          'gdm:pg-group': [
+            { id: 'pg-visible', from: 'buddy', text: 'Visible group report text', at },
+            { id: 'pg-sibling', from: 'buddy', text: 'Unrelated fixture sibling text', at }
+          ]
+        }
       });
       db.createSession('existing-fixture-session', 'reporter-fixture', at + 600000);
       db.createSession(tokenHash('reporter-http'), 'reporter-fixture', at + 600000);
@@ -84,7 +91,7 @@ test('isolated PostgreSQL: installing moderation preserves existing accounts, se
     const snapshot = await one('SELECT value FROM minecord.app_state');
     const users = (await sql.query('SELECT * FROM minecord.users ORDER BY id')).rows;
     // Model an existing installation just before the additive migration.
-    await sql.query('DROP TABLE minecord.moderation_report_audit, minecord.moderation_reports');
+    await sql.query('DROP TABLE minecord.moderation_report_removals, minecord.moderation_report_audit, minecord.moderation_reports, minecord.moderation_extended_removals, minecord.moderation_extended_audit, minecord.moderation_extended_reports');
 
     app(`
       const assert = require('node:assert/strict');
@@ -101,19 +108,21 @@ test('isolated PostgreSQL: installing moderation preserves existing accounts, se
       assert.deepEqual(db.fileModerationReport(fixture), { id: 'fixture-1', status: 'pending', created: true });
       assert.deepEqual(db.fileModerationReport({ ...fixture, id: 'duplicate' }), { id: 'fixture-1', status: 'pending' });
       assert.deepEqual(db.fileModerationReport({ ...fixture, id: 'blocked', messageId: 'other' }), { rateLimited: true });
-      const pending = db.listPendingModerationReports(now - 5000);
+      const lookup = cutoff => db.listPendingModerationReports(cutoff, {platform:true}, ()=>'message_unavailable');
+      const pending = lookup(now - 5000);
       assert.equal(pending[0].messageText, 'synthetic evidence');
       assert.equal(pending[0].createdAt, now);
       assert.equal(pending[0].channelScope, null);
       assert.equal(Object.hasOwn(pending[0], 'reporterId'), false);
-      assert.deepEqual(db.resolveModerationReport('fixture-1', 'owner-fixture', 'reviewed', now + 1), { status: 'reviewed' });
-      assert.deepEqual(db.resolveModerationReport('fixture-1', 'owner-fixture', 'dismissed', now + 2), { status: 'reviewed' });
-      assert.deepEqual(db.listPendingModerationReports(now - 5000), []);
+      const resolve = (decision, at) => db.resolveModerationReport({reportId:'fixture-1', actorId:'owner-fixture', decision, at, cutoff:now-5000, access:{platform:true}});
+      assert.equal(resolve('reviewed', now+1).status, 'reviewed');
+      assert.equal(resolve('dismissed', now+2).status, 'reviewed');
+      assert.deepEqual(lookup(now - 5000), []);
       assert.throws(() => db.fileModerationReport({ ...fixture, limit: 10, id: 'bad-check', kind: 'not-allowed', messageId: 'bad' }));
       assert.deepEqual(db.fileModerationReport({ ...fixture, limit: 10, id: 'expired', messageId: 'expired', at: now - 7000 }),
         { id: 'expired', status: 'pending', created: true });
       db.expireModerationEvidence(now - 6000);
-      assert.equal(db.listPendingModerationReports(now - 9000)[0].messageText, null);
+      assert.equal(lookup(now - 9000)[0].messageText, null);
     `);
     assert.deepEqual(await one('SELECT value FROM minecord.app_state'), snapshot);
     assert.deepEqual((await sql.query('SELECT * FROM minecord.users ORDER BY id')).rows, users);
@@ -127,6 +136,8 @@ test('isolated PostgreSQL: installing moderation preserves existing accounts, se
       { report_id: 'fixture-1', actor_id: 'owner-fixture', action: 'reviewed' },
       { report_id: 'fixture-1', actor_id: 'reporter-fixture', action: 'submitted' }
     ]);
+    // Model the next additive upgrade while existing reviewed rows and their audit already exist.
+    await sql.query('DROP TABLE minecord.moderation_extended_removals, minecord.moderation_extended_audit, minecord.moderation_extended_reports');
     const appPort = await loopbackPort();
     const origin = 'http://127.0.0.1:' + appPort;
     appProcess = spawn(process.execPath, ['server/server.js'], {
@@ -147,6 +158,7 @@ test('isolated PostgreSQL: installing moderation preserves existing accounts, se
       await delay(100);
     }
     assert.equal(healthy, true, 'synthetic application startup');
+    const normalizedSnapshot = await one('SELECT value FROM minecord.app_state');
     const route = '/api/moderation/reports';
     const request = (endpoint, token, payload) => fetch(origin + endpoint, {
       signal: AbortSignal.timeout(4000),
@@ -166,9 +178,43 @@ test('isolated PostgreSQL: installing moderation preserves existing accounts, se
     assert.equal(ownerQueue.status, 200);
     const { reports } = await ownerQueue.json();
     assert.equal(reports.find(row => row.reportId === reportId).messageText, 'HTTP fixture message');
-    assert.equal((await request(route + '/' + reportId + '/resolve', 'owner-http', { decision: 'dismissed' })).status, 200);
+    assert.equal((await request(route + '/' + reportId + '/resolve', 'owner-http', { decision: 'removed' })).status, 200);
     assert.deepEqual((await sql.query('SELECT status,message_text FROM minecord.moderation_reports WHERE id = $1', [reportId])).rows,
-      [{ status: 'dismissed', message_text: null }]);
+      [{ status: 'reviewed', message_text: null }]);
+    assert.equal((await one("SELECT count(*) AS n FROM minecord.messages WHERE id = 'http-visible'")).n, '0');
+    const filedGroup = await request(route, 'reporter-http', {
+      kind: 'group', scope: 'pg-group', messageId: 'pg-visible', reason: 'privacy'
+    });
+    assert.equal(filedGroup.status, 201);
+    const groupId = (await filedGroup.json()).reportId;
+    const filedProfile = await request(route, 'reporter-http', {
+      kind: 'user', subjectId: 'buddy-fixture', reason: 'harassment', description: 'Fixture profile details'
+    });
+    assert.equal(filedProfile.status, 201);
+    const profileId = (await filedProfile.json()).reportId;
+    const duplicate = await request(route, 'reporter-http', { kind: 'user', subjectUsername: 'buddy', reason: 'privacy' });
+    assert.equal(duplicate.status, 200);
+    assert.equal((await duplicate.json()).reportId, profileId);
+    const extendedQueue = (await (await request(route, 'owner-http')).json()).reports;
+    assert.equal(extendedQueue.find(row => row.reportId === groupId).messageText, 'Visible group report text');
+    assert.equal(extendedQueue.find(row => row.reportId === groupId).channelScope, null);
+    assert.equal(extendedQueue.find(row => row.reportId === profileId).messageText, null);
+    assert.equal(extendedQueue.find(row => row.reportId === profileId).messageId, null);
+    assert.doesNotMatch(JSON.stringify(extendedQueue), /fixture secret group|pg-group|Unrelated fixture sibling text|reporter-fixture/);
+    assert.equal((await request(route + '/' + groupId + '/resolve', 'owner-http', { decision: 'removed' })).status, 200);
+    assert.equal((await request(route + '/' + profileId + '/resolve', 'owner-http', { decision: 'dismissed' })).status, 200);
+    assert.deepEqual((await sql.query('SELECT kind,status,message_text,description FROM minecord.moderation_extended_reports ORDER BY kind')).rows, [
+      { kind: 'group', status: 'reviewed', message_text: null, description: null },
+      { kind: 'user', status: 'dismissed', message_text: null, description: null }
+    ]);
+    assert.equal((await one("SELECT COUNT(*) AS n FROM minecord.moderation_report_audit WHERE report_id = 'fixture-1'")).n, '2');
+    const chats = await one('SELECT value FROM minecord.app_state');
+    const priorChats = JSON.parse(normalizedSnapshot.value).messages;
+    priorChats['dm:buddy::reporter'] = priorChats['dm:buddy::reporter'].filter(row => row.id !== 'http-visible');
+    priorChats['gdm:pg-group'] = priorChats['gdm:pg-group'].filter(row => row.id !== 'pg-visible');
+    assert.deepEqual(JSON.parse(chats.value).messages, priorChats);
+    assert.equal((await one('SELECT count(*) AS n FROM minecord.moderation_report_removals')).n, '1');
+    assert.equal((await one('SELECT count(*) AS n FROM minecord.moderation_extended_removals')).n, '1');
   } finally {
     if (appProcess && appStopped) {
       appProcess.kill('SIGKILL');
