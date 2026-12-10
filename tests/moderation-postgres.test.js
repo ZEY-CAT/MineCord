@@ -86,6 +86,7 @@ test('isolated PostgreSQL: moderation and extended reports preserve existing acc
       db.createSession(tokenHash('reporter-http'), 'reporter-fixture', at + 600000);
       db.createSession(tokenHash('reporter-old-device'), 'reporter-fixture', at + 600000);
       db.createSession(tokenHash('owner-http'), 'owner-fixture', at + 600000);
+      db.createSession(tokenHash('buddy-http'), 'buddy-fixture', at + 600000);
     `);
     sql = new Client({ connectionString: url, ssl: false });
     await sql.connect();
@@ -253,6 +254,19 @@ test('isolated PostgreSQL: moderation and extended reports preserve existing acc
     assert.deepEqual(JSON.parse(chats.value).messages, priorChats);
     assert.equal((await one('SELECT count(*) AS n FROM minecord.moderation_report_removals')).n, '1');
     assert.equal((await one('SELECT count(*) AS n FROM minecord.moderation_extended_removals')).n, '1');
+    const timeouts = '/api/moderation/server-timeouts/pg-server';
+    assert.equal((await request(timeouts, 'reporter-http', {action:'timeout',username:'buddy',durationMinutes:1,reason:'Denied fixture'})).status,403);
+    const action = await request(timeouts, 'buddy-http', {action:'timeout',username:'reporter',durationMinutes:2,reason:'Private PostgreSQL fixture'});
+    assert.equal(action.status,200);
+    const timedOut = await (await request(timeouts,'reporter-http')).json();
+    assert.ok(timedOut.timeoutUntil > Date.now());
+    assert.equal(Object.hasOwn(timedOut,'audit'),false);
+    const persisted = JSON.parse((await one('SELECT value FROM minecord.app_state')).value);
+    assert.ok(persisted.serverTimeoutAudit.some(row => row.serverId === 'pg-server' && row.action === 'timeout'));
+    assert.deepEqual(persisted.messages, priorChats);
+    assert.deepEqual((await sql.query('SELECT * FROM minecord.users ORDER BY id')).rows.map(row=>row.id),users.map(row=>row.id));
+    assert.equal((await request(timeouts,'buddy-http',{action:'clear',username:'reporter',reason:'End PostgreSQL fixture'})).status,200);
+    assert.equal((await (await request(timeouts,'reporter-http')).json()).timeoutUntil,null);
   } finally {
     if (appProcess && appStopped) {
       appProcess.kill('SIGKILL');
