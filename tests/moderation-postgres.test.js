@@ -84,6 +84,7 @@ test('isolated PostgreSQL: moderation and extended reports preserve existing acc
       });
       db.createSession('existing-fixture-session', 'reporter-fixture', at + 600000);
       db.createSession(tokenHash('reporter-http'), 'reporter-fixture', at + 600000);
+      db.createSession(tokenHash('reporter-old-device'), 'reporter-fixture', at + 600000);
       db.createSession(tokenHash('owner-http'), 'owner-fixture', at + 600000);
     `);
     sql = new Client({ connectionString: url, ssl: false });
@@ -172,6 +173,18 @@ test('isolated PostgreSQL: moderation and extended reports preserve existing acc
       headers: { Origin: origin, 'Content-Type': 'application/json',
         ...(token ? { Cookie: 'mc_session=' + token } : {}) }
     });
+    const auth = '/api/auth/me';
+    const actions = '/api/auth/sessions/revoke-others';
+    assert.equal((await request(auth,'reporter-old-device')).status, 200);
+    const revoked = await fetch(origin+actions, {
+      method:'POST', signal:AbortSignal.timeout(4000),
+      headers:{Origin:origin,Cookie:'mc_session=reporter-http'},
+    });
+    assert.equal(revoked.status, 200);
+    assert.deepEqual(await revoked.json(),{ok:true});
+    assert.equal((await request(auth,'reporter-old-device')).status, 401);
+    assert.equal((await request(auth,'reporter-http')).status, 200);
+    assert.equal((await request(auth,'owner-http')).status, 200);
     assert.equal((await request(route)).status, 401);
     assert.equal((await request(route, 'reporter-http')).status, 403);
     const filed = await request(route, 'reporter-http', {
