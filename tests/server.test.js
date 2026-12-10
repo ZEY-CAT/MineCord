@@ -1635,7 +1635,10 @@ test('scoped moderator removal commits once and never leaks private deletion eve
     };
     const removeChannel = await sendChannel(as.socket, channelScope, 'Remove channel fixture');
     const keepChannel = await sendChannel(as.socket, channelScope, 'Keep channel fixture');
+    const earlierDm = await sendDm('Already read direct fixture');
     const removeDm = await sendDm('Remove direct fixture');
+    await sendAndWait(rs.socket, {type:'dm_read',username:'remove_author'},
+      event=>event.type==='dm_unread'&&event.username==='remove_author'&&event.count===0);
     const keepDm = await sendDm('Keep direct fixture');
     const otherMessage = await sendChannel(os.socket, otherScope, 'Unrelated channel fixture');
     const file = async (kind, scope, messageId) => {
@@ -1677,7 +1680,9 @@ test('scoped moderator removal commits once and never leaks private deletion eve
     assert.deepEqual((await resolve(moderator,channelReport)).json,{reportId:channelReport,status:'removed'});
     const removedForAuthor=waitFor(as.socket,event=>event.type==='message_deleted'&&event.messageId===removeDm.id);
     const removedForReporter=waitFor(rs.socket,event=>event.type==='message_deleted'&&event.messageId===removeDm.id);
+    const unreadAfterRemoval=waitFor(rs.socket,event=>event.type==='dm_unread'&&event.username==='remove_author');
     assert.deepEqual((await resolve(admin,dmReport)).json,{reportId:dmReport,status:'removed'});
+    assert.equal((await unreadAfterRemoval).count,1,'deleting a read cursor keeps earlier messages read');
     assert.equal((await removedForAuthor).peer,'remove_reporter');
     assert.deepEqual(await removedForReporter,{type:'message_deleted',scope:'dm:remove_author::remove_reporter',messageId:removeDm.id,peer:'remove_author'});
     await sendAndWait(os.socket,{type:'history',scope:otherScope},type('history'));
@@ -1690,7 +1695,7 @@ test('scoped moderator removal commits once and never leaks private deletion eve
     const preservedChannel = await sendAndWait(socket,{type:'history',scope:channelScope},type('history'));
     assert.deepEqual(preservedChannel.messages.map(message=>message.id),[keepChannel.id]);
     const preservedDm = await sendAndWait(socket,{type:'dm_history',username:'remove_author'},type('dm_history'));
-    assert.deepEqual(preservedDm.messages.map(message=>message.id),[keepDm.id]);
+    assert.deepEqual(preservedDm.messages.map(message=>message.id),[earlierDm.id,keepDm.id]);
     assert.equal((await request(admin)).json.reports.some(row=>row.reportId===otherReport),true);
     const edited=await open(author);
     const editedMessage=await sendChannel(edited.socket,channelScope,'Before edit fixture');
