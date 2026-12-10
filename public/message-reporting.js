@@ -23,7 +23,7 @@
     if (!available() || !message?.id || !message.from ||
         message.from === me.username || currentGroupDm) return null;
     if (currentDM) {
-      if (message.from !== currentDM || message.to !== me.username) return null;
+      if (message.from !== currentDM || (message.to != null && message.to !== me.username)) return null;
       return { kind: 'dm', scope: currentDM, messageId: message.id };
     }
     if (currentServer && currentChannel?.type === 'text') {

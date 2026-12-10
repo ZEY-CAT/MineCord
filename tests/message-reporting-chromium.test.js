@@ -115,8 +115,9 @@ test('web /app reports one visible incoming message only after server capability
     document.getElementById('messages').replaceChildren();
     addMessage({ id:'dm-self', from:viewer.username, to:currentDM, text:'own' });
     addMessage({ ...inbound, id:'dm-unrelated', from:'synthetic_outsider' });
+    addMessage({ ...inbound, id:'dm-wrong-recipient', to:'synthetic_outsider' });
     addMessage({ ...inbound, id:undefined });
-    addMessage(inbound);
+    addMessage({ ...inbound, to:undefined });
   })()`);
   assert.equal(await js("document.querySelectorAll('.msgReport').length"), 1);
   await js("document.querySelector('.msgReport').click()");
