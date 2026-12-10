@@ -71,14 +71,15 @@ test('isolated PostgreSQL: moderation and extended reports preserve existing acc
           owner: { id: 'owner-fixture', username: 'owner', displayName: 'Owner', createdAt: at, onboardingCompletedAt: at }
         },
         friends: { 'buddy::reporter': { a: 'buddy', b: 'reporter', by: 'buddy', status: 'accepted' } },
-        servers: [],
+        servers: [{id:'pg-server',name:'Fixture private server',owner:'buddy',members:['buddy','reporter'],channels:[{id:'pg-general',name:'general',type:'text'}]}],
         groupDms: { 'pg-group': { id: 'pg-group', name: 'fixture secret group', owner: 'buddy', members: ['reporter', 'buddy', 'owner'], createdAt: at } },
         messages: {
           'dm:buddy::reporter': [{ id: 'original', from: 'buddy', to: 'reporter', text: 'Original test message', at }, { id: 'http-visible', from: 'buddy', to: 'reporter', text: 'HTTP fixture message', at }],
           'gdm:pg-group': [
             { id: 'pg-visible', from: 'buddy', text: 'Visible group report text', at },
             { id: 'pg-sibling', from: 'buddy', text: 'Unrelated fixture sibling text', at }
-          ]
+          ],
+          'pg-server:pg-general': [{id:'pg-server-message',from:'buddy',text:'Unrelated server message',at}]
         }
       });
       db.createSession('existing-fixture-session', 'reporter-fixture', at + 600000);
@@ -91,7 +92,7 @@ test('isolated PostgreSQL: moderation and extended reports preserve existing acc
     const snapshot = await one('SELECT value FROM minecord.app_state');
     const users = (await sql.query('SELECT * FROM minecord.users ORDER BY id')).rows;
     // Model an existing installation just before the additive migration.
-    await sql.query('DROP TABLE minecord.moderation_report_removals, minecord.moderation_report_audit, minecord.moderation_reports, minecord.moderation_extended_removals, minecord.moderation_extended_audit, minecord.moderation_extended_reports');
+    await sql.query('DROP TABLE minecord.moderation_report_removals, minecord.moderation_report_audit, minecord.moderation_reports, minecord.moderation_extended_removals, minecord.moderation_extended_audit, minecord.moderation_extended_reports, minecord.moderation_server_audit, minecord.moderation_server_reports');
 
     app(`
       const assert = require('node:assert/strict');
@@ -121,8 +122,13 @@ test('isolated PostgreSQL: moderation and extended reports preserve existing acc
       assert.throws(() => db.fileModerationReport({ ...fixture, limit: 10, id: 'bad-check', kind: 'not-allowed', messageId: 'bad' }));
       assert.deepEqual(db.fileModerationReport({ ...fixture, limit: 10, id: 'expired', messageId: 'expired', at: now - 7000 }),
         { id: 'expired', status: 'pending', created: true });
+      assert.deepEqual(db.fileModerationReport({ ...fixture, limit: 10, id: 'expired-server', kind: 'server',
+        messageId: null, evidence: {serverId:'pg-server'}, at: now - 8000 }),
+        {id:'expired-server',status:'pending',created:true});
       db.expireModerationEvidence(now - 6000);
-      assert.equal(lookup(now - 9000)[0].messageText, null);
+      const expired = lookup(now - 9000);
+      assert.equal(expired.find(row=>row.reportId==='expired').messageText, null);
+      assert.equal(expired.find(row=>row.reportId==='expired-server').description, null);
     `);
     assert.deepEqual(await one('SELECT value FROM minecord.app_state'), snapshot);
     assert.deepEqual((await sql.query('SELECT * FROM minecord.users ORDER BY id')).rows, users);
@@ -137,7 +143,7 @@ test('isolated PostgreSQL: moderation and extended reports preserve existing acc
       { report_id: 'fixture-1', actor_id: 'reporter-fixture', action: 'submitted' }
     ]);
     // Model the next additive upgrade while existing reviewed rows and their audit already exist.
-    await sql.query('DROP TABLE minecord.moderation_extended_removals, minecord.moderation_extended_audit, minecord.moderation_extended_reports');
+    await sql.query('DROP TABLE minecord.moderation_extended_removals, minecord.moderation_extended_audit, minecord.moderation_extended_reports, minecord.moderation_server_audit, minecord.moderation_server_reports');
     const appPort = await loopbackPort();
     const origin = 'http://127.0.0.1:' + appPort;
     appProcess = spawn(process.execPath, ['server/server.js'], {
@@ -207,6 +213,25 @@ test('isolated PostgreSQL: moderation and extended reports preserve existing acc
       { kind: 'group', status: 'reviewed', message_text: null, description: null },
       { kind: 'user', status: 'dismissed', message_text: null, description: null }
     ]);
+    const filedServer = await request(route,'reporter-http',{
+      kind:'server',scope:'pg-server',reason:'privacy',description:'Fixture server evidence text'
+    });
+    assert.equal(filedServer.status,201);
+    const serverId=(await filedServer.json()).reportId;
+    const queueAfterServer=(await (await request(route,'owner-http')).json()).reports;
+    const serverRow=queueAfterServer.find(row=>row.reportId===serverId);
+    assert.equal(serverRow.serverId,'pg-server');
+    assert.equal(serverRow.messageText,null);
+    assert.equal(serverRow.canRemove,false);
+    assert.doesNotMatch(JSON.stringify(serverRow),/Fixture private server|Unrelated server message|reporter-fixture|pg-general/);
+    const serverResolve=route+'/'+serverId+'/resolve';
+    assert.equal((await request(serverResolve,'owner-http',{decision:'removed'})).status,409);
+    assert.equal((await request(serverResolve,'owner-http',{decision:'dismissed'})).status,200);
+    assert.deepEqual((await sql.query('SELECT status,description FROM minecord.moderation_server_reports WHERE id=$1',[serverId])).rows,
+      [{status:'dismissed',description:null}]);
+    assert.deepEqual((await sql.query('SELECT action FROM minecord.moderation_server_audit WHERE report_id=$1 ORDER BY created_at',[serverId])).rows,
+      [{action:'submitted'},{action:'dismissed'}]);
+    assert.equal((await one("SELECT count(*) AS n FROM minecord.messages WHERE id = 'pg-server-message'")).n,'1');
     assert.equal((await one("SELECT COUNT(*) AS n FROM minecord.moderation_report_audit WHERE report_id = 'fixture-1'")).n, '2');
     const chats = await one('SELECT value FROM minecord.app_state');
     const priorChats = JSON.parse(normalizedSnapshot.value).messages;

@@ -28,7 +28,7 @@ function waitForEvent(socket, matches) {
   });
 }
 
-test('group and profile reports expose only authorized, minimal evidence and share the report limits', { timeout: 30000 }, async () => {
+test('group, profile and server reports expose only authorized, minimal evidence and share limits', { timeout: 30000 }, async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'minecord-extended-report-'));
   const cwd = path.resolve(__dirname, '..');
   const databaseFile = path.join(dir, 'synthetic.sqlite');
@@ -55,9 +55,12 @@ test('group and profile reports expose only authorized, minimal evidence and sha
       const messages = {
         'gdm:gdm-visible': [msg('visible-msg','subject','Single visible message'),msg('sibling-msg','other','unrelated sibling text'),msg('own-msg','reporter','self text'),...Array.from({length:10},(_,i)=>msg('rate-'+i,'subject','test rate message '+i))],
         'gdm:gdm-other': [msg('unrelated-msg','subject','unrelated private conversation')],
-        'dm:reporter::subject': [{...msg('legacy-msg','subject','Direct message for legacy storage'),to:'reporter'}]
+        'dm:reporter::subject': [{...msg('legacy-msg','subject','Direct message for legacy storage'),to:'reporter'}],
+        'sv-visible:ch-general': [msg('server-msg','subject','unrelated private server chat')]
       };
-      d.writeState({ users, groupDms, messages, servers: [], friends: {}, invites: {}, dmRead: {}, groupRead: {} });
+      const servers = [{id:'sv-visible',name:'private server name',owner:'subject',
+        members:['subject','reporter','newcomer'],channels:[{id:'ch-general',name:'general',type:'text'}]}];
+      d.writeState({ users, groupDms, messages, servers, friends: {}, invites: {}, dmRead: {}, groupRead: {} });
       for (const user of Object.values(users)) d.createSession(createHash('sha256').update('test-'+user.username).digest('hex'), user.id, time+3600000);
     `], { cwd, env, encoding: 'utf8' });
     assert.equal(seed.status, 0, seed.stderr);
@@ -86,6 +89,7 @@ test('group and profile reports expose only authorized, minimal evidence and sha
     });
     const group = (scope, messageId) => ({kind:'group',scope,messageId,reason:'spam'});
     const profile = subjectId => ({kind:'user',subjectId,reason:'privacy',description:'Evidence supplied by reporter'});
+    const server = scope => ({kind:'server',scope,reason:'privacy',description:'Fixture server report details'});
 
     const status = await get('reporter','/api/moderation/status');
     assert.equal(status.headers.get('cache-control'), 'no-store');
@@ -96,7 +100,7 @@ test('group and profile reports expose only authorized, minimal evidence and sha
       socket.on('message', bytes => {
         const event = JSON.parse(bytes);
         if (event.type !== 'ready') return;
-        try { assert.equal(event.groupMessageReporting, true); assert.equal(event.userReporting, true); resolve(); }
+        try { assert.equal(event.groupMessageReporting, true); assert.equal(event.userReporting, true); assert.equal(event.serverReporting, true); resolve(); }
         catch (err) { reject(err); }
       });
     });
@@ -112,6 +116,25 @@ test('group and profile reports expose only authorized, minimal evidence and sha
     assert.equal((await post('reporter', profile('u-reporter'))).status, 404);
     assert.equal((await post('reporter', {...profile('u-subject'),messageId:'legacy-msg'})).status, 400);
     assert.equal((await post('reporter', {...profile('u-subject'),subjectUsername:'subject'})).status, 400);
+    assert.equal((await post('reporter', server('sv-visible'), prefix, 'https://invalid.example')).status,403);
+    assert.equal((await post('newcomer', server('sv-visible'))).status,403);
+    assert.equal((await post('reporter', server('sv-visible:ch-general'))).status,400);
+    assert.equal((await post('reporter', {...server('sv-visible'),messageId:'server-msg'})).status,400);
+    assert.equal((await post('reporter', {...server('sv-visible'),serverName:'spoofed'})).status,400);
+    const hiddenServer = await post('outsider', server('sv-visible'));
+    const missingServer = await post('reporter', server('sv-missing'));
+    assert.equal(hiddenServer.status,404);
+    assert.equal(missingServer.status,404);
+    assert.deepEqual(await hiddenServer.json(),await missingServer.json());
+    assert.equal((await post('owner',server('sv-visible'))).status,404);
+    const serverFiled = await post('reporter',server('sv-visible'));
+    assert.equal(serverFiled.status,201);
+    const serverReceipt = await serverFiled.json();
+    assert.deepEqual(Object.keys(serverReceipt).sort(), ['reportId','status']);
+    const duplicateServer = await post('reporter',server('sv-visible'));
+    assert.equal(duplicateServer.status,200);
+    assert.deepEqual(await duplicateServer.json(),serverReceipt);
+
 
     const groupFiled = await post('reporter', {...group('gdm-visible','visible-msg'),text:'spoofed evidence',owner:'outsider'});
     assert.equal(groupFiled.status, 201);
@@ -131,10 +154,22 @@ test('group and profile reports expose only authorized, minimal evidence and sha
     const groupOnly = await post('reporter',{kind:'user',subjectUsername:'other',reason:'other'});
     assert.equal(groupOnly.status, 201);
     assert.equal((await get('reporter')).status, 403);
-    assert.equal((await get('subject')).status, 403);
+    const serverOwnerQueue = await get('subject');
+    assert.equal(serverOwnerQueue.status, 200);
+    assert.deepEqual(await serverOwnerQueue.json(), {reports:[]});
+    const serverResolve = prefix + '/' + serverReceipt.reportId + '/resolve';
+    assert.equal((await post('subject',{decision:'reviewed'},serverResolve)).status,404);
+    assert.equal((await post('owner',{decision:'removed'},serverResolve)).status,409);
     assert.equal((await get('outsider')).status, 403);
     const ownerQueue = await (await get('owner')).json();
-    assert.equal(ownerQueue.reports.length, 4);
+    assert.equal(ownerQueue.reports.length, 5);
+    const serverRow = ownerQueue.reports.find(row=>row.reportId===serverReceipt.reportId);
+    assert.deepEqual(serverRow,{reportId:serverReceipt.reportId,kind:'server',serverId:'sv-visible',
+      subjectId:null,messageId:null,channelScope:null,messageText:null,reason:'privacy',
+      description:'Fixture server report details',createdAt:serverRow.createdAt,canRemove:false});
+    assert.doesNotMatch(JSON.stringify(serverRow), /private server name|ch-general|server-msg|unrelated private server chat/);
+    assert.equal((await post('owner',{decision:'reviewed'},serverResolve)).status,200);
+    assert.equal((await post('owner',{decision:'dismissed'},serverResolve)).status,409);
     const groupRow = ownerQueue.reports.find(row=>row.reportId===groupReceipt.reportId);
     assert.equal(groupRow.kind, 'group');
     assert.equal(groupRow.subjectId, 'u-subject');
@@ -190,12 +225,12 @@ test('group and profile reports expose only authorized, minimal evidence and sha
     assert.equal(nextUser.status,201);
     assert.notEqual((await nextUser.json()).reportId,userReceipt.reportId);
     let pendingGroupReport;
-    for (let i=0;i<5;i++) {
+    for (let i=0;i<4;i++) {
       const filed = await post('reporter', group('gdm-visible','rate-'+i));
       assert.equal(filed.status,201);
       if (i===0) pendingGroupReport = (await filed.json()).reportId;
     }
-    const rateLimited = await post('reporter', group('gdm-visible','rate-5'));
+    const rateLimited = await post('reporter', group('gdm-visible','rate-4'));
     assert.equal(rateLimited.status,429);
     assert.equal(rateLimited.headers.get('retry-after'),'3600');
 
@@ -215,6 +250,11 @@ test('group and profile reports expose only authorized, minimal evidence and sha
     assert.equal((await post('reporter', {kind:'user',subjectUsername:'other',reason:'other'})).status,404);
     // A separate, still-visible DM relationship remains reportable after leaving.
     assert.equal((await post('reporter',profile('u-subject'))).status,200);
+    const leftServer = waitForEvent(socket,event=>event.type==='server_removed'&&event.serverId==='sv-visible');
+    socket.send(JSON.stringify({type:'server_leave',serverId:'sv-visible'}));
+    await leftServer;
+    assert.equal((await post('reporter',server('sv-visible'))).status,404);
+
 
     const inspect = spawnSync(process.execPath, ['-e', `
       const { DatabaseSync }=require('node:sqlite'), assert=require('node:assert/strict');
@@ -227,6 +267,11 @@ test('group and profile reports expose only authorized, minimal evidence and sha
       assert.equal(d.prepare('SELECT actor_id FROM moderation_extended_removals WHERE report_id=?').get(${JSON.stringify(groupReceipt.reportId)}).actor_id,'u-owner');
       const rows=d.prepare('SELECT action FROM moderation_extended_audit WHERE report_id=? ORDER BY created_at').all(${JSON.stringify(userReceipt.reportId)});
       assert.deepEqual(rows.map(r=>r.action),['submitted','dismissed']);
+      const whole=d.prepare('SELECT status,description,server_id FROM moderation_server_reports WHERE id=?').get(${JSON.stringify(serverReceipt.reportId)});
+      assert.deepEqual({...whole},{status:'reviewed',description:null,server_id:'sv-visible'});
+      assert.deepEqual(d.prepare('SELECT action FROM moderation_server_audit WHERE report_id=? ORDER BY created_at').all(${JSON.stringify(serverReceipt.reportId)}).map(r=>r.action),['submitted','reviewed']);
+      assert.ok(saved.messages['sv-visible:ch-general'].some(message=>message.id==='server-msg'));
+
     `], { cwd, env, encoding:'utf8' });
     assert.equal(inspect.status,0,inspect.stderr);
   } finally {

@@ -178,6 +178,21 @@ const schema = `
     report_id TEXT PRIMARY KEY REFERENCES moderation_extended_reports(id),
     actor_id TEXT NOT NULL, created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS moderation_server_reports (
+    id TEXT PRIMARY KEY, reporter_id TEXT NOT NULL, server_id TEXT NOT NULL,
+    reason TEXT NOT NULL, description TEXT,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'dismissed', 'reviewed')),
+    created_at INTEGER NOT NULL, resolved_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS moderation_server_queue ON moderation_server_reports(status, created_at, id);
+  CREATE INDEX IF NOT EXISTS moderation_server_rate ON moderation_server_reports(reporter_id, created_at);
+  CREATE INDEX IF NOT EXISTS moderation_server_lookup
+    ON moderation_server_reports(reporter_id, server_id, created_at) WHERE status = 'pending';
+  CREATE TABLE IF NOT EXISTS moderation_server_audit (
+    report_id TEXT NOT NULL REFERENCES moderation_server_reports(id), actor_id TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('submitted', 'dismissed', 'reviewed')),
+    created_at INTEGER NOT NULL, PRIMARY KEY (report_id, action)
+  );
   CREATE TABLE IF NOT EXISTS account_merge_audit (
     id TEXT PRIMARY KEY, target_user_id TEXT NOT NULL, source_user_id TEXT NOT NULL,
     created_at INTEGER NOT NULL, summary TEXT NOT NULL
@@ -761,7 +776,11 @@ function moderationTransaction(update) {
 function fileModerationReport({ id, reporterId, kind, messageId, reason, description, evidence, at, since, limit, evidenceCutoff = 0 }) {
   return moderationTransaction(() => {
     const isExtended = kind === 'group' || kind === 'user';
-    const existing = kind === 'user'
+    const existing = kind === 'server'
+      ? db.prepare(`SELECT id, status FROM moderation_server_reports
+          WHERE reporter_id = ? AND server_id = ? AND status = 'pending' AND created_at > ?
+          ORDER BY created_at DESC LIMIT 1`).get(reporterId, evidence.serverId, evidenceCutoff)
+      : kind === 'user'
       ? db.prepare(`SELECT id, status FROM moderation_extended_reports
           WHERE reporter_id = ? AND subject_id = ? AND kind = 'user' AND status = 'pending' AND created_at > ?
           ORDER BY created_at DESC LIMIT 1`).get(reporterId, evidence.subjectId, evidenceCutoff)
@@ -774,10 +793,16 @@ function fileModerationReport({ id, reporterId, kind, messageId, reason, descrip
     if (existing) return existing;
     const recent = db.prepare(`SELECT
       (SELECT COUNT(*) FROM moderation_reports WHERE reporter_id = ? AND created_at > ?) +
-      (SELECT COUNT(*) FROM moderation_extended_reports WHERE reporter_id = ? AND created_at > ?) AS count`)
-      .get(reporterId, since, reporterId, since);
+      (SELECT COUNT(*) FROM moderation_extended_reports WHERE reporter_id = ? AND created_at > ?) +
+      (SELECT COUNT(*) FROM moderation_server_reports WHERE reporter_id = ? AND created_at > ?) AS count`)
+      .get(reporterId, since, reporterId, since, reporterId, since);
     if (Number(recent.count) >= limit) return { rateLimited: true };
-    if (isExtended) {
+    if (kind === 'server') {
+      run(`INSERT INTO moderation_server_reports
+        (id, reporter_id, server_id, reason, description, status, created_at)
+        VALUES (?, ?, ?, ?, ?, 'pending', ?)`, id, reporterId, evidence.serverId, reason, description, at);
+      run("INSERT INTO moderation_server_audit VALUES (?, ?, 'submitted', ?)", id, reporterId, at);
+    } else if (isExtended) {
       run(`INSERT INTO moderation_extended_reports
         (id, reporter_id, subject_id, kind, message_id, group_scope, message_text, reason, description, status, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
@@ -816,6 +841,11 @@ function listPendingModerationReports(cutoff, access, groupReadiness) {
         ORDER BY created_at, id LIMIT 50`).all(cutoff);
       rows.push(...extended.map(row => ({ ...row, channel_scope: null,
         removable: row.kind === 'group' && groupReadiness(row) === 'ready' })));
+      const servers = db.prepare(`SELECT id, server_id, reason, description, created_at
+        FROM moderation_server_reports WHERE status = 'pending' AND created_at > ?
+        ORDER BY created_at, id LIMIT 50`).all(cutoff);
+      rows.push(...servers.map(row => ({...row, kind: 'server',
+        subject_id: null, message_id: null, channel_scope: null, message_text: null, removable: false })));
     } else {
       for (let cursor = 0; cursor < access.channelScopes.length; cursor += 150) {
         const scopes = access.channelScopes.slice(cursor, cursor + 150);
@@ -826,7 +856,8 @@ function listPendingModerationReports(cutoff, access, groupReadiness) {
     }
     rows.sort((a, b) => Number(a.created_at) - Number(b.created_at) || a.id.localeCompare(b.id));
     return rows.slice(0, 50).map(row => ({
-      reportId: row.id, kind: row.kind, subjectId: row.subject_id, messageId: row.message_id,
+      reportId: row.id, kind: row.kind, ...(row.kind === 'server' ? { serverId: row.server_id } : {}),
+      subjectId: row.subject_id, messageId: row.message_id,
       channelScope: row.channel_scope, messageText: row.message_text, reason: row.reason,
       description: row.description, createdAt: Number(row.created_at), canRemove: Boolean(row.removable)
     }));
@@ -840,13 +871,17 @@ function resolveModerationReport({ reportId, actorId, decision, at, cutoff, acce
     result = moderationTransaction(() => {
       const lookup = `SELECT r.*, m.report_id AS removal_id FROM moderation_reports r
         LEFT JOIN moderation_report_removals m ON m.report_id = r.id WHERE r.id = ?`;
-      let report, extended = false;
+      let report, extended = false, wholeServer = false;
       if (access.platform) {
         report = db.prepare(lookup).get(reportId);
         if (!report) {
           report = db.prepare(`SELECT r.*, m.report_id AS removal_id FROM moderation_extended_reports r
             LEFT JOIN moderation_extended_removals m ON m.report_id = r.id WHERE r.id = ?`).get(reportId);
           extended = Boolean(report);
+        }
+        if (!report) {
+          report = db.prepare('SELECT status FROM moderation_server_reports WHERE id = ?').get(reportId);
+          wholeServer = Boolean(report);
         }
       } else {
         // Unrelated and missing report IDs look alike, without retrieving unrelated bodies.
@@ -860,7 +895,7 @@ function resolveModerationReport({ reportId, actorId, decision, at, cutoff, acce
       const status = report.removal_id ? 'removed' : report.status;
       if (status !== 'pending') return { status };
       if (decision === 'removed') {
-        if (Number(report.created_at) <= cutoff || report.message_text == null || report.kind === 'user') {
+        if (wholeServer || Number(report.created_at) <= cutoff || report.message_text == null || report.kind === 'user') {
           return { problem: 'message_unavailable' };
         }
         let stored;
@@ -888,9 +923,10 @@ function resolveModerationReport({ reportId, actorId, decision, at, cutoff, acce
         run(`INSERT INTO ${removals}(report_id, actor_id, created_at) VALUES (?, ?, ?)`, reportId, actorId, at);
       }
       const storedDecision = decision === 'removed' ? 'reviewed' : decision;
-      const reportTable = extended ? 'moderation_extended_reports' : 'moderation_reports';
-      const auditTable = extended ? 'moderation_extended_audit' : 'moderation_report_audit';
-      run(`UPDATE ${reportTable} SET status = ?, resolved_at = ?, message_text = NULL, description = NULL WHERE id = ?`,
+      const reportTable = wholeServer ? 'moderation_server_reports' : extended ? 'moderation_extended_reports' : 'moderation_reports';
+      const auditTable = wholeServer ? 'moderation_server_audit' : extended ? 'moderation_extended_audit' : 'moderation_report_audit';
+      const clearMessage = wholeServer ? '' : ', message_text = NULL';
+      run(`UPDATE ${reportTable} SET status = ?, resolved_at = ?, description = NULL${clearMessage} WHERE id = ?`,
         storedDecision, at, reportId);
       run(`INSERT INTO ${auditTable} VALUES (?, ?, ?, ?)`, reportId, actorId, storedDecision, at);
       return { status: decision, mutation };
@@ -908,6 +944,7 @@ function expireModerationEvidence(cutoff) {
     run(`UPDATE ${table} SET message_text = NULL, description = NULL
       WHERE created_at <= ? AND (message_text IS NOT NULL OR description IS NOT NULL)`, cutoff);
   }
+  run(`UPDATE moderation_server_reports SET description = NULL WHERE created_at <= ? AND description IS NOT NULL`, cutoff);
 }
 
 module.exports = { fileModerationReport, listPendingModerationReports, resolveModerationReport, expireModerationEvidence, loadState, writeState, appendChatMessage, deleteChannelMessage, saveChatCursor, createSession, findSession, deleteSession, deleteSessionsForUser, pruneSessions, createOAuthState, getOAuthState, consumeOAuthState, createNativeAuthHandoff, consumeNativeAuthHandoff, createActivityPairing, claimActivityPairing, findActivityConnector, hasActivityConnector, revokeActivityToken, revokeActivityConnector, findMeteredTurnCredential, saveMeteredTurnCredential };

@@ -3,6 +3,7 @@ const { randomUUID } = require('node:crypto');
 const REASONS = new Set(['harassment', 'hate', 'spam', 'privacy', 'threat', 'other']);
 const MESSAGE_KINDS = new Set(['channel', 'dm', 'group']);
 const IDENTIFIER = /^[a-z0-9_-]{1,80}$/i;
+const SERVER_REPORT_FIELDS = new Set(['kind', 'scope', 'reason', 'description']);
 const DECISIONS = new Set(['dismissed', 'reviewed', 'removed']);
 const EVIDENCE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const REPORT_WINDOW_MS = 60 * 60 * 1000;
@@ -14,7 +15,7 @@ function boundedString(value, max) {
 
 function mountModeration(app, {
   enabled, database, requireAuth, originAllowed, eligibleReporter, reviewAccess,
-  getVisibleMessage, getVisibleProfile, prepareRemove, notifyRemoval, groupReadiness, now = Date.now
+  getVisibleMessage, getVisibleProfile, getVisibleServer, prepareRemove, notifyRemoval, groupReadiness, now = Date.now
 }) {
   const prefix = '/api/moderation/reports';
   app.use('/api/moderation', (_req, res, next) => {
@@ -71,6 +72,7 @@ function mountModeration(app, {
     const scope = boundedString(req.body?.scope, 120);
     const messageId = boundedString(req.body?.messageId, 80);
     const profile = kind === 'user';
+    const wholeServer = kind === 'server';
     const subjectId = boundedString(req.body?.subjectId, 80);
     const subjectUsername = boundedString(req.body?.subjectUsername, 32);
     const hasSubjectId = req.body?.subjectId !== undefined;
@@ -87,6 +89,12 @@ function mountModeration(app, {
         return res.status(400).json({ error: 'Choose a valid account to report.' });
       }
       evidence = getVisibleProfile(user, { subjectId, subjectUsername });
+    } else if (wholeServer) {
+      if (!IDENTIFIER.test(scope) || req.body.scope !== scope ||
+          Object.keys(req.body).some(field => !SERVER_REPORT_FIELDS.has(field))) {
+        return res.status(400).json({ error: 'Choose a valid server to report.' });
+      }
+      evidence = getVisibleServer(user, scope);
     } else {
       if (!MESSAGE_KINDS.has(kind) || !scope || !IDENTIFIER.test(messageId) || hasSubjectId || hasSubjectUsername) {
         return res.status(400).json({ error: 'Choose a valid message to report.' });
@@ -94,7 +102,7 @@ function mountModeration(app, {
       evidence = getVisibleMessage(user, kind, scope, messageId);
     }
     // Inaccessible, missing, and self targets share the same response.
-    if (!evidence) return res.status(404).json({ error: profile ? 'Account not found.' : 'Message not found.' });
+    if (!evidence) return res.status(404).json({ error: profile ? 'Account not found.' : wholeServer ? 'Server not found.' : 'Message not found.' });
     try {
       const result = database.fileModerationReport({
         id: randomUUID(), reporterId: user.id, kind, messageId, reason,
