@@ -1,6 +1,8 @@
 const { randomUUID } = require('node:crypto');
 
 const REASONS = new Set(['harassment', 'hate', 'spam', 'privacy', 'threat', 'other']);
+const MESSAGE_KINDS = new Set(['channel', 'dm', 'group']);
+const IDENTIFIER = /^[a-z0-9_-]{1,80}$/i;
 const DECISIONS = new Set(['dismissed', 'reviewed', 'removed']);
 const EVIDENCE_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const REPORT_WINDOW_MS = 60 * 60 * 1000;
@@ -12,7 +14,7 @@ function boundedString(value, max) {
 
 function mountModeration(app, {
   enabled, database, requireAuth, originAllowed, eligibleReporter, reviewAccess,
-  getVisibleMessage, prepareRemove, notifyRemoval, now = Date.now
+  getVisibleMessage, getVisibleProfile, prepareRemove, notifyRemoval, groupReadiness, now = Date.now
 }) {
   const prefix = '/api/moderation/reports';
   app.use('/api/moderation', (_req, res, next) => {
@@ -23,7 +25,8 @@ function mountModeration(app, {
   if (!enabled) return;
   app.get('/api/moderation/status', requireAuth, (req, res) => {
     const user = req.minecordUser;
-    return res.json({ enabled: eligibleReporter(user), canReview: Boolean(reviewAccess(user)) });
+    const enabled = eligibleReporter(user);
+    return res.json({ enabled, canReview: Boolean(reviewAccess(user)), groupMessageReporting: enabled, userReporting: enabled });
   });
   const reporterAttempts = new Map();
   function expireEvidence() {
@@ -68,19 +71,36 @@ function mountModeration(app, {
     const { kind, reason, description } = req.body ?? {};
     const scope = boundedString(req.body?.scope, 120);
     const messageId = boundedString(req.body?.messageId, 80);
-    if (!['channel', 'dm'].includes(kind) || !REASONS.has(reason) || !scope ||
-        !/^[a-z\d-]{1,80}$/i.test(messageId) ||
+    const profile = kind === 'user';
+    const subjectId = boundedString(req.body?.subjectId, 80);
+    const subjectUsername = boundedString(req.body?.subjectUsername, 32);
+    const hasSubjectId = req.body?.subjectId !== undefined;
+    const hasSubjectUsername = req.body?.subjectUsername !== undefined;
+    if (!REASONS.has(reason) ||
         (description !== undefined && (typeof description !== 'string' || description.length > 500))) {
-      return res.status(400).json({ error: 'Choose a valid message and report reason.' });
+      return res.status(400).json({ error: 'Choose a valid report reason.' });
     }
-    const evidence = getVisibleMessage(user, kind, scope, messageId);
-    // Same response whether the message does not exist or belongs to another conversation.
-    if (!evidence) return res.status(404).json({ error: 'Message not found.' });
+    let evidence;
+    if (profile) {
+      if (req.body?.scope !== undefined || req.body?.messageId !== undefined ||
+          hasSubjectId === hasSubjectUsername ||
+          (hasSubjectId && !IDENTIFIER.test(subjectId)) || (hasSubjectUsername && !subjectUsername)) {
+        return res.status(400).json({ error: 'Choose a valid account to report.' });
+      }
+      evidence = getVisibleProfile(user, { subjectId, subjectUsername });
+    } else {
+      if (!MESSAGE_KINDS.has(kind) || !scope || !IDENTIFIER.test(messageId) || hasSubjectId || hasSubjectUsername) {
+        return res.status(400).json({ error: 'Choose a valid message to report.' });
+      }
+      evidence = getVisibleMessage(user, kind, scope, messageId);
+    }
+    // Inaccessible, missing, and self targets share the same response.
+    if (!evidence) return res.status(404).json({ error: profile ? 'Account not found.' : 'Message not found.' });
     try {
       const result = database.fileModerationReport({
         id: randomUUID(), reporterId: user.id, kind, messageId, reason,
         description: description?.trim() || null, evidence, at,
-        since: at - REPORT_WINDOW_MS, limit: REPORT_LIMIT
+        since: at - REPORT_WINDOW_MS, limit: REPORT_LIMIT, evidenceCutoff: at - EVIDENCE_AGE_MS
       });
       if (result.rateLimited) return limited(res);
       return res.status(result.created ? 201 : 200).json({ reportId: result.id, status: result.status });
@@ -91,7 +111,7 @@ function mountModeration(app, {
 
   app.get(prefix, requireAuth, reviewer, (req, res) => {
     try {
-      return res.json({ reports: database.listPendingModerationReports(now() - EVIDENCE_AGE_MS, req.moderationAccess) });
+      return res.json({ reports: database.listPendingModerationReports(now() - EVIDENCE_AGE_MS, req.moderationAccess, groupReadiness) });
     } catch {
       return unavailable(res);
     }
@@ -108,7 +128,7 @@ function mountModeration(app, {
       const at = now();
       result = database.resolveModerationReport({
         reportId, actorId: req.minecordUser.id, decision, at, cutoff: at - EVIDENCE_AGE_MS,
-        access: req.moderationAccess, prepareRemove
+        access: req.moderationAccess, prepareRemove, groupReadiness
       });
     } catch {
       return unavailable(res);

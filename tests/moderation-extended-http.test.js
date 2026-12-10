@@ -1,0 +1,160 @@
+const assert = require('node:assert/strict');
+const { spawn, spawnSync } = require('node:child_process');
+const { mkdtempSync, rmSync } = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { once } = require('node:events');
+const { test } = require('node:test');
+const WebSocket = require('ws');
+
+test('group and profile reports expose only authorized, minimal evidence and share the report limits', { timeout: 30000 }, async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'minecord-extended-report-'));
+  const cwd = path.resolve(__dirname, '..');
+  const databaseFile = path.join(dir, 'synthetic.sqlite');
+  const env = {
+    ...process.env, DATABASE_URL: databaseFile, APP_OWNER_USER_ID: 'u-owner',
+    MINECORD_MODERATION_ENABLED: 'true', NODE_ENV: 'test', RENDER: '',
+  };
+  let child;
+  let socket;
+  try {
+    const seed = spawnSync(process.execPath, ['-e', `
+      const d = require('./server/database');
+      const { createHash } = require('node:crypto');
+      const time = Date.now();
+      const users = Object.fromEntries(['owner','reporter','subject','other','outsider','newcomer'].map(username =>
+        [username, {username,id:'u-'+username,displayName:'Profile '+username,avatar:'',createdAt:time,
+          role:username==='newcomer'?'new_member':'member',onboardingCompletedAt:username==='newcomer'?null:time}]));
+      const msg = (id, from, text) => ({id,from,text,at:time});
+      const groupDms = {
+        'gdm-visible': {id:'gdm-visible',name:'private group name',owner:'subject',members:['subject','reporter','other'],createdAt:time},
+        'gdm-other': {id:'gdm-other',name:'unrelated group name',owner:'outsider',members:['subject','outsider','other'],createdAt:time}
+      };
+      const messages = {
+        'gdm:gdm-visible': [msg('visible-msg','subject','Single visible message'),msg('sibling-msg','other','unrelated sibling text'),msg('own-msg','reporter','self text'),...Array.from({length:10},(_,i)=>msg('rate-'+i,'subject','test rate message '+i))],
+        'gdm:gdm-other': [msg('unrelated-msg','subject','unrelated private conversation')],
+        'dm:reporter::subject': [{...msg('legacy-msg','subject','Direct message for legacy storage'),to:'reporter'}]
+      };
+      d.writeState({ users, groupDms, messages, servers: [], friends: {}, invites: {}, dmRead: {}, groupRead: {} });
+      for (const user of Object.values(users)) d.createSession(createHash('sha256').update('test-'+user.username).digest('hex'), user.id, time+3600000);
+    `], { cwd, env, encoding: 'utf8' });
+    assert.equal(seed.status, 0, seed.stderr);
+    const listener = http.createServer();
+    listener.listen(0, '127.0.0.1');
+    await once(listener, 'listening');
+    const port = listener.address().port;
+    await new Promise((resolve, reject) => listener.close(err => err ? reject(err) : resolve()));
+    const base = `http://127.0.0.1:${port}`;
+    child = spawn(process.execPath, ['server/server.js'], { cwd, env: { ...env, PORT: String(port), APP_URL: base }, stdio: ['ignore','ignore','pipe'] });
+    let stderr = '';
+    child.stderr.setEncoding('utf8').on('data', text => { stderr += text; });
+    let ready = false;
+    for (let i = 0; i < 100; i++) {
+      if (child.exitCode !== null) throw new Error(stderr);
+      try { if ((await fetch(base + '/api/config')).ok) { ready = true; break; } } catch {}
+      await new Promise(resolve => setTimeout(resolve, 40));
+    }
+    assert.equal(ready, true, stderr);
+
+    const prefix = '/api/moderation/reports';
+    const cookie = name => `mc_session=test-${name}`;
+    const get = (name, url = prefix) => fetch(base + url, {headers: {Cookie:cookie(name)}});
+    const post = (name, body, url = prefix, origin = base) => fetch(base + url, {
+      method:'POST', headers: {Cookie:cookie(name), Origin:origin, 'Content-Type':'application/json'}, body:JSON.stringify(body)
+    });
+    const group = (scope, messageId) => ({kind:'group',scope,messageId,reason:'spam'});
+    const profile = subjectId => ({kind:'user',subjectId,reason:'privacy',description:'Evidence supplied by reporter'});
+
+    const status = await get('reporter','/api/moderation/status');
+    assert.equal(status.headers.get('cache-control'), 'no-store');
+    assert.deepEqual(await status.json(), {enabled:true,canReview:false,groupMessageReporting:true,userReporting:true});
+    socket = new WebSocket(base.replace(/^http/, 'ws'), { headers:{ Origin:base, Cookie:cookie('reporter') } });
+    await new Promise((resolve, reject) => {
+      socket.on('error', reject);
+      socket.on('message', bytes => {
+        const event = JSON.parse(bytes);
+        if (event.type !== 'ready') return;
+        try { assert.equal(event.groupMessageReporting, true); assert.equal(event.userReporting, true); resolve(); }
+        catch (err) { reject(err); }
+      });
+    });
+
+    assert.equal((await post('reporter', group('gdm-visible','own-msg'))).status, 404);
+    assert.equal((await post('reporter', group('gdm-other','unrelated-msg'))).status, 404);
+    assert.equal((await post('reporter', group('gdm-visible','unrelated-msg'))).status, 404);
+    assert.equal((await post('outsider', group('gdm-visible','visible-msg'))).status, 404);
+    assert.equal((await post('newcomer', group('gdm-visible','visible-msg'))).status, 403);
+    assert.equal((await post('reporter', group('gdm-visible','visible-msg'), prefix, 'https://invalid.example')).status, 403);
+    assert.equal((await post('reporter', profile('u-outsider'))).status, 404);
+    assert.equal((await post('reporter', profile('missing'))).status, 404);
+    assert.equal((await post('reporter', profile('u-reporter'))).status, 404);
+    assert.equal((await post('reporter', {...profile('u-subject'),messageId:'legacy-msg'})).status, 400);
+    assert.equal((await post('reporter', {...profile('u-subject'),subjectUsername:'subject'})).status, 400);
+
+    const groupFiled = await post('reporter', {...group('gdm-visible','visible-msg'),text:'spoofed evidence',owner:'outsider'});
+    assert.equal(groupFiled.status, 201);
+    const groupReceipt = await groupFiled.json();
+    assert.deepEqual(Object.keys(groupReceipt).sort(), ['reportId','status']);
+    const duplicate = await post('reporter', group('gdm-visible','visible-msg'));
+    assert.equal(duplicate.status, 200);
+    assert.deepEqual(await duplicate.json(), groupReceipt);
+    const userFiled = await post('reporter', profile('u-subject'));
+    assert.equal(userFiled.status, 201);
+    const userReceipt = await userFiled.json();
+    const sameUser = await post('reporter', {kind:'user',subjectUsername:'SuBjEcT',reason:'other'});
+    assert.equal(sameUser.status, 200);
+    assert.deepEqual(await sameUser.json(), userReceipt);
+    assert.equal((await post('reporter',{kind:'dm',scope:'subject',messageId:'legacy-msg',reason:'other'})).status, 201);
+
+    const groupOnly = await post('reporter',{kind:'user',subjectUsername:'other',reason:'other'});
+    assert.equal(groupOnly.status, 201);
+    assert.equal((await get('reporter')).status, 403);
+    assert.equal((await get('subject')).status, 403);
+    assert.equal((await get('outsider')).status, 403);
+    const ownerQueue = await (await get('owner')).json();
+    assert.equal(ownerQueue.reports.length, 4);
+    const groupRow = ownerQueue.reports.find(row=>row.reportId===groupReceipt.reportId);
+    assert.equal(groupRow.kind, 'group');
+    assert.equal(groupRow.subjectId, 'u-subject');
+    assert.equal(groupRow.channelScope, null);
+    assert.equal(groupRow.messageText, 'Single visible message');
+    const userRow = ownerQueue.reports.find(row=>row.reportId===userReceipt.reportId);
+    assert.equal(userRow.kind, 'user');
+    assert.equal(userRow.channelScope, null);
+    assert.equal(userRow.messageId, null);
+    assert.equal(userRow.messageText, null);
+    assert.equal(userRow.description, 'Evidence supplied by reporter');
+    assert.doesNotMatch(JSON.stringify(ownerQueue), /gdm-visible|private group name|unrelated|spoofed|u-reporter/);
+
+    const resolvePath = prefix + '/' + userReceipt.reportId + '/resolve';
+    assert.equal((await post('reporter',{decision:'dismissed'},resolvePath)).status,403);
+    assert.equal((await post('owner',{decision:'dismissed'},resolvePath)).status,200);
+    assert.equal((await post('owner',{decision:'reviewed'},resolvePath)).status,409);
+    const nextUser = await post('reporter',profile('u-subject'));
+    assert.equal(nextUser.status,201);
+    assert.notEqual((await nextUser.json()).reportId,userReceipt.reportId);
+    for (let i=0;i<5;i++) assert.equal((await post('reporter', group('gdm-visible','rate-'+i))).status,201);
+    const rateLimited = await post('reporter', group('gdm-visible','rate-5'));
+    assert.equal(rateLimited.status,429);
+    assert.equal(rateLimited.headers.get('retry-after'),'3600');
+
+    const inspect = spawnSync(process.execPath, ['-e', `
+      const { DatabaseSync }=require('node:sqlite'), assert=require('node:assert/strict');
+      const d=new DatabaseSync(process.env.DATABASE_URL);
+      const report=d.prepare('SELECT status,description,message_id,message_text FROM moderation_extended_reports WHERE id=?').get(${JSON.stringify(userReceipt.reportId)});
+      assert.deepEqual({...report},{status:'dismissed',description:null,message_id:null,message_text:null});
+      const rows=d.prepare('SELECT action FROM moderation_extended_audit WHERE report_id=? ORDER BY created_at').all(${JSON.stringify(userReceipt.reportId)});
+      assert.deepEqual(rows.map(r=>r.action),['submitted','dismissed']);
+    `], { cwd, env, encoding:'utf8' });
+    assert.equal(inspect.status,0,inspect.stderr);
+  } finally {
+    socket?.terminate();
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const stop = once(child, 'exit');
+      child.kill('SIGTERM');
+      await stop;
+    }
+    rmSync(dir, {force:true,recursive:true});
+  }
+});
