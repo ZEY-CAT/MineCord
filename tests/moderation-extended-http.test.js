@@ -139,6 +139,20 @@ test('group and profile reports expose only authorized, minimal evidence and sha
     assert.equal(rateLimited.status,429);
     assert.equal(rateLimited.headers.get('retry-after'),'3600');
 
+    const leftGroup = new Promise((resolve, reject) => {
+      socket.once('error', reject);
+      socket.on('message', bytes => {
+        const event = JSON.parse(bytes);
+        if (event.type === 'group_dm_left' && event.groupId === 'gdm-visible') resolve();
+      });
+    });
+    socket.send(JSON.stringify({type:'group_dm_leave',groupId:'gdm-visible'}));
+    await leftGroup;
+    assert.equal((await post('reporter', group('gdm-visible','visible-msg'))).status,404);
+    assert.equal((await post('reporter', {kind:'user',subjectUsername:'other',reason:'other'})).status,404);
+    // A separate, still-visible DM relationship remains reportable after leaving.
+    assert.equal((await post('reporter',profile('u-subject'))).status,200);
+
     const inspect = spawnSync(process.execPath, ['-e', `
       const { DatabaseSync }=require('node:sqlite'), assert=require('node:assert/strict');
       const d=new DatabaseSync(process.env.DATABASE_URL);
