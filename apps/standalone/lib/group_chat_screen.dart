@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 import 'group_chat.dart';
 import 'minecord_api.dart';
+import 'message_removals.dart';
+import 'report_message_dialog.dart';
 
 /// Push this page using the GroupChat bound to the signed-in API instance.
 final class GroupChatScreen extends StatefulWidget {
@@ -287,6 +289,8 @@ class GroupConversationScreen extends StatefulWidget {
 }
 
 class _ConversationState extends State<GroupConversationScreen> {
+  final _removals = MessageRemovals();
+  String get _scope => 'gdm:${widget.group.id}';
   final _draft = TextEditingController();
   late Future<List<MineCordRecord>> _history = _loadHistory();
   String? _pendingSend;
@@ -298,6 +302,11 @@ class _ConversationState extends State<GroupConversationScreen> {
   void initState() {
     super.initState();
     _events = widget.chat.events.listen((event) {
+      if (event['type'] == 'message_deleted') {
+        if (_removals.accept(event, _scope) != null && mounted) setState(() {});
+        return;
+      }
+      if (event['type'] == 'ready' && mounted) setState(() {});
       if (event['type'] != 'chat_transport_reconnected' &&
           (event['type'] != 'group_dm_message' ||
               event['groupId'] != widget.group.id)) {
@@ -305,7 +314,7 @@ class _ConversationState extends State<GroupConversationScreen> {
       }
       _eventRefresh ??= Timer(const Duration(milliseconds: 300), () {
         _eventRefresh = null;
-        if (mounted && ModalRoute.of(context)?.isCurrent == true) _refresh();
+        if (mounted && ModalRoute.of(context)?.isActive == true) _refresh();
       });
     });
   }
@@ -360,6 +369,20 @@ class _ConversationState extends State<GroupConversationScreen> {
     }
   }
 
+  Future<void> _report(String id) async {
+    final reporting = widget.chat.reporting;
+    if (reporting?.canReportGroupMessage != true) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final accepted = await showReportMessageDialog(
+      context,
+      send: (reason, details) =>
+          reporting!.reportGroupMessage(widget.group.id, id, reason, details),
+    );
+    if (accepted == true && mounted && messenger.mounted) {
+      messenger.showSnackBar(const SnackBar(content: Text('Report sent.')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
@@ -388,7 +411,11 @@ class _ConversationState extends State<GroupConversationScreen> {
                 if (snapshot.hasError && pending == null) {
                   return _Problem(error: snapshot.error, retry: _refresh);
                 }
-                final messages = snapshot.data ?? const <MineCordRecord>[];
+                final messages = (snapshot.data ?? const <MineCordRecord>[])
+                    .where(
+                      (message) => !_removals.contains(_scope, message['id']),
+                    )
+                    .toList();
                 if (messages.isEmpty && pending == null) {
                   return const Center(child: Text('No messages yet.'));
                 }
@@ -410,7 +437,24 @@ class _ConversationState extends State<GroupConversationScreen> {
                       index--;
                     }
                     final message = messages[messages.length - index - 1];
+                    final id = message['id'];
+                    final sender = message['from'];
+                    final reporting = widget.chat.reporting;
+                    final own = reporting?.reportingUsername;
                     return ListTile(
+                      trailing:
+                          id is String &&
+                              id.isNotEmpty &&
+                              own != null &&
+                              sender is String &&
+                              sender.toLowerCase() != own.toLowerCase() &&
+                              reporting?.canReportGroupMessage == true
+                          ? IconButton(
+                              tooltip: 'Report message',
+                              icon: const Icon(Icons.flag_outlined),
+                              onPressed: () => unawaited(_report(id)),
+                            )
+                          : null,
                       title: Text(message['from'] as String? ?? 'MineCord'),
                       subtitle: SelectableText(
                         message['text'] as String? ?? '',

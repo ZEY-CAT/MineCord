@@ -21,6 +21,7 @@ import 'minecord_presence.dart';
 import 'minecraft_hub.dart';
 import 'minecraft_hub_screen.dart';
 import 'messaging_privacy.dart';
+import 'message_removals.dart';
 import 'messaging_privacy_screen.dart';
 import 'native_call_panel.dart';
 import 'native_call_webrtc.dart';
@@ -72,6 +73,12 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   bool loading = false, signingIn = false, sending = false, showingChat = false;
   bool loadingDirectory = false, openingDirect = false;
   bool _historyReady = false;
+  final _removedMessages = MessageRemovals();
+
+  String _scope(_Thread thread) => thread.serverId != null
+      ? '${thread.serverId}:${thread.id}'
+      : directMessageScope(label(account?['username']), thread.id);
+
   int generation = 0, historyRequest = 0;
   int _questBadgeRequest = 0;
   bool _newQuestRewards = false;
@@ -116,6 +123,8 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   Uri? pendingBrowserUrl;
   int browserAttempt = 0;
   StreamSubscription<MineCordRecord>? events;
+  StreamSubscription<MessagingPrivacy>? _contactPrivacyEvents;
+  bool _contactPrivacySaving = false;
   final navigator = GlobalKey<NavigatorState>();
   HttpMineCordApi? get transport =>
       api is HttpMineCordApi ? api as HttpMineCordApi : null;
@@ -214,6 +223,11 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     }
     inbox = NativeInboxController(loadMissedCalls: client.fetchMissedCalls);
     events = client.events.listen(onMineCordEvent);
+    _contactPrivacyEvents = client.contactPrivacyChanges.listen((_) {
+      if (mounted && account != null && selected?.serverId == null) {
+        setState(() {});
+      }
+    });
   }
 
   Future<void> checkBrowserSupport(HttpMineCordApi client) async {
@@ -234,6 +248,25 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       final sharing = gameSharing;
       if (sharing != null) unawaited(sharing.stop().catchError((Object _) {}));
       return;
+    }
+    if (frame['type'] == 'message_deleted') {
+      final thread = selected;
+      if (thread == null) return;
+      final id = _removedMessages.accept(
+        frame,
+        _scope(thread),
+        peer: thread.serverId == null ? thread.id : null,
+      );
+      if (id != null && history.any((item) => item['id'] == id)) {
+        setState(
+          () => history = history.where((item) => item['id'] != id).toList(),
+        );
+      }
+      return;
+    }
+    if (frame['type'] == 'ready') {
+      // Availability may change when the server reconnects.
+      setState(() {});
     }
     if (frame['type'] == 'quest_reward' && frame['hasNewRewards'] == true) {
       _questBadgeRequest++;
@@ -278,7 +311,12 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
 
   void appendLive(MineCordRecord message) {
     final id = label(message['id']);
-    if (id.isEmpty || history.any((item) => item['id'] == id)) return;
+    final thread = selected;
+    if (thread == null ||
+        id.isEmpty ||
+        _removedMessages.contains(_scope(thread), id) ||
+        history.any((item) => item['id'] == id))
+      return;
     setState(() => history = [...history, message]);
   }
 
@@ -884,6 +922,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     unawaited(events?.cancel() ?? Future<void>.value());
+    unawaited(_contactPrivacyEvents?.cancel() ?? Future<void>.value());
     friendActivity.dispose();
     if (transport != null) {
       WidgetsBinding.instance.removeObserver(this);
@@ -1150,6 +1189,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       return;
     }
     final g = ++generation;
+    _removedMessages.clear();
     setState(() {
       signingIn = true;
       status = null;
@@ -1237,6 +1277,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     onlinePaintball?.dispose();
     onlineTicTacToe?.dispose();
     setState(() {
+      _contactPrivacySaving = false;
       signingIn = busy;
       account = null;
       multiplayer = null;
@@ -1408,7 +1449,11 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
             !fetchedIds.contains(item['id']),
       );
       setState(() {
-        history = [...result, ...arrived];
+        history = [...result, ...arrived]
+            .where(
+              (row) => !_removedMessages.contains(_scope(thread), row['id']),
+            )
+            .toList();
         _historyReady = true;
       });
       if (!quiet || markRead) markDirectRead(thread);
@@ -2178,6 +2223,54 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> reportPeer(BuildContext context, String peer) async {
+    final client = api;
+    if (client is! ExtendedReportingApi) return;
+    final reporting = client as ExtendedReportingApi;
+    if (!reporting.canReportUser || account == null) return;
+    final session = generation;
+    final messenger = ScaffoldMessenger.of(context);
+    final accepted = await showReportMessageDialog(
+      context,
+      account: true,
+      send: (reason, description) {
+        if (!mounted || generation != session || account == null) {
+          throw const MineCordException('Sign in again before reporting.');
+        }
+        return reporting.reportUser(peer, reason, description);
+      },
+    );
+    if (accepted == true &&
+        mounted &&
+        generation == session &&
+        messenger.mounted) {
+      messenger.showSnackBar(const SnackBar(content: Text('Report sent.')));
+    }
+  }
+
+  Future<void> _changeContactPrivacy(String action, String peer) async {
+    final client = transport;
+    if (client == null || account == null || _contactPrivacySaving) return;
+    final confirmed = client.contactPrivacy;
+    if (confirmed == null) return;
+    final g = generation;
+    setState(() => _contactPrivacySaving = true);
+    try {
+      if (action == 'block') {
+        await client.setContactBlocked(peer, !confirmed.blocks(peer));
+      } else if (action == 'mute') {
+        await client.setContactMuted(peer, !confirmed.mutes(peer));
+      }
+    } catch (_) {
+      if (mounted && g == generation) {
+        setState(() => status = 'Could not confirm this privacy change.');
+      }
+    } finally {
+      if (mounted && g == generation)
+        setState(() => _contactPrivacySaving = false);
+    }
+  }
+
   Widget chat() {
     final thread = selected;
     if (thread == null)
@@ -2187,9 +2280,62 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     final callPeer = thread.serverId == null
         ? acceptedCallPeers[thread.id.toLowerCase()]
         : null;
+    final client = api;
+    final canReportPeer =
+        thread.serverId == null &&
+        client is ExtendedReportingApi &&
+        (client as ExtendedReportingApi).canReportUser;
+    final privacy = thread.serverId == null ? transport?.contactPrivacy : null;
     return Column(
       children: [
         ListTile(
+          leading: privacy != null
+              ? Builder(
+                  builder: (context) => PopupMenuButton<String>(
+                    tooltip: 'Conversation privacy',
+                    enabled: !_contactPrivacySaving,
+                    onSelected: (action) {
+                      if (action == 'report') {
+                        unawaited(reportPeer(context, thread.id));
+                      } else {
+                        unawaited(_changeContactPrivacy(action, thread.id));
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: 'block',
+                        child: Text(
+                          privacy.blocks(thread.id)
+                              ? 'Unblock direct messages'
+                              : 'Block direct messages',
+                        ),
+                      ),
+                      if (privacy.mutedUsers != null)
+                        PopupMenuItem(
+                          value: 'mute',
+                          child: Text(
+                            privacy.mutes(thread.id)
+                                ? 'Unmute message alerts'
+                                : 'Mute message alerts',
+                          ),
+                        ),
+                      if (canReportPeer)
+                        const PopupMenuItem(
+                          value: 'report',
+                          child: Text('Report user'),
+                        ),
+                    ],
+                  ),
+                )
+              : canReportPeer
+              ? Builder(
+                  builder: (context) => IconButton(
+                    tooltip: 'Report user',
+                    icon: const Icon(Icons.flag_outlined),
+                    onPressed: () => unawaited(reportPeer(context, thread.id)),
+                  ),
+                )
+              : null,
           title: Text(
             thread.serverId == null ? thread.name : '# ${thread.name}',
           ),

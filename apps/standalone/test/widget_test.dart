@@ -101,13 +101,34 @@ class _OnboardingFixtureApi extends FixtureApi implements AccountOnboardingApi {
   }
 }
 
-class _ReportFixtureApi extends FixtureApi implements MessageReportingApi {
+class _ReportFixtureApi extends FixtureApi
+    implements MessageReportingApi, ExtendedReportingApi {
   _ReportFixtureApi(this.canReportMessage);
 
   @override
   final bool canReportMessage;
 
   final requests = <(bool, String, String, String, String)>[];
+  final userRequests = <(String, String, String)>[];
+  @override
+  bool get canReportUser => canReportMessage;
+  @override
+  bool get canReportGroupMessage => false;
+  @override
+  String get reportingUsername => 'tester';
+  @override
+  Future<void> reportUser(
+    String username,
+    String reason,
+    String description,
+  ) async => userRequests.add((username, reason, description));
+  @override
+  Future<void> reportGroupMessage(
+    String scope,
+    String messageId,
+    String reason,
+    String description,
+  ) async => throw UnimplementedError();
 
   @override
   Future<void> reportMessage({
@@ -162,6 +183,29 @@ void main() {
     await tester.pumpAndSettle();
     expect(api.requests, [(false, 'friend', 'welcome', 'harassment', '')]);
     expect(find.text('Report sent.'), findsOneWidget);
+  });
+
+  testWidgets('reports a user from their native direct conversation', (
+    tester,
+  ) async {
+    final api = _ReportFixtureApi(true);
+    await signIn(tester, api);
+    await tester.tap(find.text('Friend').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Report user'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('No messages or profile content'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Spam or scam').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Send report'));
+    await tester.pumpAndSettle();
+    expect(api.userRequests, [('friend', 'spam', '')]);
+    expect(api.requests, isEmpty);
   });
 
   testWidgets('leaves reporting hidden on unsupported servers', (tester) async {

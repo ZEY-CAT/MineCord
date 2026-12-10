@@ -7,6 +7,8 @@ final class MessagingPrivacy {
   const MessagingPrivacy({
     required this.disableNonFriendDMs,
     required this.disableIncomingFriendRequests,
+    this.blockedUsers = const [],
+    this.mutedUsers,
   });
 
   factory MessagingPrivacy.fromJson(Map<String, dynamic> json) {
@@ -18,8 +20,35 @@ final class MessagingPrivacy {
     return MessagingPrivacy(
       disableNonFriendDMs: !allowNonFriendDMs,
       disableIncomingFriendRequests: disableFriendRequests,
+      blockedUsers: _usernames(json['blockedUsers']),
+      mutedUsers: json['mutedUsers'] == null
+          ? null
+          : _usernames(json['mutedUsers']),
     );
   }
+
+  static List<String> _usernames(Object? raw) {
+    if (raw == null) return const [];
+    if (raw is! List ||
+        raw.length > 500 ||
+        raw.any(
+          (user) => user is! String || user.isEmpty || user.length > 32,
+        )) {
+      throw const FormatException('Invalid account privacy list.');
+    }
+    return List.unmodifiable(raw.cast<String>());
+  }
+
+  final List<String> blockedUsers;
+  final List<String>? mutedUsers;
+  bool blocks(String username) => blockedUsers.any(
+    (candidate) => candidate.toLowerCase() == username.toLowerCase(),
+  );
+  bool mutes(String username) =>
+      mutedUsers?.any(
+        (candidate) => candidate.toLowerCase() == username.toLowerCase(),
+      ) ==
+      true;
 
   final bool disableNonFriendDMs;
   final bool disableIncomingFriendRequests;
@@ -49,4 +78,12 @@ final class MessagingPrivacyPatch {
 abstract interface class MessagingPrivacyApi {
   Future<MessagingPrivacy> fetchMessagingPrivacy();
   Future<MessagingPrivacy> updateMessagingPrivacy(MessagingPrivacyPatch patch);
+}
+
+/// Optional synchronized contacts controls from the current signed-in session.
+abstract interface class MessagingContactPrivacyApi {
+  MessagingPrivacy? get contactPrivacy;
+  Stream<MessagingPrivacy> get contactPrivacyChanges;
+  Future<MessagingPrivacy> setContactBlocked(String username, bool blocked);
+  Future<MessagingPrivacy> setContactMuted(String username, bool muted);
 }

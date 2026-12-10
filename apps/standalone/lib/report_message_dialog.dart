@@ -3,13 +3,20 @@ import 'package:flutter/material.dart';
 Future<bool?> showReportMessageDialog(
   BuildContext context, {
   required Future<void> Function(String reason, String description) send,
+  bool account = false,
 }) => showDialog<bool>(
   context: context,
-  builder: (_) => ReportMessageDialog(send: send),
+  builder: (_) => ReportMessageDialog(send: send, account: account),
 );
 
 final class ReportMessageDialog extends StatefulWidget {
-  const ReportMessageDialog({super.key, required this.send});
+  const ReportMessageDialog({
+    super.key,
+    required this.send,
+    this.account = false,
+  });
+
+  final bool account;
 
   final Future<void> Function(String reason, String description) send;
 
@@ -60,14 +67,16 @@ final class _ReportMessageDialogState extends State<ReportMessageDialog> {
   Widget build(BuildContext context) => PopScope(
     canPop: !busy,
     child: AlertDialog(
-      title: const Text('Report message'),
+      title: Text(widget.account ? 'Report user' : 'Report message'),
       scrollable: true,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'Moderators can review this message and the details you add. Other messages in the conversation are not included. Don’t include passwords or private information.',
+          Text(
+            widget.account
+                ? 'The account identifier and details you add will be reviewed. No messages or profile content are included. Don’t include passwords or private information.'
+                : 'Moderators can review this message and the details you add. Other messages in the conversation are not included. Don’t include passwords or private information.',
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(

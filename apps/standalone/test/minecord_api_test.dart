@@ -71,14 +71,17 @@ void main() {
   late bool holdSend;
   late bool allowReports;
   late bool rejectReport;
+  late bool groupReport, userReport;
+  late MineCordRecord? privacy;
   late List<Object?> postedReports;
   late Completer<(WebSocket, String)> lastSend;
 
   setUp(() async {
     redirectHttp = redirectSocket = loggedOut = redirectTargetReached = false;
     rejectSend = holdSend = expireSession = false;
-    allowReports = rejectReport = false;
+    allowReports = rejectReport = groupReport = userReport = false;
     postedReports = [];
+    privacy = null;
     sockets = [];
     commands = [];
     lastSend = Completer<(WebSocket, String)>();
@@ -178,6 +181,17 @@ void main() {
             'newPassword': 'replacement-only',
           });
           await _json(response, {'ok': true});
+        } else if (path == '/api/direct-messages/mute' ||
+            path == '/api/direct-messages/block') {
+          expect(request.method, 'POST');
+          expect(request.headers.value('origin'), origin.origin);
+          expect(
+            jsonDecode(await utf8.decoder.bind(request).join()),
+            path.endsWith('/mute')
+                ? {'username': 'Friend', 'muted': true}
+                : {'username': 'Friend', 'blocked': false},
+          );
+          await _json(response, privacy!);
         } else if (path == '/api/direct-messages/privacy') {
           expect(request.headers.value('origin'), origin.origin);
           if (request.method == 'POST') {
@@ -224,7 +238,13 @@ void main() {
           final socket = await WebSocketTransformer.upgrade(request);
           sockets.add(socket);
           socket.add(
-            jsonEncode({..._snapshot, 'messageReporting': allowReports}),
+            jsonEncode({
+              ..._snapshot,
+              'messageReporting': allowReports,
+              'groupMessageReporting': groupReport,
+              'userReporting': userReport,
+              if (privacy != null) 'messagingPrivacy': privacy,
+            }),
           );
           socket.listen((event) {
             final command = jsonDecode(event as String) as MineCordRecord;
@@ -232,7 +252,13 @@ void main() {
             switch (command['type']) {
               case 'hello':
                 socket.add(
-                  jsonEncode({..._snapshot, 'messageReporting': allowReports}),
+                  jsonEncode({
+                    ..._snapshot,
+                    'messageReporting': allowReports,
+                    'groupMessageReporting': groupReport,
+                    'userReporting': userReport,
+                    if (privacy != null) 'messagingPrivacy': privacy,
+                  }),
                 );
               case 'app_visibility':
                 expect(command.keys, unorderedEquals(['type', 'visible']));
@@ -336,6 +362,118 @@ void main() {
       await expectLater(report(), throwsA(isA<MineCordException>()));
       await api.logout();
       expect(http.canReportMessage, isFalse);
+    },
+  );
+
+  test(
+    'reports exact group and account targets with independent capabilities',
+    () async {
+      final client = api as HttpMineCordApi;
+      await client.login('tester', 'fixture-password');
+      groupReport = true;
+      await client.fetchFriends();
+      expect(client.canReportUser, isFalse);
+      await expectLater(
+        client.reportUser('friend', 'spam', ''),
+        throwsA(isA<MineCordException>()),
+      );
+      await client.reportGroupMessage('g1', 'msg_1', 'spam', '');
+      groupReport = false;
+      userReport = true;
+      await client.fetchFriends();
+      expect(client.canReportGroupMessage, isFalse);
+      await expectLater(
+        client.reportGroupMessage('g1', 'msg_1', 'spam', ''),
+        throwsA(isA<MineCordException>()),
+      );
+      await client.reportUser('friend', 'harassment', 'Synthetic note');
+      expect(postedReports, [
+        {
+          'kind': 'group',
+          'scope': 'g1',
+          'messageId': 'msg_1',
+          'reason': 'spam',
+        },
+        {
+          'kind': 'user',
+          'subjectUsername': 'friend',
+          'reason': 'harassment',
+          'description': 'Synthetic note',
+        },
+      ]);
+      await client.logout();
+      expect(client.canReportUser, isFalse);
+      expect(client.reportingUsername, isNull);
+    },
+  );
+
+  test('forwards a scoped, content-free authenticated removal frame', () async {
+    final client = api as HttpMineCordApi;
+    await client.login('tester', 'fixture-password');
+    await client.fetchFriends();
+    final deleted = client.events.firstWhere(
+      (event) => event['type'] == 'message_deleted',
+    );
+    const frame = {
+      'type': 'message_deleted',
+      'scope': 'gdm:g1',
+      'messageId': 'msg_1',
+    };
+    sockets.single.add(jsonEncode(frame));
+    expect(await deleted, frame);
+  });
+
+  test(
+    'account-private block and mute status reconcile from a new socket',
+    () async {
+      final client = api as HttpMineCordApi;
+      await client.login('tester', 'fixture-password');
+      await client.fetchFriends();
+      expect(client.contactPrivacy, isNull);
+      await expectLater(
+        client.setContactMuted('Friend', true),
+        throwsA(isA<MineCordException>()),
+      );
+      privacy = {
+        'allowSharedServerDMs': true,
+        'disableIncomingFriendRequests': false,
+        'blockedUsers': ['Friend'],
+        'mutedUsers': <String>[],
+      };
+      await client.fetchFriends();
+      expect(client.contactPrivacy!.blocks('friend'), isTrue);
+      privacy = {
+        ...privacy!,
+        'mutedUsers': ['Friend'],
+      };
+      expect(
+        (await client.setContactMuted('Friend', true)).mutes('friend'),
+        isTrue,
+      );
+      final changed = client.contactPrivacyChanges.firstWhere(
+        (p) => !p.blocks('Friend'),
+      );
+      privacy = {...privacy!, 'blockedUsers': <String>[]};
+      sockets.single.add(
+        jsonEncode({
+          'type': 'messaging_privacy_updated',
+          'messagingPrivacy': privacy,
+        }),
+      );
+      expect((await changed).mutes('Friend'), isTrue);
+      final reconnected = client.contactPrivacyChanges.firstWhere(
+        (p) => p.blocks('Friend') && !p.mutes('Friend'),
+      );
+      privacy = {
+        ...privacy!,
+        'mutedUsers': <String>[],
+        'blockedUsers': ['Friend'],
+      };
+      await sockets.single.close();
+      await reconnected.timeout(const Duration(seconds: 8));
+      expect(sockets, hasLength(2));
+      await client.logout();
+      expect(client.contactPrivacy, isNull);
     },
   );
 

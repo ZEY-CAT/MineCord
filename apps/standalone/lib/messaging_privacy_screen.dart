@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'messaging_privacy.dart';
@@ -16,11 +18,52 @@ class _MessagingPrivacyScreenState extends State<MessagingPrivacyScreen> {
   MessagingPrivacy? _settings;
   bool _busy = true;
   String? _error;
+  StreamSubscription<MessagingPrivacy>? _privacyChanges;
+  MessagingContactPrivacyApi? get _contacts {
+    final api = widget.api;
+    return api is MessagingContactPrivacyApi
+        ? api as MessagingContactPrivacyApi
+        : null;
+  }
 
   @override
   void initState() {
     super.initState();
+    _privacyChanges = _contacts?.contactPrivacyChanges.listen((settings) {
+      if (mounted) setState(() => _settings = settings);
+    });
     _load();
+  }
+
+  @override
+  void dispose() {
+    unawaited(_privacyChanges?.cancel());
+    super.dispose();
+  }
+
+  Future<void> _undoContactPreference(
+    String user, {
+    required bool blocked,
+  }) async {
+    final contacts = _contacts;
+    if (_busy || contacts == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final confirmed = blocked
+          ? await contacts.setContactBlocked(user, false)
+          : await contacts.setContactMuted(user, false);
+      if (mounted) setState(() => _settings = confirmed);
+    } catch (_) {
+      if (mounted)
+        setState(
+          () => _error = 'Could not confirm this change. Refresh to check.',
+        );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   Future<void> _load() async {
@@ -146,6 +189,34 @@ class _MessagingPrivacyScreenState extends State<MessagingPrivacyScreen> {
                             ),
                           ),
                   ),
+                  if (_contacts != null) ...[
+                    for (final user in settings.blockedUsers)
+                      ListTile(
+                        title: Text(user),
+                        subtitle: const Text('Direct messages blocked'),
+                        trailing: TextButton(
+                          onPressed: _busy
+                              ? null
+                              : () =>
+                                    _undoContactPreference(user, blocked: true),
+                          child: const Text('Unblock'),
+                        ),
+                      ),
+                    for (final user in settings.mutedUsers ?? const <String>[])
+                      ListTile(
+                        title: Text(user),
+                        subtitle: const Text('Message alerts muted'),
+                        trailing: TextButton(
+                          onPressed: _busy
+                              ? null
+                              : () => _undoContactPreference(
+                                  user,
+                                  blocked: false,
+                                ),
+                          child: const Text('Unmute'),
+                        ),
+                      ),
+                  ],
                 ],
               ],
             ),

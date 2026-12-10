@@ -52,12 +52,14 @@ final class GroupChat {
     required GroupExchange exchange,
     required String Function() nextMessageId,
     this.events = const Stream.empty(),
+    this.reporting,
   }) : _exchange = exchange,
        _nextMessageId = nextMessageId;
 
   /// Optional broadcasts from the same authenticated connection. The
   /// adapter should not forward events from closed or previous sessions.
   final Stream<MineCordRecord> events;
+  final ExtendedReportingApi? reporting;
 
   final GroupExchange _exchange;
   final String Function() _nextMessageId;

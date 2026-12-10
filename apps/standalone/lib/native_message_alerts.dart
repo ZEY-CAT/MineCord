@@ -100,6 +100,7 @@ class NativeMessageAlerts {
     }
     if (!_seen.add('$type:$id')) return;
     if (_seen.length > 256) _seen.remove(_seen.first);
+    if (frame['suppressNotification'] == true) return;
     // Never send a username, message body, or other account data to the OS.
     if (enabled && (_background || _platformChecksMinimized)) _invoke('show');
   }

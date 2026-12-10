@@ -76,6 +76,10 @@ void main() {
       'type': 'ready',
       'dmUnread': {'Friend': 12},
     });
+    alerts.acceptFrame({...dm('muted'), 'suppressNotification': true});
+    alerts.acceptFrame(
+      dm('muted'),
+    ); // Must not alert if the same delivery is replayed.
     alerts.acceptFrame(dm('first'));
     alerts.acceptFrame(dm('first'));
     alerts.setBackground(false);

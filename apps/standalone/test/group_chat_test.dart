@@ -113,7 +113,85 @@ class _Fixture {
   }
 }
 
+class _Reporting implements ExtendedReportingApi {
+  final reports = <(String, String, String, String)>[];
+  @override
+  final canReportGroupMessage = true;
+  @override
+  final canReportUser = false;
+  @override
+  final reportingUsername = 'keeper';
+  @override
+  Future<void> reportGroupMessage(
+    String scope,
+    String messageId,
+    String reason,
+    String description,
+  ) async => reports.add((scope, messageId, reason, description));
+  @override
+  Future<void> reportUser(
+    String username,
+    String reason,
+    String description,
+  ) async => throw UnimplementedError();
+}
+
 void main() {
+  testWidgets('reports from actual group history and hides a scoped deletion', (
+    tester,
+  ) async {
+    final fixture = _Fixture();
+    final reporting = _Reporting();
+    final events = StreamController<MineCordRecord>.broadcast();
+    addTearDown(events.close);
+    final chat = GroupChat(
+      exchange: fixture.exchange,
+      nextMessageId: () => 'send-1',
+      events: events.stream,
+      reporting: reporting,
+    );
+    fixture.messages.add({'id': 'self', 'from': 'keeper', 'text': 'own text'});
+    await tester.pumpWidget(
+      MaterialApp(
+        home: GroupConversationScreen(
+          chat: chat,
+          group: GroupConversation.fromRecord(_group),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Report message'), findsOneWidget);
+    await tester.tap(find.byTooltip('Report message'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Spam or scam').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Send report'));
+    await tester.pumpAndSettle();
+    expect(reporting.reports, [('group_1', '1', 'spam', '')]);
+    events.add({
+      'type': 'message_deleted',
+      'scope': 'gdm:unrelated',
+      'messageId': '1',
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('hello'), findsOneWidget);
+    events.add({
+      'type': 'message_deleted',
+      'scope': 'gdm:group_1',
+      'messageId': '1',
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('hello'), findsNothing);
+    // Fixture returns stale data even after reconnect; deletion wins.
+    events.add({'type': 'chat_transport_reconnected'});
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(find.text('hello'), findsNothing);
+    expect(find.text('own text'), findsOneWidget);
+  });
+
   test(
     'Lists groups and accepted friends, then creates with canonical usernames',
     () async {

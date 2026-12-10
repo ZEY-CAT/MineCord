@@ -58,6 +58,19 @@ abstract interface class MessageReportingApi {
   });
 }
 
+abstract interface class ExtendedReportingApi {
+  bool get canReportGroupMessage;
+  bool get canReportUser;
+  String? get reportingUsername;
+  Future<void> reportGroupMessage(
+    String scope,
+    String messageId,
+    String reason,
+    String description,
+  );
+  Future<void> reportUser(String username, String reason, String description);
+}
+
 final class MineCordException implements Exception {
   const MineCordException(this.message);
   final String message;
@@ -76,9 +89,11 @@ final class HttpMineCordApi
         MinecraftWorldShareApi,
         MinecraftLinkApi,
         MessagingPrivacyApi,
+        MessagingContactPrivacyApi,
         AccountPasswordApi,
         AccountOnboardingApi,
         MessageReportingApi,
+        ExtendedReportingApi,
         NativeCallTransport,
         NativeGroupCallTransport {
   HttpMineCordApi()
@@ -115,7 +130,17 @@ final class HttpMineCordApi
   final HttpClient _http = HttpClient();
   final _events = StreamController<MineCordRecord>.broadcast();
   Stream<MineCordRecord> get events => _events.stream;
-  bool _messageReporting = false;
+  bool _messageReporting = false,
+      _groupReporting = false,
+      _userReporting = false;
+  @override
+  String? reportingUsername;
+  @override
+  bool get canReportGroupMessage =>
+      _groupReporting && _socket?.readyState == WebSocket.open;
+  @override
+  bool get canReportUser =>
+      _userReporting && _socket?.readyState == WebSocket.open;
 
   @override
   bool get canReportMessage =>
@@ -128,29 +153,74 @@ final class HttpMineCordApi
     required String messageId,
     required String reason,
     required String description,
-  }) => _enqueue(() async {
-    if (_sessionCookie == null) throw _signedOut;
-    if (!canReportMessage) {
-      throw const MineCordException('Reporting is unavailable here.');
-    }
-    final (status, body) = await _request(
-      'POST',
-      '/api/moderation/reports',
-      body: {
-        'kind': channel ? 'channel' : 'dm',
-        'scope': scope,
-        'messageId': messageId,
-        'reason': reason,
-        if (description.isNotEmpty) 'description': description,
-      },
-    );
-    if ((status != HttpStatus.ok && status != HttpStatus.created) ||
-        body['reportId'] is! String ||
-        (body['reportId'] as String).isEmpty ||
-        !const {'pending', 'reviewed', 'dismissed'}.contains(body['status'])) {
-      _fail(body, 'MineCord could not confirm the report.');
-    }
-  });
+  }) => _submitReport(
+    () => canReportMessage,
+    {
+      'kind': channel ? 'channel' : 'dm',
+      'scope': scope,
+      'messageId': messageId,
+    },
+    reason,
+    description,
+  );
+
+  @override
+  Future<void> reportGroupMessage(
+    String scope,
+    String messageId,
+    String reason,
+    String description,
+  ) => _submitReport(
+    () => canReportGroupMessage,
+    {'kind': 'group', 'scope': scope, 'messageId': messageId},
+    reason,
+    description,
+  );
+
+  @override
+  Future<void> reportUser(String username, String reason, String description) =>
+      _submitReport(
+        () => canReportUser,
+        {'kind': 'user', 'subjectUsername': username},
+        reason,
+        description,
+      );
+
+  Future<void> _submitReport(
+    bool Function() enabled,
+    MineCordRecord target,
+    String reason,
+    String description,
+  ) {
+    final session = _sessionCookie;
+    return _enqueue(() async {
+      if (session == null || !identical(session, _sessionCookie))
+        throw _signedOut;
+      if (!enabled()) {
+        throw const MineCordException('Reporting is unavailable here.');
+      }
+      final (status, body) = await _request(
+        'POST',
+        '/api/moderation/reports',
+        body: {
+          ...target,
+          'reason': reason,
+          if (description.isNotEmpty) 'description': description,
+        },
+      );
+      if ((status != HttpStatus.ok && status != HttpStatus.created) ||
+          body['reportId'] is! String ||
+          (body['reportId'] as String).isEmpty ||
+          !const {
+            'pending',
+            'reviewed',
+            'dismissed',
+            'removed',
+          }.contains(body['status'])) {
+        _fail(body, 'MineCord could not confirm the report.');
+      }
+    });
+  }
 
   static const _callTypes = {
     'ready',
@@ -434,6 +504,54 @@ final class HttpMineCordApi
     }
   });
 
+  final _contactPrivacyChanges = StreamController<MessagingPrivacy>.broadcast();
+  MessagingPrivacy? _contactPrivacy;
+  @override
+  MessagingPrivacy? get contactPrivacy => _contactPrivacy;
+  @override
+  Stream<MessagingPrivacy> get contactPrivacyChanges =>
+      _contactPrivacyChanges.stream;
+
+  MessagingPrivacy _acceptPrivacy(MineCordRecord body) {
+    final settings = MessagingPrivacy.fromJson(body);
+    _contactPrivacy = settings;
+    if (!_contactPrivacyChanges.isClosed) _contactPrivacyChanges.add(settings);
+    return settings;
+  }
+
+  @override
+  Future<MessagingPrivacy> setContactBlocked(String username, bool blocked) =>
+      _setContactPreference('block', {
+        'username': username,
+        'blocked': blocked,
+      });
+
+  @override
+  Future<MessagingPrivacy> setContactMuted(String username, bool muted) =>
+      _setContactPreference('mute', {'username': username, 'muted': muted});
+
+  Future<MessagingPrivacy> _setContactPreference(
+    String method,
+    MineCordRecord body,
+  ) {
+    final session = _sessionCookie;
+    return _enqueue(() async {
+      if (session == null || !identical(session, _sessionCookie))
+        throw _signedOut;
+      if (method == 'mute' && _contactPrivacy?.mutedUsers == null) {
+        throw const MineCordException('Muting is unavailable here.');
+      }
+      final (status, result) = await _request(
+        'POST',
+        '/api/direct-messages/$method',
+        body: body,
+      );
+      if (status != HttpStatus.ok)
+        _fail(result, 'Could not confirm this privacy change.');
+      return _acceptPrivacy(result);
+    });
+  }
+
   @override
   Future<MessagingPrivacy> fetchMessagingPrivacy() => _enqueue(() async {
     if (_sessionCookie == null) throw _signedOut;
@@ -443,7 +561,7 @@ final class HttpMineCordApi
     );
     if (status != HttpStatus.ok)
       _fail(body, 'Could not load messaging privacy.');
-    return MessagingPrivacy.fromJson(body);
+    return _acceptPrivacy(body);
   });
 
   @override
@@ -458,7 +576,7 @@ final class HttpMineCordApi
     );
     if (status != HttpStatus.ok)
       _fail(body, 'Could not save messaging privacy.');
-    return MessagingPrivacy.fromJson(body);
+    return _acceptPrivacy(body);
   });
 
   @override
@@ -532,6 +650,7 @@ final class HttpMineCordApi
 
   GroupChat get groups => GroupChat(
     events: events,
+    reporting: this,
     nextMessageId: () => (++_nextMessage).toString(),
     exchange:
         (
@@ -1152,8 +1271,25 @@ final class HttpMineCordApi
         try {
           final response = jsonDecode(event);
           if (response is! MineCordRecord) return;
+          if (response['type'] == 'ready' ||
+              response['type'] == 'messaging_privacy_updated') {
+            final privacy = response['messagingPrivacy'];
+            if (privacy is MineCordRecord) {
+              try {
+                _acceptPrivacy(privacy);
+              } on FormatException {
+                // A malformed snapshot cannot overwrite a confirmed setting.
+              }
+            }
+          }
           if (response['type'] == 'ready') {
             _messageReporting = response['messageReporting'] == true;
+            _groupReporting = response['groupMessageReporting'] == true;
+            _userReporting = response['userReporting'] == true;
+            final me = response['me'];
+            reportingUsername = me is MineCordRecord && me['username'] is String
+                ? me['username'] as String
+                : null;
             _callLeaveSupported = response['callLeaveSupported'] == true;
             _onlineSnakeSync = response['onlineSnakeSync'] == true;
             _onlineFlappySync = response['onlineFlappySync'] == true;
@@ -1168,6 +1304,7 @@ final class HttpMineCordApi
                     'ready',
                     'dm',
                     'dm_unread',
+                    'message_deleted',
                     'activity_update',
                     'friend_status',
                     'profile_ping',
@@ -1427,7 +1564,9 @@ final class HttpMineCordApi
   }
 
   void _disconnect({bool retry = false, bool keepRetryBudget = false}) {
-    _messageReporting = false;
+    _messageReporting = _groupReporting = _userReporting = false;
+    reportingUsername = null;
+    if (!retry && !keepRetryBudget) _contactPrivacy = null;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     final socket = _socket;
@@ -1469,6 +1608,7 @@ final class HttpMineCordApi
     _disconnect();
     _http.close(force: true);
     unawaited(_events.close());
+    unawaited(_contactPrivacyChanges.close());
   }
 }
 
