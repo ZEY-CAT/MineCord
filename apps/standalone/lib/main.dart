@@ -685,6 +685,52 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     }
   }
 
+  AccountSessionApi? get _accountSessions =>
+      api is AccountSessionApi ? api as AccountSessionApi : null;
+
+  Future<void> _revokeOtherSessions() async {
+    final session = _accountSessions;
+    final context = navigator.currentContext;
+    final g = generation;
+    if (session?.canRevokeOtherSessions != true ||
+        context == null ||
+        account == null)
+      return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Sign out other devices?'),
+        content: const Text(
+          'MineCord will end your other sign-ins. You’ll stay signed in here.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Sign out other devices'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || g != generation || confirmed != true || account == null)
+      return;
+    try {
+      await session!.revokeOtherSessions();
+      if (mounted && g == generation) {
+        setState(() => status = 'Other devices signed out.');
+      }
+    } catch (_) {
+      if (mounted && g == generation) {
+        setState(
+          () => status = 'MineCord couldn’t confirm the sign-outs. Try again.',
+        );
+      }
+    }
+  }
+
   void openAccountSettings(String section) {
     if (!mounted || account == null) return;
     final accountKey = ValueKey(
@@ -715,6 +761,8 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
           ),
         ),
       );
+    } else if (section == 'revoke-other-sessions') {
+      unawaited(_revokeOtherSessions());
     } else if (section == 'moderation-review') {
       final review = moderation;
       if (review?.canReviewReports != true) return;
@@ -1644,6 +1692,12 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                           tooltip: 'Account settings',
                           icon: const Icon(Icons.settings_outlined),
                           itemBuilder: (_) => [
+                            if (_accountSessions?.canRevokeOtherSessions ==
+                                true)
+                              const PopupMenuItem(
+                                value: 'revoke-other-sessions',
+                                child: Text('Sign out other devices'),
+                              ),
                             if (moderation?.canReviewReports == true)
                               const PopupMenuItem(
                                 value: 'moderation-review',

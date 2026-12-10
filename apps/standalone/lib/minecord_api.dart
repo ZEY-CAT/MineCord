@@ -48,6 +48,11 @@ abstract interface class AccountPasswordApi {
   Future<void> changePassword(String currentPassword, String newPassword);
 }
 
+abstract interface class AccountSessionApi {
+  bool get canRevokeOtherSessions;
+  Future<void> revokeOtherSessions();
+}
+
 abstract interface class MessageReportingApi {
   bool get canReportMessage;
   Future<void> reportMessage({
@@ -93,6 +98,7 @@ final class HttpMineCordApi
         MessagingContactPrivacyApi,
         AccountPasswordApi,
         AccountOnboardingApi,
+        AccountSessionApi,
         MessageReportingApi,
         ExtendedReportingApi,
         NativeModerationApi,
@@ -139,6 +145,36 @@ final class HttpMineCordApi
 
   @override
   String? reportingUsername;
+  bool _canRevokeSiblingSessions = false;
+  @override
+  bool get canRevokeOtherSessions =>
+      _canRevokeSiblingSessions && _socket?.readyState == WebSocket.open;
+
+  @override
+  Future<void> revokeOtherSessions() {
+    final session = _sessionCookie;
+    return _enqueue(() async {
+      if (session == null || !identical(session, _sessionCookie))
+        throw _signedOut;
+      if (!canRevokeOtherSessions) {
+        throw const MineCordException(
+          'Managing other sign-ins is unavailable.',
+        );
+      }
+      final (status, result) = await _request(
+        'POST',
+        '/api/auth/sessions/revoke-others',
+      );
+      if (status != HttpStatus.ok ||
+          result['ok'] != true ||
+          !identical(session, _sessionCookie)) {
+        throw const MineCordException(
+          'MineCord could not confirm the sign-outs.',
+        );
+      }
+    });
+  }
+
   @override
   bool get canReportServer =>
       _serverReporting && _socket?.readyState == WebSocket.open;
@@ -1380,6 +1416,7 @@ final class HttpMineCordApi
             _userReporting = response['userReporting'] == true;
             _serverReporting = response['serverReporting'] == true;
             _reviewReports = response['messageReview'] == true;
+            _canRevokeSiblingSessions = response['revokeOtherSessions'] == true;
             final me = response['me'];
             reportingUsername = me is MineCordRecord && me['username'] is String
                 ? me['username'] as String
@@ -1661,6 +1698,7 @@ final class HttpMineCordApi
     _messageReporting = _groupReporting = _userReporting = _serverReporting =
         _reviewReports = false;
     reportingUsername = null;
+    _canRevokeSiblingSessions = false;
     if (!retry && !keepRetryBudget) _contactPrivacy = null;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;

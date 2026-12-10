@@ -74,7 +74,8 @@ void main() {
   late bool allowReports;
   late bool rejectReport;
   late bool groupReport, userReport, serverReport, reviewer, wrongReceipt;
-  late int reviewReads;
+  late int reviewReads, revokedSiblingRequests;
+  late bool revokeSessions, rejectSessionRevocation;
   late List<Object?> reviewWrites;
   late MineCordRecord? privacy;
   late List<Object?> postedReports;
@@ -86,7 +87,8 @@ void main() {
     allowReports = rejectReport = groupReport = userReport = false;
     postedReports = [];
     serverReport = reviewer = wrongReceipt = false;
-    reviewReads = 0;
+    reviewReads = revokedSiblingRequests = 0;
+    revokeSessions = rejectSessionRevocation = false;
     reviewWrites = [];
     privacy = null;
     sockets = [];
@@ -153,6 +155,14 @@ void main() {
           response.statusCode = HttpStatus.found;
           response.headers.set(HttpHeaders.locationHeader, '/elsewhere');
           await response.close();
+        } else if (path == '/api/auth/sessions/revoke-others') {
+          revokedSiblingRequests++;
+          expect(request.method, 'POST');
+          expect(request.headers.value('origin'), origin.origin);
+          await _json(
+            response,
+            rejectSessionRevocation ? {'ok': false} : {'ok': true},
+          );
         } else if (path == '/api/auth/me') {
           await _json(response, {'user': _me});
         } else if (path == '/api/moderation/reports' &&
@@ -277,6 +287,7 @@ void main() {
               'userReporting': userReport,
               'serverReporting': serverReport,
               'messageReview': reviewer,
+              'revokeOtherSessions': revokeSessions,
               if (privacy != null) 'messagingPrivacy': privacy,
             }),
           );
@@ -293,6 +304,7 @@ void main() {
                     'userReporting': userReport,
                     'serverReporting': serverReport,
                     'messageReview': reviewer,
+                    'revokeOtherSessions': revokeSessions,
                     if (privacy != null) 'messagingPrivacy': privacy,
                   }),
                 );
@@ -553,6 +565,34 @@ void main() {
         throwsA(isA<MineCordException>()),
       );
       expect(reviewReads, 1);
+    },
+  );
+
+  test(
+    'signs out other devices only on capable server and confirmed receipt',
+    () async {
+      final client = api as HttpMineCordApi;
+      await client.login('tester', 'fixture-password');
+      await client.fetchFriends();
+      await expectLater(
+        client.revokeOtherSessions(),
+        throwsA(isA<MineCordException>()),
+      );
+      expect(revokedSiblingRequests, 0);
+      revokeSessions = true;
+      await client.fetchFriends();
+      expect(client.canRevokeOtherSessions, isTrue);
+      rejectSessionRevocation = true;
+      await expectLater(
+        client.revokeOtherSessions(),
+        throwsA(isA<MineCordException>()),
+      );
+      rejectSessionRevocation = false;
+      await client.revokeOtherSessions();
+      expect(revokedSiblingRequests, 2);
+      expect((await client.session())?['username'], 'tester');
+      await client.logout();
+      expect(client.canRevokeOtherSessions, isFalse);
     },
   );
 
