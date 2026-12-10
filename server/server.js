@@ -831,6 +831,19 @@ app.post('/api/direct-messages/mute',requireAuth,(req,res)=>{
 });
 
 app.post('/api/auth/logout',(q,r)=>{if(!originAllowed(q))return r.status(403).json({error:'Request origin is not allowed.'});const token=cookieToken(q);if(token){const user=authUser(q),session=crypto.createHash('sha256').update(token).digest('hex');database.deleteSession(session);if(user&&registeredActivity.set(user.username,session,null))broadcastActivity(user.username)}r.clearCookie('mc_session',{httpOnly:true,sameSite:'lax',secure:APP_URL.startsWith('https://'),path:'/'});r.json({ok:true})});
+app.post('/api/auth/sessions/revoke-others',(q,r,next)=>{
+ r.set('Cache-Control','private, no-store');
+ if(!q.headers.origin||!originAllowed(q))return r.status(403).json({error:'Request origin is not allowed.'});
+ next();
+},requireAuth,(q,r)=>{
+ const sessionHash=crypto.createHash('sha256').update(cookieToken(q)).digest('hex');
+ let revoked;
+ try{revoked=database.revokeOtherSessions(q.minecordUser.id,sessionHash)}
+ catch{return r.status(503).json({error:'Could not sign out other devices. Try again.'})}
+ if(revoked===null)return r.status(401).json({error:'Please sign in again.'});
+ disconnectRevokedSessions(q.minecordUser.username,revoked);
+ return r.json({ok:true});
+});
 app.post('/api/auth/password/change',requireAuth,(q,r)=>{
  r.set('Cache-Control','no-store');
  if(!originAllowed(q))return r.status(403).json({error:'Request origin is not allowed.'});
@@ -1102,7 +1115,7 @@ function decorateMessages(messages){return messages.map(message=>{
  const author=data.users[message.from];
  return {...message,role:author?.role||roles.ROLES.MEMBER,...(author?.isBot?{botName:author.displayName.replace(/ \(BOT\)$/,'')}: {})};
 })}
-function sendReady(ws,username){const pending=pendingFriendRequestsFor(username),dmPeers=dmPeersFor(username),friends=acceptedFriendsFor(username);send(ws,{type:'ready',maxCallParticipants:MAX_CALL_PARTICIPANTS,communities:{official:officialServer.availability(data.users[username]),nitro:nitroServer.availability(data.users[username])},...(moderationEnabled&&eligibleDirectMessageAccount(data.users[username])?{messageReporting:true,groupMessageReporting:true,userReporting:true,serverReporting:true}:{}),...(moderationEnabled&&moderationReviewAccess(data.users[username])?{messageReview:true}:{}),callLeaveSupported:true,me:pub(data.users[username]),servers:data.servers.filter(server=>serverHasMember(server,username)).map(serverForMemberView),online:onlineFor(username),members:visibleProfilesFor(username),friends,activities:Object.fromEntries([username,...friends].map(name=>[name,activityPresenceFor(name,username)]).filter(([,activity])=>activity)),pendingInvites:Object.entries(data.invites).filter(([,inv])=>inviteIsUsable(inv)&&inv.target===username).map(([code,inv])=>{const s=data.servers.find(x=>x.id===inv.serverId);return{code,serverId:inv.serverId,serverName:s?.name||'Server',from:inv.createdBy,expires:inv.expires}}),dmPeers,dmUnread:dmUnreadSummary(username),pendingFriendRequests:pending.incoming,sentFriendRequests:pending.outgoing,dmLastMessages:Object.fromEntries(dmPeers.map(peer=>{const messages=data.messages[`dm:${pair(username,peer)}`]||[];return[peer,messages[messages.length-1]||null]})),groupDms:groupDmsFor(username),groupUnread:groupUnreadSummary(username),groupLastMessages:groupLastMessages(username),serverMemberProfiles:serverMemberProfiles(username),messagingPrivacy:messagingPrivacyFor(data.users[username]),...serverTimeouts.snapshot(data.users[username]),onlineSnakeSync:true,onlineFlappySync:true,onlinePaintballSync:true,onlineTicTacToe:true})}
+function sendReady(ws,username){const pending=pendingFriendRequestsFor(username),dmPeers=dmPeersFor(username),friends=acceptedFriendsFor(username);send(ws,{type:'ready',maxCallParticipants:MAX_CALL_PARTICIPANTS,communities:{official:officialServer.availability(data.users[username]),nitro:nitroServer.availability(data.users[username])},...(moderationEnabled&&eligibleDirectMessageAccount(data.users[username])?{messageReporting:true,groupMessageReporting:true,userReporting:true,serverReporting:true}:{}),...(moderationEnabled&&moderationReviewAccess(data.users[username])?{messageReview:true}:{}),callLeaveSupported:true,me:pub(data.users[username]),servers:data.servers.filter(server=>serverHasMember(server,username)).map(serverForMemberView),online:onlineFor(username),members:visibleProfilesFor(username),friends,activities:Object.fromEntries([username,...friends].map(name=>[name,activityPresenceFor(name,username)]).filter(([,activity])=>activity)),pendingInvites:Object.entries(data.invites).filter(([,inv])=>inviteIsUsable(inv)&&inv.target===username).map(([code,inv])=>{const s=data.servers.find(x=>x.id===inv.serverId);return{code,serverId:inv.serverId,serverName:s?.name||'Server',from:inv.createdBy,expires:inv.expires}}),dmPeers,dmUnread:dmUnreadSummary(username),pendingFriendRequests:pending.incoming,sentFriendRequests:pending.outgoing,dmLastMessages:Object.fromEntries(dmPeers.map(peer=>{const messages=data.messages[`dm:${pair(username,peer)}`]||[];return[peer,messages[messages.length-1]||null]})),groupDms:groupDmsFor(username),groupUnread:groupUnreadSummary(username),groupLastMessages:groupLastMessages(username),serverMemberProfiles:serverMemberProfiles(username),messagingPrivacy:messagingPrivacyFor(data.users[username]),...serverTimeouts.snapshot(data.users[username]),revokeOtherSessions:true,onlineSnakeSync:true,onlineFlappySync:true,onlinePaintballSync:true,onlineTicTacToe:true})}
 function broadcastActivity(username){for(const [client,viewer] of clients)if(canViewActivity(viewer,username))send(client,{type:'activity_update',username,activity:activityPresenceFor(username,viewer)})}
 function updateActivity(username,game,active,details={}){if(!data.gameActivities[username])data.gameActivities[username]={};if(!active){delete data.gameActivities[username][game];if(!Object.keys(data.gameActivities[username]).length)delete data.gameActivities[username]}else{const previous=data.gameActivities[username][game],now=Date.now();data.gameActivities[username][game]={startedAt:previous?.startedAt||now,lastSeenAt:now,source:game,playerName:details.playerName||null,serverName:details.serverName||null}}save();broadcastActivity(username)}
 const GAME_NAMES={java:'Minecraft Java',bedrock:'Minecraft Bedrock',eaglercraft:'Eaglercraft'};
@@ -1512,7 +1525,20 @@ const GUIDELINES_REQUIRED_EVENTS=new Set([
  'message','dm','group_dm_create','group_dm_message','edit_message','pet_wave',
  'voice_join','voice_signal','call_start','call_accept','call_invite','call_media','call_signal'
 ]);
-wss.on('connection',(ws,req)=>{const authenticated=authUser(req);if(!authenticated){ws.close(1008,'Sign in required.');return}const ban=bans.activeBan(data,authenticated);if(ban){ws.close(1008,bans.banMessage(ban));return}const username=authenticated.username;const firstSocket=![...clients.values()].includes(username);clients.set(ws,username);sendReady(ws,username);if(firstSocket)scheduleQuestEvaluation(authenticated);broadcastPresence();if(firstSocket&&multiplayer.getGameSessionsForUser(username).some(game=>game.state==='playing'))broadcastActivity(username);ws.on('message',raw=>{let m;try{m=JSON.parse(raw)}catch{return}if(!m||typeof m!=='object'||Array.isArray(m)||!data.users[username])return;if(m.type==='hello'){return sendReady(ws,username)}if(!username)return;const me=data.users[username];
+const websocketSessions=new WeakMap();
+const websocketCleanup=new WeakMap();
+function disconnectRevokedSessions(username,hashes){
+ const revoked=new Set(hashes);
+ for(const [socket,owner] of clients){
+  if(owner!==username||!revoked.has(websocketSessions.get(socket)))continue;
+  try{socket.close(1008,'Session signed out on another device.')}catch{socket.terminate()}
+  websocketCleanup.get(socket)?.();
+ }
+ let presenceChanged=false;
+ for(const hash of revoked)if(registeredActivity.set(username,hash,null))presenceChanged=true;
+ if(presenceChanged)broadcastActivity(username);
+}
+wss.on('connection',(ws,req)=>{const authenticated=authUser(req);if(!authenticated){ws.close(1008,'Sign in required.');return}const ban=bans.activeBan(data,authenticated);if(ban){ws.close(1008,bans.banMessage(ban));return}const username=authenticated.username;const firstSocket=![...clients.values()].includes(username);clients.set(ws,username);websocketSessions.set(ws,crypto.createHash('sha256').update(cookieToken(req)).digest('hex'));sendReady(ws,username);if(firstSocket)scheduleQuestEvaluation(authenticated);broadcastPresence();if(firstSocket&&multiplayer.getGameSessionsForUser(username).some(game=>game.state==='playing'))broadcastActivity(username);ws.on('message',raw=>{if(!clients.has(ws))return;let m;try{m=JSON.parse(raw)}catch{return}if(!m||typeof m!=='object'||Array.isArray(m)||!data.users[username])return;if(m.type==='hello'){return sendReady(ws,username)}if(!username)return;const me=data.users[username];
   if(GUIDELINES_REQUIRED_EVENTS.has(m.type)&&roles.needsGuidelines(me,APP_OWNER_USER_ID)){
     return sendChatResult(ws,m,'Agree to the community rules before chatting or calling.','guidelines_required');
   }
@@ -1750,9 +1776,10 @@ if(m.type==='friend_invite_accept'){multiplayer.handleFriendInviteAccept(m,{data
 if(m.type==='friend_invite_decline'){multiplayer.handleFriendInviteDecline(m,{data,users:data.users,clients,clean,toUser},username,payload=>send(ws,payload),toUser);return}
   metrics.recordWsEvent(m.type, Number(process.hrtime.bigint() - wsTimer) / 1e6, true);
 });
-ws.on('close',()=>{
- if(!username)return;
- clients.delete(ws);
+const cleanup=()=>{
+ if(!clients.delete(ws))return;
+ websocketSessions.delete(ws);
+ websocketCleanup.delete(ws);
  if(ws.ticTacToeReady&&!ticTacToeReady(username))broadcastTicTacToeConnection(username,false);
  if (![...clients.values()].includes(username) && multiplayer.getGameSessionsForUser(username).some(game=>game.state==='playing')) broadcastActivity(username);
  const roomsForSocket=socketRooms.get(ws)||new Set();
@@ -1799,7 +1826,9 @@ ws.on('close',()=>{
   }
  }
  broadcastPresence();
-});
+};
+websocketCleanup.set(ws,cleanup);
+ws.once('close',cleanup);
 });
 app.use((req,r)=>{
   if(req.path.startsWith('/app')){

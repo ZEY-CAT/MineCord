@@ -40,3 +40,35 @@
     }
   });
 })();
+
+(() => {
+  const button = document.getElementById('signOutOtherDevices');
+  const status = document.getElementById('signOutOtherDevicesStatus');
+  if (!button || !status) return;
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    status.textContent = '';
+    status.classList.remove('error');
+    try {
+      if (!await showConfirm('Sign out all other MineCord devices? Any calls on those devices will end.', 'Sign out other devices')) return;
+      const response = await fetch('/api/auth/sessions/revoke-others', {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store'
+      });
+      if (response.status === 401) {
+        status.textContent = 'This session has expired. Sign in again.';
+        status.classList.add('error');
+      } else if (!response.ok || (await response.json()).ok !== true) {
+        throw new Error('Device sign-out not confirmed');
+      } else {
+        status.textContent = 'Other devices were signed out. You’re still signed in here.';
+      }
+    } catch {
+      status.textContent = 'Could not confirm device sign-out. Try again.';
+      status.classList.add('error');
+    } finally {
+      button.disabled = false;
+    }
+  });
+})();

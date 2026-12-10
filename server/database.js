@@ -626,6 +626,23 @@ function deleteSession(tokenHash) {
 function deleteSessionsForUser(userId) {
   run('DELETE FROM sessions WHERE user_id = ?', userId);
 }
+function revokeOtherSessions(userId, keepTokenHash) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    // Recheck under the transaction lock so concurrent revocations cannot
+    // proceed using a session already deleted by another request.
+    const current = findSession(keepTokenHash);
+    const revoked = current?.user_id === userId
+      ? db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash <> ? RETURNING token_hash')
+          .all(userId, keepTokenHash).map(row => row.token_hash)
+      : null;
+    db.exec('COMMIT');
+    return revoked;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
 function pruneSessions() {
   run('DELETE FROM sessions WHERE expires_at <= ?', Date.now());
 }
@@ -947,4 +964,4 @@ function expireModerationEvidence(cutoff) {
   run(`UPDATE moderation_server_reports SET description = NULL WHERE created_at <= ? AND description IS NOT NULL`, cutoff);
 }
 
-module.exports = { fileModerationReport, listPendingModerationReports, resolveModerationReport, expireModerationEvidence, loadState, writeState, appendChatMessage, deleteChannelMessage, saveChatCursor, createSession, findSession, deleteSession, deleteSessionsForUser, pruneSessions, createOAuthState, getOAuthState, consumeOAuthState, createNativeAuthHandoff, consumeNativeAuthHandoff, createActivityPairing, claimActivityPairing, findActivityConnector, hasActivityConnector, revokeActivityToken, revokeActivityConnector, findMeteredTurnCredential, saveMeteredTurnCredential };
+module.exports = { fileModerationReport, listPendingModerationReports, resolveModerationReport, expireModerationEvidence, loadState, writeState, appendChatMessage, deleteChannelMessage, saveChatCursor, createSession, findSession, deleteSession, deleteSessionsForUser, revokeOtherSessions, pruneSessions, createOAuthState, getOAuthState, consumeOAuthState, createNativeAuthHandoff, consumeNativeAuthHandoff, createActivityPairing, claimActivityPairing, findActivityConnector, hasActivityConnector, revokeActivityToken, revokeActivityConnector, findMeteredTurnCredential, saveMeteredTurnCredential };
