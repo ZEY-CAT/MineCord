@@ -149,6 +149,35 @@ const schema = `
     action TEXT NOT NULL CHECK (action IN ('submitted', 'dismissed', 'reviewed')),
     created_at INTEGER NOT NULL, PRIMARY KEY (report_id, action)
   );
+  CREATE TABLE IF NOT EXISTS moderation_report_removals (
+    report_id TEXT PRIMARY KEY REFERENCES moderation_reports(id),
+    actor_id TEXT NOT NULL, created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS moderation_extended_reports (
+    id TEXT PRIMARY KEY, reporter_id TEXT NOT NULL, subject_id TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('group', 'user')),
+    message_id TEXT, group_scope TEXT, message_text TEXT,
+    reason TEXT NOT NULL, description TEXT,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'dismissed', 'reviewed')),
+    created_at INTEGER NOT NULL, resolved_at INTEGER,
+    CHECK ((kind = 'group' AND message_id IS NOT NULL AND group_scope IS NOT NULL) OR
+      (kind = 'user' AND message_id IS NULL AND group_scope IS NULL AND message_text IS NULL))
+  );
+  CREATE INDEX IF NOT EXISTS moderation_extended_queue ON moderation_extended_reports(status, created_at, id);
+  CREATE INDEX IF NOT EXISTS moderation_extended_rate ON moderation_extended_reports(reporter_id, created_at);
+  CREATE UNIQUE INDEX IF NOT EXISTS moderation_extended_group_key
+    ON moderation_extended_reports(reporter_id, group_scope, message_id) WHERE kind = 'group';
+  CREATE INDEX IF NOT EXISTS moderation_extended_profile_lookup
+    ON moderation_extended_reports(reporter_id, subject_id, created_at) WHERE kind = 'user' AND status = 'pending';
+  CREATE TABLE IF NOT EXISTS moderation_extended_audit (
+    report_id TEXT NOT NULL REFERENCES moderation_extended_reports(id), actor_id TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('submitted', 'dismissed', 'reviewed')),
+    created_at INTEGER NOT NULL, PRIMARY KEY (report_id, action)
+  );
+  CREATE TABLE IF NOT EXISTS moderation_extended_removals (
+    report_id TEXT PRIMARY KEY REFERENCES moderation_extended_reports(id),
+    actor_id TEXT NOT NULL, created_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS account_merge_audit (
     id TEXT PRIMARY KEY, target_user_id TEXT NOT NULL, source_user_id TEXT NOT NULL,
     created_at INTEGER NOT NULL, summary TEXT NOT NULL
@@ -714,49 +743,156 @@ function moderationTransaction(update) {
   }
 }
 
-function fileModerationReport({ id, reporterId, kind, messageId, reason, description, evidence, at, since, limit }) {
+function fileModerationReport({ id, reporterId, kind, messageId, reason, description, evidence, at, since, limit, evidenceCutoff = 0 }) {
   return moderationTransaction(() => {
-    const existing = db.prepare('SELECT id, status FROM moderation_reports WHERE reporter_id = ? AND message_id = ?')
-      .get(reporterId, messageId);
+    const isExtended = kind === 'group' || kind === 'user';
+    const existing = kind === 'user'
+      ? db.prepare(`SELECT id, status FROM moderation_extended_reports
+          WHERE reporter_id = ? AND subject_id = ? AND kind = 'user' AND status = 'pending' AND created_at > ?
+          ORDER BY created_at DESC LIMIT 1`).get(reporterId, evidence.subjectId, evidenceCutoff)
+      : kind === 'group'
+        ? db.prepare(`SELECT id, status FROM moderation_extended_reports
+            WHERE reporter_id = ? AND group_scope = ? AND message_id = ? AND kind = 'group'`)
+          .get(reporterId, evidence.groupScope, messageId)
+        : db.prepare('SELECT id, status FROM moderation_reports WHERE reporter_id = ? AND message_id = ?')
+          .get(reporterId, messageId);
     if (existing) return existing;
-    const recent = db.prepare('SELECT COUNT(*) AS count FROM moderation_reports WHERE reporter_id = ? AND created_at > ?')
-      .get(reporterId, since);
+    const recent = db.prepare(`SELECT
+      (SELECT COUNT(*) FROM moderation_reports WHERE reporter_id = ? AND created_at > ?) +
+      (SELECT COUNT(*) FROM moderation_extended_reports WHERE reporter_id = ? AND created_at > ?) AS count`)
+      .get(reporterId, since, reporterId, since);
     if (Number(recent.count) >= limit) return { rateLimited: true };
-    run(`INSERT INTO moderation_reports
-      (id, reporter_id, subject_id, kind, message_id, channel_scope, message_text, reason, description, status, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
-    id, reporterId, evidence.subjectId, kind, messageId, evidence.channelScope, evidence.text, reason, description, at);
-    run("INSERT INTO moderation_report_audit VALUES (?, ?, 'submitted', ?)", id, reporterId, at);
+    if (isExtended) {
+      run(`INSERT INTO moderation_extended_reports
+        (id, reporter_id, subject_id, kind, message_id, group_scope, message_text, reason, description, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+      id, reporterId, evidence.subjectId, kind, kind === 'user' ? null : messageId, evidence.groupScope ?? null, evidence.text, reason, description, at);
+      run("INSERT INTO moderation_extended_audit VALUES (?, ?, 'submitted', ?)", id, reporterId, at);
+    } else {
+      run(`INSERT INTO moderation_reports
+        (id, reporter_id, subject_id, kind, message_id, channel_scope, message_text, reason, description, status, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+      id, reporterId, evidence.subjectId, kind, messageId, evidence.channelScope, evidence.text, reason, description, at);
+      run("INSERT INTO moderation_report_audit VALUES (?, ?, 'submitted', ?)", id, reporterId, at);
+    }
     return { id, status: 'pending', created: true };
   });
 }
 
-function listPendingModerationReports(cutoff) {
-  const rows = db.prepare(`SELECT id, subject_id, kind, message_id, channel_scope, message_text, reason, description, created_at
-    FROM moderation_reports WHERE status = 'pending' AND created_at > ?
-    ORDER BY created_at, id LIMIT 50`).all(cutoff);
-  return rows.map(row => ({
-    reportId: row.id, kind: row.kind, subjectId: row.subject_id, messageId: row.message_id,
-    channelScope: row.channel_scope, messageText: row.message_text, reason: row.reason,
-    description: row.description, createdAt: Number(row.created_at)
-  }));
-}
+// Keep channel evidence narrowed in SQL, not filtered after loading DM bodies.
+const moderationQueueSql = `SELECT r.id, r.subject_id, r.kind, r.message_id, r.channel_scope, r.message_text,
+    r.reason, r.description, r.created_at,
+    EXISTS (SELECT 1 FROM messages m WHERE m.id = r.message_id AND m.sender_id = r.subject_id
+      AND m.text = r.message_text
+      AND ((r.kind = 'channel' AND m.server_id || ':' || m.channel_id = r.channel_scope)
+        OR (r.kind = 'dm' AND m.conversation_id LIKE 'dm:%'
+          AND EXISTS (SELECT 1 FROM conversation_members WHERE conversation_id = m.conversation_id AND user_id = r.reporter_id)
+          AND EXISTS (SELECT 1 FROM conversation_members WHERE conversation_id = m.conversation_id AND user_id = r.subject_id)))) AS removable
+  FROM moderation_reports r WHERE r.status = 'pending' AND r.created_at > ?`;
 
-function resolveModerationReport(reportId, actorId, decision, at) {
+function listPendingModerationReports(cutoff, access, groupReadiness) {
   return moderationTransaction(() => {
-    const report = db.prepare('SELECT status FROM moderation_reports WHERE id = ?').get(reportId);
-    if (!report || report.status !== 'pending') return report;
-    // Resolution preserves the audit record without retaining the message body or free-text description.
-    run('UPDATE moderation_reports SET status = ?, resolved_at = ?, message_text = NULL, description = NULL WHERE id = ?',
-      decision, at, reportId);
-    run('INSERT INTO moderation_report_audit VALUES (?, ?, ?, ?)', reportId, actorId, decision, at);
-    return { status: decision };
+    const order = ' ORDER BY r.created_at, r.id LIMIT 50';
+    let rows = [];
+    if (access.platform) {
+      rows = db.prepare(moderationQueueSql + order).all(cutoff);
+      const extended = db.prepare(`SELECT id, subject_id, reporter_id, kind, message_id, group_scope, message_text,
+        reason, description, created_at FROM moderation_extended_reports WHERE status = 'pending' AND created_at > ?
+        ORDER BY created_at, id LIMIT 50`).all(cutoff);
+      rows.push(...extended.map(row => ({ ...row, channel_scope: null,
+        removable: row.kind === 'group' && groupReadiness(row) === 'ready' })));
+    } else {
+      for (let cursor = 0; cursor < access.channelScopes.length; cursor += 150) {
+        const scopes = access.channelScopes.slice(cursor, cursor + 150);
+        rows.push(...db.prepare(moderationQueueSql +
+          ` AND r.kind = 'channel' AND r.subject_id <> ? AND r.channel_scope IN (${scopes.map(() => '?').join(', ')})` + order)
+          .all(cutoff, access.reviewerId, ...scopes));
+      }
+    }
+    rows.sort((a, b) => Number(a.created_at) - Number(b.created_at) || a.id.localeCompare(b.id));
+    return rows.slice(0, 50).map(row => ({
+      reportId: row.id, kind: row.kind, subjectId: row.subject_id, messageId: row.message_id,
+      channelScope: row.channel_scope, messageText: row.message_text, reason: row.reason,
+      description: row.description, createdAt: Number(row.created_at), canRemove: Boolean(row.removable)
+    }));
   });
 }
 
+function resolveModerationReport({ reportId, actorId, decision, at, cutoff, access, prepareRemove, groupReadiness }) {
+  let mutation, serialized;
+  let result;
+  try {
+    result = moderationTransaction(() => {
+      const lookup = `SELECT r.*, m.report_id AS removal_id FROM moderation_reports r
+        LEFT JOIN moderation_report_removals m ON m.report_id = r.id WHERE r.id = ?`;
+      let report, extended = false;
+      if (access.platform) {
+        report = db.prepare(lookup).get(reportId);
+        if (!report) {
+          report = db.prepare(`SELECT r.*, m.report_id AS removal_id FROM moderation_extended_reports r
+            LEFT JOIN moderation_extended_removals m ON m.report_id = r.id WHERE r.id = ?`).get(reportId);
+          extended = Boolean(report);
+        }
+      } else {
+        // Unrelated and missing report IDs look alike, without retrieving unrelated bodies.
+        for (let cursor = 0; cursor < access.channelScopes.length && !report; cursor += 150) {
+          const scopes = access.channelScopes.slice(cursor, cursor + 150);
+          report = db.prepare(lookup + ` AND r.kind = 'channel' AND r.subject_id <> ? AND r.channel_scope IN (${scopes.map(() => '?').join(', ')})`)
+            .get(reportId, access.reviewerId, ...scopes);
+        }
+      }
+      if (!report) return null;
+      const status = report.removal_id ? 'removed' : report.status;
+      if (status !== 'pending') return { status };
+      if (decision === 'removed') {
+        if (Number(report.created_at) <= cutoff || report.message_text == null || report.kind === 'user') {
+          return { problem: 'message_unavailable' };
+        }
+        let stored;
+        if (report.kind === 'group') {
+          const readiness = groupReadiness(report);
+          if (readiness !== 'ready') return { problem: readiness };
+        } else {
+          stored = db.prepare(`SELECT m.*, c1.user_id AS reporter_member, c2.user_id AS subject_member
+          FROM messages m
+          LEFT JOIN conversation_members c1 ON c1.conversation_id = m.conversation_id AND c1.user_id = ?
+          LEFT JOIN conversation_members c2 ON c2.conversation_id = m.conversation_id AND c2.user_id = ?
+          WHERE m.id = ? AND m.sender_id = ?`)
+          .get(report.reporter_id, report.subject_id, report.message_id, report.subject_id);
+          if (!stored) return { problem: 'message_unavailable' };
+          if (stored.text !== report.message_text) return { problem: 'message_changed' };
+        }
+        mutation = prepareRemove(report, stored);
+        if (!mutation) return { problem: 'message_unavailable' };
+        // Exact single message in both projections. The report, removal audit and
+        // visible chat state commit together (or the live mutation is rolled back).
+        if (!extended) run('DELETE FROM messages WHERE id = ? AND sender_id = ?', report.message_id, report.subject_id);
+        serialized = JSON.stringify(mutation.state);
+        run('INSERT INTO app_state(id, value) VALUES(1, ?) ON CONFLICT(id) DO UPDATE SET value = excluded.value', serialized);
+        const removals = extended ? 'moderation_extended_removals' : 'moderation_report_removals';
+        run(`INSERT INTO ${removals}(report_id, actor_id, created_at) VALUES (?, ?, ?)`, reportId, actorId, at);
+      }
+      const storedDecision = decision === 'removed' ? 'reviewed' : decision;
+      const reportTable = extended ? 'moderation_extended_reports' : 'moderation_reports';
+      const auditTable = extended ? 'moderation_extended_audit' : 'moderation_report_audit';
+      run(`UPDATE ${reportTable} SET status = ?, resolved_at = ?, message_text = NULL, description = NULL WHERE id = ?`,
+        storedDecision, at, reportId);
+      run(`INSERT INTO ${auditTable} VALUES (?, ?, ?, ?)`, reportId, actorId, storedDecision, at);
+      return { status: decision, mutation };
+    });
+    if (postgres && serialized !== undefined) lastSavedState = serialized;
+    return result;
+  } catch (error) {
+    mutation?.rollback();
+    throw error;
+  }
+}
+
 function expireModerationEvidence(cutoff) {
-  run(`UPDATE moderation_reports SET message_text = NULL, description = NULL
-    WHERE created_at <= ? AND (message_text IS NOT NULL OR description IS NOT NULL)`, cutoff);
+  for (const table of ['moderation_reports', 'moderation_extended_reports']) {
+    run(`UPDATE ${table} SET message_text = NULL, description = NULL
+      WHERE created_at <= ? AND (message_text IS NOT NULL OR description IS NOT NULL)`, cutoff);
+  }
 }
 
 module.exports = { fileModerationReport, listPendingModerationReports, resolveModerationReport, expireModerationEvidence, loadState, writeState, appendChatMessage, saveChatCursor, createSession, findSession, deleteSession, deleteSessionsForUser, pruneSessions, createOAuthState, getOAuthState, consumeOAuthState, createNativeAuthHandoff, consumeNativeAuthHandoff, createActivityPairing, claimActivityPairing, findActivityConnector, hasActivityConnector, revokeActivityToken, revokeActivityConnector, findMeteredTurnCredential, saveMeteredTurnCredential };

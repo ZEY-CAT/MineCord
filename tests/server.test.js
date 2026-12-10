@@ -1547,10 +1547,13 @@ test('moderation reports only visible messages, limits abuse, and persists priva
     assert.equal(Object.hasOwn(dmEvidence, 'reporterId'), false);
     assert.doesNotMatch(queue.text, /Nearby confidential context|client-forged evidence/);
     assert.equal(queue.json.reports.find(row => row.reportId === channelReports[0]).channelScope, scope);
-    assert.equal(status(await request(sender)), 403, 'owning a server does not grant platform queue access');
+    const senderQueue = await request(sender);
+    assert.equal(status(senderQueue), 200);
+    assert.deepEqual(senderQueue.json.reports, [], 'server owner cannot review their own messages or DMs');
+    assert.equal(status(await request(sender, { decision: 'reviewed' }, endpoint + '/' + dmEvidence.reportId + '/resolve')), 404);
     const resolve = endpoint + '/' + dmEvidence.reportId + '/resolve';
     assert.equal(status(await request(receiver, { decision: 'reviewed' }, resolve)), 403);
-    assert.equal(status(await request(owner, { decision: 'removed' }, resolve)), 400);
+    assert.equal(status(await request(owner, { decision: 'banned' }, resolve)), 400);
     const reviewed = await request(owner, { decision: 'reviewed' }, resolve);
     assert.equal(status(reviewed), 200);
     assert.deepEqual((await request(owner, { decision: 'reviewed' }, resolve)).json, reviewed.json);
@@ -1568,6 +1571,137 @@ test('moderation reports only visible messages, limits abuse, and persists priva
       assert.equal(audit[1].actor_id, ownerId);
     } finally { store.close(); }
   } finally {
+    await Promise.allSettled(sockets.map(closeSocket));
+    await stopServer(running.child);
+  }
+});
+
+test('scoped moderator removal commits once and never leaks private deletion events', { timeout: 30000 }, async () => {
+  const endpoint = '/api/moderation/reports';
+  const port = await availablePort();
+  let running = await startServer(port);
+  const sockets = [];
+  const request = (cookie, body, route = endpoint) =>
+    httpJson(running.origin, route, { cookie, body, method: body ? 'POST' : 'GET' });
+  const restart = async ownerId => {
+    await Promise.allSettled(sockets.splice(0).map(closeSocket));
+    await stopServer(running.child);
+    running = await startServer(port, ownerId, '', '', '', '', '', true);
+  };
+  const status = r => r.response.status;
+  const { DatabaseSync } = require('node:sqlite');
+  let db;
+  try {
+    const admin = await createAccount(running.origin, 'remove_admin');
+    const author = await createAccount(running.origin, 'remove_author');
+    const reporter = await createAccount(running.origin, 'remove_reporter');
+    const moderator = await createAccount(running.origin, 'remove_moderator');
+    const outsider = await createAccount(running.origin, 'remove_outsider');
+    const idFor = async cookie => (await request(cookie, undefined, '/api/auth/me')).json.user.id;
+    const adminId = await idFor(admin), moderatorId = await idFor(moderator);
+    await restart(adminId);
+    const open = async cookie => {
+      const { socket, ready } = await openSocket(running.origin, cookie);
+      sockets.push(socket);
+      return { socket, ready };
+    };
+    const [as, rs, ms, os, ownerWs] = await Promise.all([author, reporter, moderator, outsider, admin].map(open));
+    const type = name => event => event.type === name;
+    const { server } = await sendAndWait(as.socket, { type: 'create_server', name: 'Removal scope' }, type('server_created'));
+    const { server: other } = await sendAndWait(os.socket, { type: 'create_server', name: 'Other scope' }, type('server_created'));
+    const invite = async (creator, serverId, member) => {
+      const code = (await request(creator, { serverId }, '/api/invite/create')).json.code;
+      assert.equal(status(await request(member, { code }, '/api/invite/accept')), 200);
+    };
+    await invite(author, server.id, reporter);
+    await invite(author, server.id, moderator);
+    await invite(outsider, other.id, reporter);
+    const roleUpdate = await sendAndWait(as.socket, { type:'role_create', serverId:server.id, name:'Moderate', permissions:{manageMessages:true} },
+      event => event.type === 'server_updated' && event.server.roles.some(role=>role.name==='Moderate'));
+    const roleId = roleUpdate.server.roles.find(role => role.name === 'Moderate').id;
+    const assign = enabled => sendAndWait(as.socket, { type:'role_assign', serverId:server.id, username:'remove_moderator', roleId, enabled },
+      event => event.type === 'server_updated' && Boolean(event.server.memberRoles.remove_moderator?.includes(roleId)) === enabled);
+    await assign(true);
+    const freshModerator = await open(moderator);
+    assert.equal(freshModerator.ready.messageReview, true);
+    assert.equal(status(await request(moderator, undefined, '/moderation')), 200);
+    const channelScope = server.id+':general', otherScope = other.id+':general';
+    const sendChannel = async (sender, scope, text) => (await sendAndWait(sender, {type:'message',scope,text},
+      event=>event.type==='message'&&event.item.text===text)).item;
+    const sendDm = async text => {
+      const expected = waitFor(rs.socket, event=>event.type==='dm'&&event.message.text===text);
+      as.socket.send(JSON.stringify({type:'dm',to:'remove_reporter',text}));
+      return (await expected).message;
+    };
+    const removeChannel = await sendChannel(as.socket, channelScope, 'Remove channel fixture');
+    const keepChannel = await sendChannel(as.socket, channelScope, 'Keep channel fixture');
+    const removeDm = await sendDm('Remove direct fixture');
+    const keepDm = await sendDm('Keep direct fixture');
+    const otherMessage = await sendChannel(os.socket, otherScope, 'Unrelated channel fixture');
+    const file = async (kind, scope, messageId) => {
+      const result = await request(reporter, {kind,scope,messageId,reason:'other'});
+      assert.equal(status(result), 201);
+      return result.json.reportId;
+    };
+    const [channelReport,dmReport,otherReport] = await Promise.all([
+      file('channel',channelScope,removeChannel.id), file('dm','remove_author',removeDm.id), file('channel',otherScope,otherMessage.id)
+    ]);
+    const resolve = (cookie, id, decision='removed') => request(cookie, {decision}, endpoint+'/'+id+'/resolve');
+    const queue = await request(moderator);
+    assert.deepEqual(queue.json.reports.map(row=>[row.reportId,row.canRemove]), [[channelReport,true]]);
+    assert.equal(status(await resolve(moderator,dmReport)),404);
+    assert.equal(status(await resolve(moderator,otherReport)),404);
+    assert.equal(status(await resolve(outsider,channelReport)),404);
+    assert.equal(status(await resolve(reporter,channelReport)),403);
+
+    db=new DatabaseSync(databaseFile);
+    db.exec("CREATE TRIGGER moderation_test_fail BEFORE DELETE ON messages BEGIN SELECT RAISE(ABORT, 'test rollback'); END;");
+    const failed=await resolve(moderator,channelReport);
+    assert.equal(status(failed),503);
+    const channelAfterFailure=await sendAndWait(rs.socket,{type:'history',scope:channelScope},type('history'));
+    assert.ok(channelAfterFailure.messages.some(message=>message.id===removeChannel.id));
+    assert.ok((await request(moderator)).json.reports.some(row=>row.reportId===channelReport));
+    assert.equal(db.prepare('SELECT count(*) AS total FROM moderation_report_removals WHERE report_id = ?').get(channelReport).total,0);
+    db.exec('DROP TRIGGER moderation_test_fail;');
+    await assign(false);
+    assert.equal(status(await resolve(moderator,channelReport)),403);
+    await assign(true);
+
+    const leaked=[];
+    const observe=raw=>{const event=JSON.parse(String(raw));if(event.type==='message_deleted')leaked.push(event)};
+    os.socket.on('message',observe);
+    ownerWs.socket.on('message',observe);
+    const deletedChannel=waitFor(rs.socket,event=>event.type==='message_deleted'&&event.messageId===removeChannel.id);
+    assert.deepEqual((await resolve(moderator,channelReport)).json,{reportId:channelReport,status:'removed'});
+    assert.deepEqual(await deletedChannel,{type:'message_deleted',scope:channelScope,messageId:removeChannel.id});
+    assert.deepEqual((await resolve(moderator,channelReport)).json,{reportId:channelReport,status:'removed'});
+    const removedForAuthor=waitFor(as.socket,event=>event.type==='message_deleted'&&event.messageId===removeDm.id);
+    const removedForReporter=waitFor(rs.socket,event=>event.type==='message_deleted'&&event.messageId===removeDm.id);
+    assert.deepEqual((await resolve(admin,dmReport)).json,{reportId:dmReport,status:'removed'});
+    assert.equal((await removedForAuthor).peer,'remove_reporter');
+    assert.deepEqual(await removedForReporter,{type:'message_deleted',scope:'dm:remove_author::remove_reporter',messageId:removeDm.id,peer:'remove_author'});
+    await sendAndWait(os.socket,{type:'history',scope:otherScope},type('history'));
+    assert.deepEqual(leaked,[]);
+    assert.deepEqual(db.prepare('SELECT actor_id FROM moderation_report_removals WHERE report_id IN (?,?) ORDER BY created_at').all(channelReport,dmReport).map(row=>row.actor_id),[moderatorId,adminId]);
+    assert.equal(db.prepare('SELECT count(*) AS total FROM messages WHERE id IN (?,?)').get(removeChannel.id,removeDm.id).total,0);
+    db.close();db=null;
+    await restart(adminId);
+    const {socket}=await open(reporter);
+    const preservedChannel = await sendAndWait(socket,{type:'history',scope:channelScope},type('history'));
+    assert.deepEqual(preservedChannel.messages.map(message=>message.id),[keepChannel.id]);
+    const preservedDm = await sendAndWait(socket,{type:'dm_history',username:'remove_author'},type('dm_history'));
+    assert.deepEqual(preservedDm.messages.map(message=>message.id),[keepDm.id]);
+    assert.equal((await request(admin)).json.reports.some(row=>row.reportId===otherReport),true);
+    const edited=await open(author);
+    const editedMessage=await sendChannel(edited.socket,channelScope,'Before edit fixture');
+    const editedReport=await file('channel',channelScope,editedMessage.id);
+    await sendAndWait(edited.socket,{type:'edit_message',scope:channelScope,messageId:editedMessage.id,text:'After edit fixture'},type('message_edited'));
+    assert.equal((await request(moderator)).json.reports.find(row=>row.reportId===editedReport).canRemove,false);
+    const stale=await resolve(moderator,editedReport);
+    assert.equal(status(stale),409);
+    assert.equal(stale.json.code,'message_changed');
+  } finally {
+    if(db)db.close();
     await Promise.allSettled(sockets.map(closeSocket));
     await stopServer(running.child);
   }
