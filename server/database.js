@@ -268,6 +268,21 @@ function appendChatMessage(state, scope, item) {
   });
 }
 
+function deleteChannelMessage(state, serverId, channelId, messageId) {
+  persistChatMutation(state, () => {
+    const stored = db.prepare('SELECT server_id, channel_id, conversation_id FROM messages WHERE id = ?').get(messageId);
+    // A legacy snapshot-only message can lack a projected row. An existing row
+    // belonging to a different scope must never be removed or silently split.
+    if (!stored) return;
+    if (stored.server_id !== serverId || stored.channel_id !== channelId || stored.conversation_id !== null) {
+      throw new Error('The stored message does not belong to this channel.');
+    }
+    const removed = run('DELETE FROM messages WHERE id = ? AND server_id = ? AND channel_id = ? AND conversation_id IS NULL',
+      messageId, serverId, channelId);
+    if (Number(removed.changes) !== 1) throw new Error('The message could not be deleted from its channel.');
+  });
+}
+
 function saveChatCursor(state) {
   persistChatMutation(state);
 }
@@ -895,4 +910,4 @@ function expireModerationEvidence(cutoff) {
   }
 }
 
-module.exports = { fileModerationReport, listPendingModerationReports, resolveModerationReport, expireModerationEvidence, loadState, writeState, appendChatMessage, saveChatCursor, createSession, findSession, deleteSession, deleteSessionsForUser, pruneSessions, createOAuthState, getOAuthState, consumeOAuthState, createNativeAuthHandoff, consumeNativeAuthHandoff, createActivityPairing, claimActivityPairing, findActivityConnector, hasActivityConnector, revokeActivityToken, revokeActivityConnector, findMeteredTurnCredential, saveMeteredTurnCredential };
+module.exports = { fileModerationReport, listPendingModerationReports, resolveModerationReport, expireModerationEvidence, loadState, writeState, appendChatMessage, deleteChannelMessage, saveChatCursor, createSession, findSession, deleteSession, deleteSessionsForUser, pruneSessions, createOAuthState, getOAuthState, consumeOAuthState, createNativeAuthHandoff, consumeNativeAuthHandoff, createActivityPairing, claimActivityPairing, findActivityConnector, hasActivityConnector, revokeActivityToken, revokeActivityConnector, findMeteredTurnCredential, saveMeteredTurnCredential };

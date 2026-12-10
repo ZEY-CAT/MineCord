@@ -1549,7 +1549,25 @@ if(m.type==='edit_message'){
  for(const member of new Set(recipients))toUser(member,updated);
  return;
 }
-if(m.type==='delete_message'){const scope=clean(m.scope,120),messageId=clean(m.messageId,80),access=channelForUser(username,scope,'text');if(!access)return send(ws,{type:'error',message:'Channel not found.'});if(!canServer(username,access.server,'manageMessages'))return send(ws,{type:'error',message:'You need the Manage Messages permission to delete messages.'});const messages=data.messages[scope]||[],index=messages.findIndex(message=>message.id===messageId);if(index<0)return send(ws,{type:'error',message:'Message not found.'});messages.splice(index,1);save();toServerMembers(access.server.id,{type:'message_deleted',scope,messageId});return}
+if(m.type==='delete_message'){
+ const scope=clean(m.scope,120),messageId=clean(m.messageId,80),access=channelForUser(username,scope,'text');
+ if(!access)return send(ws,{type:'error',message:'Channel not found.'});
+ if(!canServer(username,access.server,'manageMessages'))return send(ws,{type:'error',message:'You need the Manage Messages permission to delete messages.'});
+ const messages=data.messages[scope]||[],index=messages.findIndex(message=>message.id===messageId);
+ if(index<0)return send(ws,{type:'error',message:'Message not found.'});
+ const [removed]=messages.splice(index,1);
+ try{
+  withDbTiming('chat.delete',()=>database.deleteChannelMessage(data,access.server.id,access.channel.id,messageId));
+  databaseObservation={ok:true,time:Date.now()};
+ }catch{
+  messages.splice(index,0,removed);
+  databaseObservation={ok:false,time:Date.now()};
+  return send(ws,{type:'error',message:'The message could not be deleted. Try again.'});
+ }
+ messageCache.clear();
+ toServerMembers(access.server.id,{type:'message_deleted',scope,messageId});
+ return;
+}
 if(m.type==='history'){const scope=clean(m.scope,120);if(!channelForUser(username,scope))return send(ws,{type:'error',message:'You do not have access to that channel.'});return send(ws,{type:'history',scope,messages:decorateMessages(data.messages[scope]||[])})}
 if(m.type==='message'){
  const scope=clean(m.scope,120),text=clean(m.text,2000);

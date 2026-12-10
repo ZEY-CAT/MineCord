@@ -1712,6 +1712,75 @@ test('scoped moderator removal commits once and never leaks private deletion eve
   }
 });
 
+test('legacy channel deletion is exact, atomic, and visible only after the commit', { timeout: 30000 }, async () => {
+  const port = await availablePort();
+  let running = await startServer(port);
+  const sockets = [];
+  const open = async cookie => {
+    const { socket } = await openSocket(running.origin, cookie);
+    sockets.push(socket);
+    return socket;
+  };
+  const closeAll = async () => Promise.allSettled(sockets.splice(0).map(closeSocket));
+  const type = name => event => event.type === name;
+  let db;
+  try {
+    const owner = await createAccount(running.origin, 'legacy_delete_owner');
+    const user = await createAccount(running.origin, 'legacy_delete_user');
+    const outsider = await createAccount(running.origin, 'legacy_delete_outsider');
+    const moderator = await open(owner), member = await open(user), other = await open(outsider);
+    const { server } = await sendAndWait(moderator, {type:'create_server',name:'Legacy deletion'}, type('server_created'));
+    const { server: otherServer } = await sendAndWait(other, {type:'create_server',name:'Outside scope'}, type('server_created'));
+    const scope=server.id+':general', otherScope=otherServer.id+':general';
+    const invite = await httpJson(running.origin, '/api/invite/create', {cookie:owner,method:'POST',body:{serverId:server.id}});
+    assert.equal(invite.response.status,200);
+    assert.equal((await httpJson(running.origin,'/api/invite/accept',{cookie:user,method:'POST',body:{code:invite.json.code}})).response.status,200);
+    const message = async (socket, scope, text) => (await sendAndWait(socket, {type:'message',scope,text},
+      event=>event.type==='message'&&event.item.text===text)).item;
+    const target=await message(member,scope,'Selected deletion');
+    const sibling=await message(member,scope,'Keep neighboring message');
+    const untouched=await message(other,otherScope,'Keep other server');
+    const action={type:'delete_message',scope,messageId:target.id};
+    const noPermission=await sendAndWait(member,action,type('error'));
+    assert.match(noPermission.message,/Manage Messages/);
+    assert.equal((await sendAndWait(other, action,type('error'))).message,'Channel not found.');
+    assert.equal((await sendAndWait(other,{...action,scope:otherScope},type('error'))).message,'Message not found.');
+
+    const { DatabaseSync }=require('node:sqlite');
+    db=new DatabaseSync(databaseFile);
+    db.exec("CREATE TRIGGER legacy_channel_delete_fail BEFORE DELETE ON messages BEGIN SELECT RAISE(ABORT, 'test rollback'); END;");
+    const deletedEvents=[];
+    member.on('message',raw=>{const event=JSON.parse(String(raw));if(event.type==='message_deleted')deletedEvents.push(event)});
+    const failed=await sendAndWait(moderator,action,type('error'));
+    assert.match(failed.message,/could not be deleted/);
+    const afterFailure=await sendAndWait(member,{type:'history',scope},type('history'));
+    assert.deepEqual(afterFailure.messages.map(row=>row.id),[target.id,sibling.id]);
+    assert.deepEqual(deletedEvents,[]);
+    db.exec('DROP TRIGGER legacy_channel_delete_fail;');
+    // A DELETE on any sibling would indicate a full projection rewrite.
+    db.exec(`CREATE TRIGGER legacy_channel_delete_no_rewrite BEFORE DELETE ON messages
+      WHEN OLD.id <> '${target.id}' BEGIN SELECT RAISE(ABORT, 'unexpected full write'); END;`);
+    const observed=waitFor(member,type('message_deleted'));
+    moderator.send(JSON.stringify(action));
+    assert.deepEqual(await observed,{type:'message_deleted',scope,messageId:target.id});
+    assert.equal(db.prepare('SELECT 1 FROM messages WHERE id=?').get(target.id),undefined);
+    assert.ok(db.prepare('SELECT 1 FROM messages WHERE id=?').get(sibling.id));
+    assert.ok(db.prepare('SELECT 1 FROM messages WHERE id=?').get(untouched.id));
+    db.exec('DROP TRIGGER legacy_channel_delete_no_rewrite;');
+    db.close();db=null;
+    await closeAll();
+    await stopServer(running.child);
+    running=await startServer(port);
+    const reconnected=await open(user);
+    const loaded=await sendAndWait(reconnected,{type:'history',scope},type('history'));
+    assert.deepEqual(loaded.messages.map(row=>row.id),[sibling.id]);
+  } finally {
+    if(db){db.exec('DROP TRIGGER IF EXISTS legacy_channel_delete_fail; DROP TRIGGER IF EXISTS legacy_channel_delete_no_rewrite;');db.close();}
+    await closeAll();
+    await stopServer(running.child);
+  }
+});
+
 test('HTTP invitations: create, preview, accept, list, revoke, and authorization', { timeout: 60000 }, async () => {
   const port = await availablePort();
   const running = await startServer(port);
