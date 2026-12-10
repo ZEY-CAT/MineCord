@@ -4407,6 +4407,30 @@ function closeDrawer(side) {
 <script src="/official-server.js"></script>
 <script src="/quests.js" defer></script>
 <script src="/message-editing.js"></script>
+<dialog id="messageReportDialog" class="card" aria-labelledby="messageReportTitle">
+  <form id="messageReportForm">
+    <h2 id="messageReportTitle">Report message</h2>
+    <p>Only this message, the reason you choose, and any details you enter will be sent for moderator review. Don’t include passwords or private information.</p>
+    <label for="messageReportReason">Reason</label>
+    <select id="messageReportReason" required>
+      <option value="">Choose a reason</option>
+      <option value="harassment">Harassment or bullying</option>
+      <option value="hate">Hateful content</option>
+      <option value="spam">Spam or scam</option>
+      <option value="privacy">Private information</option>
+      <option value="threat">Threats or harm</option>
+      <option value="other">Other</option>
+    </select>
+    <label for="messageReportDescription">Details (optional, up to 500 characters)</label>
+    <textarea id="messageReportDescription" maxlength="500" rows="3"></textarea>
+    <p id="messageReportStatus" class="muted" role="status" aria-live="polite"></p>
+    <div class="row">
+      <button id="messageReportSubmit" type="submit" class="primary">Send report</button>
+      <button id="messageReportCancel" type="button">Cancel</button>
+    </div>
+  </form>
+</dialog>
+<script src="/message-reporting.js"></script>
 <script src="/app-workspace.js" defer></script>
 <script src="/feature-roadmap.js" defer></script>
 <script src="/registered-games.js" defer></script>
