@@ -44,17 +44,21 @@
       if (!row || typeof row.reportId !== 'string' || !/^[0-9a-f-]{36}$/i.test(row.reportId)) continue;
       const article = document.createElement('article');
       const heading = document.createElement('h2');
-      heading.textContent = categories.get(row.reason) || 'Message report';
+      heading.textContent = categories.get(row.reason) || 'Safety report';
       article.append(heading);
       const kindLabels = { dm: 'Direct message', channel: 'Channel message',
-        group: 'Group message', user: 'User profile' };
+        group: 'Group message', user: 'User profile', server: 'Server' };
       paragraph(article, kindLabels[row.kind] || 'Report');
-      if (typeof row.subjectId === 'string') paragraph(article, 'Reported account: ' + row.subjectId);
-      if (typeof row.messageText === 'string') paragraph(article, 'Reported message: ' + row.messageText);
+      if (row.kind === 'server') {
+        if (typeof row.serverId === 'string') paragraph(article, 'Reported server: ' + row.serverId);
+      } else {
+        if (typeof row.subjectId === 'string') paragraph(article, 'Reported account: ' + row.subjectId);
+        if (typeof row.messageText === 'string') paragraph(article, 'Reported message: ' + row.messageText);
+      }
       if (typeof row.description === 'string') paragraph(article, 'Optional details: ' + row.description);
       action(article, 'Mark reviewed', () => void resolve(row.reportId, 'reviewed'));
       action(article, 'Dismiss report', () => void resolve(row.reportId, 'dismissed'));
-      if (row.kind !== 'user' && row.canRemove === true) {
+      if (['dm', 'channel', 'group'].includes(row.kind) && row.canRemove === true) {
         action(article, 'Remove message', () => {
           if (busy || removal.open) return;
           pendingRemoval = row.reportId;

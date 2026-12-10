@@ -5,6 +5,7 @@
   const form = $('messageReportForm');
   const title = $('messageReportTitle');
   const privacy = $('messageReportPrivacy');
+  const identity = $('messageReportIdentity');
   const reason = $('messageReportReason');
   const description = $('messageReportDescription');
   const status = $('messageReportStatus');
@@ -18,7 +19,8 @@
 
   function available(kind) {
     const capability = kind === 'user' ? 'userReporting' :
-      kind === 'group' ? 'groupMessageReporting' : 'messageReporting';
+      kind === 'group' ? 'groupMessageReporting' :
+        kind === 'server' ? 'serverReporting' : 'messageReporting';
     return supportedSocket !== null && supportedSocket === ws &&
       ws.readyState === WebSocket.OPEN && supportedAccount !== null &&
       supportedAccount === me?.id && capabilities[capability] === true;
@@ -51,17 +53,27 @@
     submit.hidden = false;
     $('messageReportCancel').textContent = 'Cancel';
     form.reset();
+    identity.hidden = true;
+    identity.textContent = '';
     status.textContent = '';
   }
 
-  function openReport(target, source) {
+  function openReport(target, source, serverName) {
     if (!available(target.kind) || dialog.open) return;
     clearSelection();
     selection = { target, source, socket: ws, account: me.id };
-    title.textContent = target.kind === 'user' ? 'Report user' : 'Report message';
-    privacy.textContent = target.kind === 'user'
-      ? 'Only this account, the reason you choose, and any details you enter will be sent for moderator review. Don’t include passwords, private information, or private conversations.'
-      : 'Only this message, the reason you choose, and any details you enter will be sent for moderator review. Don’t include passwords or private information.';
+    if (target.kind === 'server') {
+      title.textContent = 'Report server';
+      identity.textContent = 'Server: ' + serverName;
+      identity.hidden = false;
+      privacy.textContent = 'Only the server, the reason you choose, and any details you enter will be sent for moderator review. No channel history is attached. Don’t include passwords, private information, or private conversations.';
+    } else if (target.kind === 'user') {
+      title.textContent = 'Report user';
+      privacy.textContent = 'Only this account, the reason you choose, and any details you enter will be sent for moderator review. Don’t include passwords, private information, or private conversations.';
+    } else {
+      title.textContent = 'Report message';
+      privacy.textContent = 'Only this message, the reason you choose, and any details you enter will be sent for moderator review. Don’t include passwords or private information.';
+    }
     dialog.showModal();
     reason.focus();
   }
@@ -77,6 +89,45 @@
     return () => openReport(target, source);
   };
 
+  function availableServer(serverId) {
+    return available('server') && typeof serverId === 'string' && serverId &&
+      currentServer?.id === serverId && servers.some(server => server.id === serverId);
+  }
+
+  function updateServerReportControl() {
+    $('serverSettingsReport')?.remove();
+    const card = $('serverSettingsCard');
+    const serverId = card?.dataset.reportServerId;
+    if (!availableServer(serverId)) return;
+    const socket = ws;
+    const account = me.id;
+    const report = document.createElement('button');
+    report.type = 'button';
+    report.className = 'secondary';
+    report.id = 'serverSettingsReport';
+    report.textContent = 'Report server';
+    report.addEventListener('click', () => {
+      if (!report.isConnected || ws !== socket || me?.id !== account || !availableServer(serverId)) return;
+      openReport({ kind: 'server', scope: serverId }, report, currentServer.name || 'MineCord server');
+    });
+    card.querySelector('p')?.after(report);
+  }
+
+  const baseRenderServerSettings = renderServerSettings;
+  renderServerSettings = function () {
+    const result = baseRenderServerSettings();
+    const card = $('serverSettingsCard');
+    if (card) card.dataset.reportServerId = currentServer?.id || '';
+    updateServerReportControl();
+    return result;
+  };
+
+  const baseSetChatTransportState = setChatTransportState;
+  setChatTransportState = function (state) {
+    if (state !== 'connected') $('serverSettingsReport')?.remove();
+    return baseSetChatTransportState(state);
+  };
+
   $('messageReportCancel').addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => {
     // A close event can be queued; don't clear a newly opened dialog.
@@ -90,7 +141,8 @@
     event.preventDefault();
     const active = selection;
     if (!active || request || !dialog.open || submit.hidden) return;
-    if (!available(active.target.kind) || active.socket !== ws || active.account !== me?.id) {
+    if (!available(active.target.kind) || active.socket !== ws || active.account !== me?.id ||
+        (active.target.kind === 'server' && !availableServer(active.target.scope))) {
       status.textContent = 'The connection changed. Reopen the item before reporting it.';
       return;
     }
@@ -122,7 +174,7 @@
           : response.status === 401 || response.status === 403
             ? 'The report was not accepted. Sign in again or check your access.'
             : response.status === 404
-              ? 'This ' + (active.target.kind === 'user' ? 'profile' : 'message') + ' is not available for reporting.'
+              ? 'This ' + (active.target.kind === 'user' ? 'profile' : active.target.kind === 'server' ? 'server' : 'message') + ' is not available for reporting.'
               : 'The report was not accepted. Try again.';
         return;
       }
@@ -158,10 +210,13 @@
       capabilities = {
         messageReporting: message.messageReporting === true,
         groupMessageReporting: message.groupMessageReporting === true,
-        userReporting: message.userReporting === true
+        userReporting: message.userReporting === true,
+        serverReporting: message.serverReporting === true
       };
     }
-    return baseHandle(message);
+    const result = baseHandle(message);
+    if (message.type === 'ready') updateServerReportControl();
+    return result;
   };
 
   const baseCreateMessageRow = createMessageRow;

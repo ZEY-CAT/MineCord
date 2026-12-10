@@ -22,7 +22,7 @@ async function until(check, description) {
   assert.fail(description);
 }
 
-test('web /app reports one visible incoming message only after server capability and confirmation', {
+test('web reports and moderator controls respect capability, consent, and exact target', {
   skip: !executable && 'Set MINECORD_TEST_CHROMIUM to Chrome/Chromium.',
   timeout: 35000
 }, async t => {
@@ -31,6 +31,7 @@ test('web /app reports one visible incoming message only after server capability
   let pendingReview = true;
   let stale = true;
   const reportId = '64c178a9-a024-4c9d-a7a9-7e2cbc03047e';
+  const serverReportId = '64c178a9-a024-4c9d-a7a9-7e2cbc03047f';
   const unsafeText = '<img src=x onerror=window.__bad=1>';
   const reviewRequests = [];
   const site = http.createServer(async (req, res) => {
@@ -46,7 +47,11 @@ test('web /app reports one visible incoming message only after server capability
     if (pathname === '/api/moderation/reports' && req.method === 'GET') {
       const reports = pendingReview ? [
         { reportId, kind: 'group', subjectId: 'person-1', reason: 'spam', messageText: unsafeText, description: null, canRemove: true }
-      ] : [];
+      ] : [{
+        reportId: serverReportId, kind: 'server', serverId: 'server-second',
+        reason: 'threat', subjectId: 'unused-account', messageText: 'unused message',
+        canRemove: true
+      }];
       return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ reports }));
     }
     if (pathname === '/api/moderation/reports/' + reportId + '/resolve' && req.method === 'POST') {
@@ -219,6 +224,48 @@ test('web /app reports one visible incoming message only after server capability
     return [otherStayed, groupRemoved, !document.querySelector('[data-message-id="dm-delete"]'), !dmLastMessages[currentDM]];
   })()`);
   assert.deepEqual(deletion, [true, true, true, true]);
+  const gate = await js(`(() => {
+    const viewer = me;
+    const first = { id:'server-first', name:'First Realm', owner:'owner', channels:[], members:[viewer.username] };
+    const second = { id:'server-second', name:'Second <img src=x>', owner:'owner', channels:[], members:[viewer.username] };
+    handle({type:'ready',me:viewer,servers:[first,second],online:[],friends:[],messageReporting:true});
+    selectServer(first.id);
+    openServerSettings();
+    const hiddenOnLegacy = !$('serverSettingsReport');
+    show('serverSettingsModal',false);
+    handle({type:'ready',me:viewer,servers:[first,second],online:[],friends:[],serverReporting:true});
+    selectServer(first.id);
+    openServerSettings();
+    const stale = $('serverSettingsReport');
+    selectServer(second.id);
+    openServerSettings();
+    stale.click();
+    const ignoresOldButton = !$('messageReportDialog').open;
+    $('serverSettingsReport').click();
+    return [hiddenOnLegacy, ignoresOldButton, $('messageReportTitle').textContent,
+      $('messageReportIdentity').textContent, $('messageReportIdentity').querySelector('img') === null,
+      $('messageReportPrivacy').textContent.includes('No channel history is attached')];
+  })()`);
+  assert.deepEqual(gate, [true, true, 'Report server', 'Server: Second <img src=x>', true, true]);
+  await js(`(() => {
+    $('messageReportCancel').click();
+    $('serverSettingsReport').click();
+    $('messageReportReason').value = 'threat';
+    $('messageReportDescription').value = ' Server concern ';
+    $('messageReportSubmit').click();
+  })()`);
+  await until(() => js("$('messageReportStatus').textContent.includes('Report received')"), 'No server receipt');
+  assert.deepEqual(reports[5], { kind:'server', scope:'server-second', reason:'threat', description:'Server concern' });
+  await js(`(() => {
+    $('messageReportCancel').click();
+    $('serverSettingsReport').click();
+    $('messageReportReason').value = 'spam';
+    selectServer('server-first');
+    $('messageReportSubmit').click();
+    setChatTransportState('reconnecting');
+  })()`);
+  assert.equal(reports.length, 6);
+  assert.equal(await js("!$('serverSettingsReport') && $('messageReportStatus').textContent.includes('Reopen')"), true);
   await cdp('Page.navigate', { url: base + '/moderation' });
   await until(() => js("document.getElementById('review-status')?.textContent.includes('pending reports shown')"), 'Moderator queue did not render');
   assert.equal(await js("document.querySelector('article').textContent.includes('<img src=x')"), true);
@@ -239,5 +286,11 @@ test('web /app reports one visible incoming message only after server capability
   await js("document.querySelector('#confirm-removal button[value=remove]').click()");
   await until(() => js("document.getElementById('review-status').textContent.includes('Message removed')"), 'Removal receipt not rendered');
   assert.deepEqual(reviewRequests, [{ decision: 'removed' }, { decision: 'removed' }]);
-  assert.equal(await js("document.querySelector('article') === null"), true);
+  assert.deepEqual(await js(`(() => {
+    const article = document.querySelector('article');
+    return [article.textContent.includes('Reported server: server-second'),
+      article.textContent.includes('unused account') || article.textContent.includes('unused-account') ||
+      article.textContent.includes('unused message'),
+      [...article.querySelectorAll('button')].map(button => button.textContent)];
+  })()`), [true, false, ['Mark reviewed', 'Dismiss report']]);
 });
