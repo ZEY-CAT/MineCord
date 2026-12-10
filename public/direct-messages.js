@@ -21,6 +21,15 @@
       <button type="submit" id="mcDmBlockSubmit" disabled>Block DMs</button>
     </form>
     <ul id="mcDmBlockList" aria-label="Blocked direct messages"></ul>
+    <div id="mcMuteControls" hidden>
+      <h4>Muted people</h4>
+      <p class="muted">Stop direct and group message alerts from someone. Their messages still arrive and appear as unread. This doesn’t mute calls or server channels.</p>
+      <form id="mcMuteForm" class="row" style="flex-wrap:wrap">
+        <input id="mcMuteUsername" type="text" autocomplete="off" required maxlength="32" aria-label="MineCord username to mute" placeholder="MineCord username">
+        <button type="submit" id="mcMuteSubmit" disabled>Mute message alerts</button>
+      </form>
+      <ul id="mcMuteList" aria-label="Muted people"></ul>
+    </div>
     <p id="mcDmPrivacyStatus" role="status"></p>`;
   panel.append(section);
 
@@ -30,8 +39,13 @@
   const blockUsername = section.querySelector('#mcDmBlockUsername');
   const blockSubmit = section.querySelector('#mcDmBlockSubmit');
   const blockList = section.querySelector('#mcDmBlockList');
+  const muteControls = section.querySelector('#mcMuteControls');
+  const muteForm = section.querySelector('#mcMuteForm');
+  const muteUsername = section.querySelector('#mcMuteUsername');
+  const muteSubmit = section.querySelector('#mcMuteSubmit');
+  const muteList = section.querySelector('#mcMuteList');
   const status = section.querySelector('#mcDmPrivacyStatus');
-  let requestVersion = 0, account = null, busy = false;
+  let requestVersion = 0, account = null, busy = false, loading = false, pendingRefresh = false;
 
   async function request(action, body) {
     const options = { cache: 'no-store', signal: AbortSignal.timeout(8000) };
@@ -46,47 +60,84 @@
     return value;
   }
 
-  function renderBlocks(blockedUsers) {
-    const rows = blockedUsers.map(username => {
+  function renderUsers(values, list, action, onRemove) {
+    list.replaceChildren(...(Array.isArray(values) ? values.filter(value => typeof value === 'string') : []).map(username => {
       const row = document.createElement('li');
       row.className = 'row';
       const name = document.createElement('span');
       name.textContent = username;
-      const unblock = document.createElement('button');
-      unblock.type = 'button';
-      unblock.textContent = 'Unblock DMs';
-      unblock.setAttribute('aria-label', 'Unblock DMs with ' + username);
-      unblock.addEventListener('click', () => void setBlock(username, false));
-      row.append(name, unblock);
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = action;
+      button.setAttribute('aria-label', action + ' for ' + username);
+      button.addEventListener('click', () => void onRemove(username, false));
+      row.append(name, button);
       return row;
-    });
-    blockList.replaceChildren(...rows);
+    }));
+  }
+
+  function applyPrivacy(data, changedAction = 'privacy') {
+    if (!data || typeof data !== 'object') return;
+    if (typeof data.allowSharedServerDMs === 'boolean') checkbox.checked = !data.allowSharedServerDMs;
+    if (typeof data.disableIncomingFriendRequests === 'boolean') disableFriends.checked = data.disableIncomingFriendRequests;
+    if (Array.isArray(data.blockedUsers) || changedAction === 'privacy') {
+      renderUsers(data.blockedUsers, blockList, 'Unblock DMs', setBlock);
+    }
+    if (Array.isArray(data.mutedUsers) || changedAction === 'privacy') {
+      muteControls.hidden = !Array.isArray(data.mutedUsers);
+      renderUsers(data.mutedUsers, muteList, 'Unmute message alerts', setMute);
+    }
   }
 
   function setBusy(value) {
-    busy = checkbox.disabled = disableFriends.disabled = blockSubmit.disabled = value;
+    busy = checkbox.disabled = disableFriends.disabled = blockSubmit.disabled = muteSubmit.disabled = value;
+    for (const button of [...blockList.querySelectorAll('button'), ...muteList.querySelectorAll('button')]) {
+      button.disabled = value;
+    }
   }
 
-  async function loadPrivacy() {
-    if (!me?.id) return;
-    const version = ++requestVersion;
-    account = me.id;
+  function switchAccount(id) {
+    if (account === id) return;
+    account = id;
+    requestVersion++;
+    pendingRefresh = false;
+    loading = false;
+    checkbox.checked = disableFriends.checked = false;
+    blockUsername.value = muteUsername.value = '';
+    applyPrivacy({});
     setBusy(true);
-    checkbox.checked = false;
-    disableFriends.checked = false;
-    blockUsername.value = '';
-    renderBlocks([]);
-    status.textContent = 'Loading messaging settings…';
+  }
+
+  function finish(version, keepDisabled = false) {
+    if (version !== requestVersion || me?.id !== account) return;
+    loading = false;
+    setBusy(keepDisabled);
+    if (pendingRefresh && wasOpen) {
+      pendingRefresh = false;
+      void loadPrivacy({ quiet: true });
+    }
+  }
+
+  async function loadPrivacy({ quiet = false } = {}) {
+    if (!me?.id) return;
+    switchAccount(me.id);
+    const version = ++requestVersion;
+    loading = true;
+    setBusy(true);
+    if (!quiet) status.textContent = 'Loading messaging settings…';
+    let succeeded = false;
     try {
       const data = await request('privacy');
       if (version !== requestVersion || me?.id !== account) return;
-      checkbox.checked = data.allowSharedServerDMs !== true;
-      disableFriends.checked = data.disableIncomingFriendRequests === true;
-      renderBlocks(data.blockedUsers || []);
-      status.textContent = '';
-      setBusy(false);
+      applyPrivacy(data);
+      if (!quiet) status.textContent = '';
+      succeeded = true;
     } catch (error) {
-      if (version === requestVersion && me?.id === account) status.textContent = 'Could not load messaging settings. Reopen Settings to retry.';
+      if (version === requestVersion && me?.id === account) {
+        status.textContent = 'Could not load messaging settings. Reopen Settings to retry.';
+      }
+    } finally {
+      finish(version, !succeeded && !quiet);
     }
   }
 
@@ -95,11 +146,12 @@
       if (busy || me?.id !== account) return;
       const version = requestVersion;
       const requested = input.checked;
+      loading = true;
       setBusy(true);
       try {
         const data = await request('privacy', { [field]: invert ? !requested : requested });
         if (version !== requestVersion || me?.id !== account) return;
-        input.checked = invert ? data[field] !== true : data[field] === true;
+        applyPrivacy(data, 'preferences');
         status.textContent = 'Messaging preference saved.';
       } catch (error) {
         if (version === requestVersion && me?.id === account) {
@@ -107,29 +159,39 @@
           status.textContent = error.message;
         }
       } finally {
-        if (version === requestVersion && me?.id === account) setBusy(false);
+        finish(version);
       }
     });
   }
   bindPreference(checkbox, 'allowSharedServerDMs', true);
   bindPreference(disableFriends, 'disableIncomingFriendRequests');
 
-  async function setBlock(username, blocked) {
+  async function changeUser(action, username, active, input) {
     if (busy || !username || me?.id !== account) return;
     const version = requestVersion;
+    loading = true;
     setBusy(true);
+    const field = action === 'block' ? 'blocked' : 'muted';
     try {
-      const data = await request('block', { username, blocked });
+      const data = await request(action, { username, [field]: active });
       if (version !== requestVersion || me?.id !== account) return;
-      renderBlocks(data.blockedUsers || []);
-      if (blocked) blockUsername.value = '';
-      status.textContent = blocked ? 'Direct messages blocked.' : 'Direct messages unblocked.';
+      applyPrivacy(data, action);
+      if (active) input.value = '';
+      status.textContent = action === 'block'
+        ? (active ? 'Direct messages blocked.' : 'Direct messages unblocked.')
+        : (active ? 'Message alerts muted.' : 'Message alerts unmuted.');
     } catch (error) {
       if (version === requestVersion && me?.id === account) status.textContent = error.message;
     } finally {
-      if (version === requestVersion && me?.id === account) setBusy(false);
+      finish(version);
     }
   }
+  const setBlock = (username, blocked) => changeUser('block', username, blocked, blockUsername);
+  const setMute = (username, muted) => changeUser('mute', username, muted, muteUsername);
+  muteForm.addEventListener('submit', event => {
+    event.preventDefault();
+    void setMute(muteUsername.value.trim(), true);
+  });
   blockForm.addEventListener('submit', event => {
     event.preventDefault();
     void setBlock(blockUsername.value.trim(), true);
@@ -146,7 +208,21 @@
   const previousHandle = window.handle;
   window.handle = function (event) {
     const result = previousHandle.call(this, event);
-    if (event?.type === 'ready' && wasOpen && me?.id && me.id !== account) void loadPrivacy();
+    if (event?.type === 'ready' || event?.type === 'messaging_privacy_updated') {
+      const differentAccount = account !== me?.id;
+      if (me?.id) switchAccount(me.id);
+      if (wasOpen && me?.id) {
+        if (loading && !differentAccount) {
+          pendingRefresh = true; // Let an in-flight mutation finish, then reconcile.
+        } else if (event.messagingPrivacy && typeof event.messagingPrivacy === 'object') {
+          applyPrivacy(event.messagingPrivacy);
+          setBusy(false);
+          status.textContent = '';
+        } else if (event.type === 'ready' && differentAccount) {
+          void loadPrivacy();
+        }
+      }
+    }
     return result;
   };
 

@@ -149,12 +149,21 @@ test('mobile browsers show private notifications through the active service work
   assert.equal(notifications[0].options.body, 'You have a new message in MineCord.');
   assert.equal(notifications[0].options.silent, true);
 
+  window.handle({ type:'dm', suppressNotification:true, message:{from:'Bob',text:'MUTED'} });
+  window.handle({ type:'group_dm_message', suppressNotification:true, message:{from:'Bob',text:'MUTED IN GROUP'} });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(notifications.length, 1, 'recipient mute suppresses direct and group alerts');
+
   identity.manualPresence = 'dnd';
   window.handle({ type: 'incoming_call' });
   identity.manualPresence = 'online';
   window.handle({ type: 'message', item: { from: 'Alice', text: 'PRIVATE' } });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(notifications.length, 1, 'DND and messages sent by the account are silent');
+  window.handle({ type:'incoming_call' });
+  window.handle({ type:'message', item:{from:'Bob',text:'channel message'} });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(notifications.length, 3, 'calls and channel messages are unaffected by DM mute');
 });
 
 test('native desktop pet restores saved opt-in only after account readiness, and mobile does not offer an overlay', async () => {

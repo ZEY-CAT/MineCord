@@ -157,7 +157,8 @@
         }
         previousOnline = nextOnline;
       }
-      if (['message', 'dm', 'group_dm_message'].includes(message?.type)) {
+      if (['message', 'dm', 'group_dm_message'].includes(message?.type) &&
+          (message.type === 'message' || message.suppressNotification !== true)) {
         const author = message.item?.from || message.message?.sender || message.message?.from || message.from || message.sender;
         if (author !== me?.username) {
           if (message.type === 'message' && message.mentioned === true) {

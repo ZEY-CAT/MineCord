@@ -162,7 +162,7 @@ function canAccessDM(username,peer) {
  // Keep history for the two participants after blocking or changing privacy.
  return existingDirectMessages(username,peer).length>0 || canSendDirectMessage(username,peer);
 }
-const dmOpenAttempts=new Map(), newStrangerDMs=new Map();
+const dmOpenAttempts=new Map(), newStrangerDMs=new Map(), muteChangeAttempts=new Map();
 function directMessageRateLimited(attempts,userId,max){
  const now=Date.now();
  const row=attempts.get(userId);
@@ -173,7 +173,7 @@ function directMessageRateLimited(attempts,userId,max){
 }
 setInterval(()=>{
  const now=Date.now();
- for(const attempts of [dmOpenAttempts,newStrangerDMs]){
+ for(const attempts of [dmOpenAttempts,newStrangerDMs,muteChangeAttempts]){
    for(const [userId,row] of attempts)if(row.until<=now)attempts.delete(userId);
  }
 },60*1000).unref();
@@ -703,11 +703,30 @@ app.post('/api/auth/native/exchange',(q,r)=>{
   return r.json({user:pub(user)});
 });
 app.get('/api/auth/me',requireAuth,(q,r)=>r.json({user:pub(q.minecordUser)}));
+function privacyUsernames(ids) {
+ const allowed=new Set(Array.isArray(ids)?ids:[]);
+ return allowed.size?Object.values(data.users).filter(user=>allowed.has(user.id)).map(user=>user.username).sort():[];
+}
+function messagingPrivacyFor(actor) {
+ return {
+   allowSharedServerDMs:allowsNonFriendDMs(actor),
+   disableIncomingFriendRequests:actor.disableIncomingFriendRequests===true,
+   blockedUsers:privacyUsernames(actor.blockedDmUserIds),
+   ...(moderationEnabled&&eligibleDirectMessageAccount(actor)?{mutedUsers:privacyUsernames(actor.mutedMessageUserIds)}:{}),
+ };
+}
+function savedMessagingPrivacy(actor,res) {
+ const messagingPrivacy=messagingPrivacyFor(actor);
+ toUser(actor.username,{type:'messaging_privacy_updated',messagingPrivacy});
+ return res.set('Cache-Control','no-store').json(messagingPrivacy);
+}
+function recipientMessageAlertFlags(recipient,sender) {
+ if(!moderationEnabled||recipient===sender)return {};
+ const muted=data.users[recipient]?.mutedMessageUserIds,target=data.users[sender]?.id;
+ return target&&Array.isArray(muted)&&muted.includes(target)?{suppressNotification:true}:{};
+}
 app.get('/api/direct-messages/privacy',requireAuth,(req,res)=>{
- const actor=req.minecordUser;
- const blocked=new Set(Array.isArray(actor.blockedDmUserIds)?actor.blockedDmUserIds:[]);
- const blockedUsers=blocked.size?Object.values(data.users).filter(user=>blocked.has(user.id)).map(user=>user.username).sort():[];
- return res.set('Cache-Control','no-store').json({allowSharedServerDMs:allowsNonFriendDMs(actor),disableIncomingFriendRequests:actor.disableIncomingFriendRequests===true,blockedUsers});
+ return res.set('Cache-Control','no-store').json(messagingPrivacyFor(req.minecordUser));
 });
 app.post('/api/direct-messages/privacy',requireAuth,(req,res)=>{
  if(!originAllowed(req))return res.status(403).json({error:'Request origin is not allowed.'});
@@ -726,10 +745,7 @@ app.post('/api/direct-messages/privacy',requireAuth,(req,res)=>{
    }
    return res.status(503).json({error:'This setting could not be saved. Try again.'});
  }
- return res.set('Cache-Control','no-store').json({
-   allowSharedServerDMs:allowsNonFriendDMs(actor),
-   disableIncomingFriendRequests:actor.disableIncomingFriendRequests===true
- });
+ return savedMessagingPrivacy(actor,res);
 });
 app.post('/api/direct-messages/check',requireAuth,(req,res)=>{
  if(!originAllowed(req))return res.status(403).json({error:'Request origin is not allowed.'});
@@ -763,7 +779,39 @@ app.post('/api/direct-messages/block',requireAuth,(req,res)=>{
    if(previous===undefined)delete actor.blockedDmUserIds;else actor.blockedDmUserIds=previous;
    return res.status(503).json({error:'This setting could not be saved. Try again.'});
  }
- return res.set('Cache-Control','no-store').json({blockedUsers:Object.values(data.users).filter(user=>blocked.has(user.id)).map(user=>user.username).sort()});
+ return savedMessagingPrivacy(actor,res);
+});
+app.post('/api/direct-messages/mute',requireAuth,(req,res)=>{
+ if(!moderationEnabled)return res.status(404).json({error:'Message muting is not available.'});
+ if(!originAllowed(req))return res.status(403).json({error:'Request origin is not allowed.'});
+ const actor=req.minecordUser, username=actor.username;
+ if(!eligibleDirectMessageAccount(actor))return res.status(403).json({error:'Finish onboarding before changing your messaging settings.'});
+ if(typeof req.body?.muted!=='boolean')return res.status(400).json({error:'Choose whether to mute message notifications.'});
+ const peer=exactDirectMessageUsername(req.body?.username);
+ const target=peer&&Object.hasOwn(data.users,peer)?data.users[peer]:null;
+ const previous=actor.mutedMessageUserIds;
+ const muted=new Set(Array.isArray(previous)?previous:[]);
+ if(!target?.id||target.id===actor.id||
+    !(muted.has(target.id)||isAcceptedFriend(username,peer)||existingDirectMessages(username,peer).length||
+      groupDmsFor(username).some(group=>group.members.includes(peer)))){
+   return res.status(404).json({error:'Choose someone you know from a conversation or your friend list.'});
+ }
+ if(muted.has(target.id)===req.body.muted) {
+   return res.set('Cache-Control','no-store').json(messagingPrivacyFor(actor));
+ }
+ if(directMessageRateLimited(muteChangeAttempts,actor.id,120)){
+   return res.status(429).json({error:'Too many mute changes. Wait a few minutes and try again.'});
+ }
+ if(req.body.muted){
+   if(!muted.has(target.id)&&muted.size>=500)return res.status(409).json({error:'Unmute someone before adding another mute.'});
+   muted.add(target.id);
+ }else muted.delete(target.id);
+ actor.mutedMessageUserIds=[...muted];
+ try{save()}catch{
+   if(previous===undefined)delete actor.mutedMessageUserIds;else actor.mutedMessageUserIds=previous;
+   return res.status(503).json({error:'This setting could not be saved. Try again.'});
+ }
+ return savedMessagingPrivacy(actor,res);
 });
 
 app.post('/api/auth/logout',(q,r)=>{if(!originAllowed(q))return r.status(403).json({error:'Request origin is not allowed.'});const token=cookieToken(q);if(token){const user=authUser(q),session=crypto.createHash('sha256').update(token).digest('hex');database.deleteSession(session);if(user&&registeredActivity.set(user.username,session,null))broadcastActivity(user.username)}r.clearCookie('mc_session',{httpOnly:true,sameSite:'lax',secure:APP_URL.startsWith('https://'),path:'/'});r.json({ok:true})});
@@ -1038,7 +1086,7 @@ function decorateMessages(messages){return messages.map(message=>{
  const author=data.users[message.from];
  return {...message,role:author?.role||roles.ROLES.MEMBER,...(author?.isBot?{botName:author.displayName.replace(/ \(BOT\)$/,'')}: {})};
 })}
-function sendReady(ws,username){const pending=pendingFriendRequestsFor(username),dmPeers=dmPeersFor(username),friends=acceptedFriendsFor(username);send(ws,{type:'ready',maxCallParticipants:MAX_CALL_PARTICIPANTS,communities:{official:officialServer.availability(data.users[username]),nitro:nitroServer.availability(data.users[username])},...(moderationEnabled&&eligibleDirectMessageAccount(data.users[username])?{messageReporting:true,groupMessageReporting:true,userReporting:true}:{}),...(moderationEnabled&&moderationReviewAccess(data.users[username])?{messageReview:true}:{}),callLeaveSupported:true,me:pub(data.users[username]),servers:data.servers.filter(server=>serverHasMember(server,username)).map(serverForMemberView),online:onlineFor(username),members:visibleProfilesFor(username),friends,activities:Object.fromEntries([username,...friends].map(name=>[name,activityPresenceFor(name,username)]).filter(([,activity])=>activity)),pendingInvites:Object.entries(data.invites).filter(([,inv])=>inviteIsUsable(inv)&&inv.target===username).map(([code,inv])=>{const s=data.servers.find(x=>x.id===inv.serverId);return{code,serverId:inv.serverId,serverName:s?.name||'Server',from:inv.createdBy,expires:inv.expires}}),dmPeers,dmUnread:dmUnreadSummary(username),pendingFriendRequests:pending.incoming,sentFriendRequests:pending.outgoing,dmLastMessages:Object.fromEntries(dmPeers.map(peer=>{const messages=data.messages[`dm:${pair(username,peer)}`]||[];return[peer,messages[messages.length-1]||null]})),groupDms:groupDmsFor(username),groupUnread:groupUnreadSummary(username),groupLastMessages:groupLastMessages(username),serverMemberProfiles:serverMemberProfiles(username),onlineSnakeSync:true,onlineFlappySync:true,onlinePaintballSync:true,onlineTicTacToe:true})}
+function sendReady(ws,username){const pending=pendingFriendRequestsFor(username),dmPeers=dmPeersFor(username),friends=acceptedFriendsFor(username);send(ws,{type:'ready',maxCallParticipants:MAX_CALL_PARTICIPANTS,communities:{official:officialServer.availability(data.users[username]),nitro:nitroServer.availability(data.users[username])},...(moderationEnabled&&eligibleDirectMessageAccount(data.users[username])?{messageReporting:true,groupMessageReporting:true,userReporting:true}:{}),...(moderationEnabled&&moderationReviewAccess(data.users[username])?{messageReview:true}:{}),callLeaveSupported:true,me:pub(data.users[username]),servers:data.servers.filter(server=>serverHasMember(server,username)).map(serverForMemberView),online:onlineFor(username),members:visibleProfilesFor(username),friends,activities:Object.fromEntries([username,...friends].map(name=>[name,activityPresenceFor(name,username)]).filter(([,activity])=>activity)),pendingInvites:Object.entries(data.invites).filter(([,inv])=>inviteIsUsable(inv)&&inv.target===username).map(([code,inv])=>{const s=data.servers.find(x=>x.id===inv.serverId);return{code,serverId:inv.serverId,serverName:s?.name||'Server',from:inv.createdBy,expires:inv.expires}}),dmPeers,dmUnread:dmUnreadSummary(username),pendingFriendRequests:pending.incoming,sentFriendRequests:pending.outgoing,dmLastMessages:Object.fromEntries(dmPeers.map(peer=>{const messages=data.messages[`dm:${pair(username,peer)}`]||[];return[peer,messages[messages.length-1]||null]})),groupDms:groupDmsFor(username),groupUnread:groupUnreadSummary(username),groupLastMessages:groupLastMessages(username),serverMemberProfiles:serverMemberProfiles(username),messagingPrivacy:messagingPrivacyFor(data.users[username]),onlineSnakeSync:true,onlineFlappySync:true,onlinePaintballSync:true,onlineTicTacToe:true})}
 function broadcastActivity(username){for(const [client,viewer] of clients)if(canViewActivity(viewer,username))send(client,{type:'activity_update',username,activity:activityPresenceFor(username,viewer)})}
 function updateActivity(username,game,active,details={}){if(!data.gameActivities[username])data.gameActivities[username]={};if(!active){delete data.gameActivities[username][game];if(!Object.keys(data.gameActivities[username]).length)delete data.gameActivities[username]}else{const previous=data.gameActivities[username][game],now=Date.now();data.gameActivities[username][game]={startedAt:previous?.startedAt||now,lastSeenAt:now,source:game,playerName:details.playerName||null,serverName:details.serverName||null}}save();broadcastActivity(username)}
 const GAME_NAMES={java:'Minecraft Java',bedrock:'Minecraft Bedrock',eaglercraft:'Eaglercraft'};
@@ -1524,10 +1572,10 @@ if(m.type==='message'){
 }
 if(m.type==='dm_history'){const other=directMessagePeerFor(username,m.username);if(!knownDirectMessagePeer(username,other)&&directMessageRateLimited(dmOpenAttempts,me.id,30))return send(ws,{type:'error',message:'Too many new conversation checks. Wait a few minutes and try again.'});if(!other||!canAccessDM(username,other))return send(ws,{type:'error',message:'This direct conversation is not available.'});const s='dm:'+pair(username,other);return send(ws,{type:'dm_history',username:other,messages:decorateMessages(data.messages[s]||[])})}
 if(m.type==='dm_read'){const other=canonicalUsername(m.username);if(!other||!canAccessDM(username,other))return;const conversation='dm:'+pair(username,other),messages=data.messages[conversation]||[],cursor=messages[messages.length-1]?.id;if(!persistReadCursor(data.dmRead,username,conversation,cursor))return;toUser(username,{type:'dm_unread',username:other,count:0});return}
-if(m.type==='dm'){const to=directMessagePeerFor(username,m.to),text=clean(m.text,2000);if(!text)return sendChatResult(ws,m,'Enter a message.');if(!knownDirectMessagePeer(username,to)&&directMessageRateLimited(newStrangerDMs,me.id,12))return sendChatResult(ws,m,'Too many new direct messages. Wait a few minutes and try again.');if(!to||!canSendDirectMessage(username,to))return sendChatResult(ws,m,'This direct conversation is not available.');const s='dm:'+pair(username,to),item={id:id('dm'),from:username,to,text,at:Date.now(),role:me.role||roles.ROLES.MEMBER};if(!persistChatSend(ws,m,s,item))return;send(ws,{type:'dm',message:item});toUser(to,{type:'dm',message:item,unread:dmUnreadCount(to,username)});return}
+if(m.type==='dm'){const to=directMessagePeerFor(username,m.to),text=clean(m.text,2000);if(!text)return sendChatResult(ws,m,'Enter a message.');if(!knownDirectMessagePeer(username,to)&&directMessageRateLimited(newStrangerDMs,me.id,12))return sendChatResult(ws,m,'Too many new direct messages. Wait a few minutes and try again.');if(!to||!canSendDirectMessage(username,to))return sendChatResult(ws,m,'This direct conversation is not available.');const s='dm:'+pair(username,to),item={id:id('dm'),from:username,to,text,at:Date.now(),role:me.role||roles.ROLES.MEMBER};if(!persistChatSend(ws,m,s,item))return;send(ws,{type:'dm',message:item});toUser(to,{type:'dm',message:item,unread:dmUnreadCount(to,username),...recipientMessageAlertFlags(to,username)});return}
 if(m.type==='group_dm_create'){const requested=[...new Set((Array.isArray(m.members)?m.members:[]).map(value=>clean(value,32)).filter(Boolean))];const others=requested.filter(name=>name!==username&&data.users[name]&&isAcceptedFriend(username,name));if(others.length<2)return send(ws,{type:'error',message:'Choose at least two accepted friends for a group conversation.'});const members=[username,...others].slice(0,10),defaultName=others.map(name=>data.users[name]?.displayName||name).slice(0,3).join(', ')+(others.length>3?` +${others.length-3}`:'');const group={id:id('gdm'),name:clean(m.name,40)||defaultName,owner:username,members,createdAt:Date.now()};data.groupDms[group.id]=group;save();for(const member of members)toUser(member,{type:'group_dm_created',group});return}
 if(m.type==='group_dm_history'){const group=groupForUser(username,m.groupId);if(!group)return send(ws,{type:'error',message:'Group conversation not found.'});return send(ws,{type:'group_dm_history',group,messages:decorateMessages(data.messages['gdm:'+group.id]||[])})}
-if(m.type==='group_dm_message'){const group=groupForUser(username,m.groupId),text=clean(m.text,2000);if(!group)return sendChatResult(ws,m,'Group conversation not found.');if(!text)return sendChatResult(ws,m,'Enter a message.');const conversation='gdm:'+group.id,item={id:id('gdmmsg'),from:username,text,at:Date.now(),role:me.role||roles.ROLES.MEMBER};if(!persistChatSend(ws,m,conversation,item))return;for(const member of group.members)toUser(member,{type:'group_dm_message',groupId:group.id,group,message:item,unread:member===username?0:groupUnreadCount(member,group.id)});return}
+if(m.type==='group_dm_message'){const group=groupForUser(username,m.groupId),text=clean(m.text,2000);if(!group)return sendChatResult(ws,m,'Group conversation not found.');if(!text)return sendChatResult(ws,m,'Enter a message.');const conversation='gdm:'+group.id,item={id:id('gdmmsg'),from:username,text,at:Date.now(),role:me.role||roles.ROLES.MEMBER};if(!persistChatSend(ws,m,conversation,item))return;for(const member of group.members)toUser(member,{type:'group_dm_message',groupId:group.id,group,message:item,unread:member===username?0:groupUnreadCount(member,group.id),...recipientMessageAlertFlags(member,username)});return}
 if(m.type==='group_dm_read'){const group=groupForUser(username,m.groupId);if(!group)return;const conversation='gdm:'+group.id,messages=data.messages[conversation]||[],cursor=messages[messages.length-1]?.id;if(!persistReadCursor(data.groupRead,username,conversation,cursor))return;toUser(username,{type:'group_dm_unread',groupId:group.id,count:0});return}
 if(m.type==='group_dm_add'){const group=groupForUser(username,m.groupId);if(!group)return send(ws,{type:'error',message:'Group conversation not found.'});if(group.owner!==username)return send(ws,{type:'error',message:'Only the group owner can add members.'});const requested=[...new Set((Array.isArray(m.members)?m.members:[]).map(value=>clean(value,32)).filter(Boolean))];const added=requested.filter(name=>!group.members.includes(name)&&data.users[name]&&isAcceptedFriend(username,name));if(!added.length)return send(ws,{type:'error',message:'Choose at least one accepted friend who is not already in the group.'});if(group.members.length+added.length>10)return send(ws,{type:'error',message:'A group conversation can have at most 10 members.'});group.members.push(...added);save();for(const member of group.members)toUser(member,{type:'group_dm_updated',group,added});return}
 if(m.type==='group_dm_rename'){const group=groupForUser(username,m.groupId);if(!group)return send(ws,{type:'error',message:'Group conversation not found.'});if(group.owner!==username)return send(ws,{type:'error',message:'Only the group owner can rename this conversation.'});const name=clean(m.name,40);if(!name)return send(ws,{type:'error',message:'Group name cannot be empty.'});group.name=name;save();for(const member of group.members)toUser(member,{type:'group_dm_updated',group});return}

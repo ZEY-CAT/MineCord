@@ -3015,3 +3015,100 @@ test('owner can assign Tester, Beta Tester, and YouTuber labels without granting
     await stopServer(running.child);
   }
 });
+
+test('messaging privacy syncs only to the actor and direct/group mutes survive reconnect and restart', { timeout: 30000 }, async () => {
+  const port = await availablePort();
+  let running = await startServer(port, '', '', '', '', '', '', true);
+  const { origin } = running;
+  const sockets = [];
+  const A = 'MuteCaseAlice', B = 'MuteCaseBob', C = 'MuteCaseCarol', D = 'MuteCaseDan';
+  const req = (cookie, path, body) => httpJson(origin, '/api/direct-messages/' + path, {
+    cookie, ...(body ? {method:'POST',body} : {})
+  });
+  const open = async cookie => {
+    const result = await openSocket(origin, cookie);
+    sockets.push(result.socket);
+    return result;
+  };
+  const accept = async (source, target, sourceName, targetName) => {
+    await sendAndWait(source,{type:'friend_request',to:targetName},m=>m.type==='friend_status');
+    await sendAndWait(target,{type:'friend_accept',with:sourceName},m=>m.type==='friend_status');
+  };
+  try {
+    const ac=await createAccount(origin,A), bc=await createAccount(origin,B);
+    const cc=await createAccount(origin,C), dc=await createAccount(origin,D);
+    const {socket:a}=await open(ac), {socket:b,ready:initial}=await open(bc);
+    const {socket:b2}=await open(bc), {socket:c}=await open(cc), {socket:d}=await open(dc);
+    assert.deepEqual(initial.messagingPrivacy.mutedUsers,[]);
+    assert.equal(initial.me.mutedUsers,undefined);
+    assert.equal(initial.members[A]?.messagingPrivacy,undefined);
+    assert.equal((await req(null,'mute',{username:A,muted:true})).response.status,401);
+    assert.equal((await req(bc,'mute',{username:A,muted:'true'})).response.status,400);
+    assert.equal((await req(bc,'mute',{username:B,muted:true})).response.status,404);
+    assert.equal((await req(bc,'mute',{username:D,muted:true})).response.status,404);
+    const crossOrigin = await fetch(origin + '/api/direct-messages/mute', {
+      method:'POST',headers:{Cookie:bc,Origin:'https://example.com','Content-Type':'application/json'},
+      body:JSON.stringify({username:A,muted:true}),
+    });
+    assert.equal(crossOrigin.status,403);
+
+    await accept(a,b,A,B);
+    await accept(a,c,A,C);
+    const group=(await sendAndWait(a,{type:'group_dm_create',members:[B,C]},m=>m.type==='group_dm_created')).group;
+    const otherUpdates=[];
+    const observe = raw => {const msg=JSON.parse(raw); if(msg.type==='messaging_privacy_updated')otherUpdates.push(msg);};
+    d.on('message',observe); a.on('message',observe); c.on('message',observe);
+    const first=waitFor(b,m=>m.type==='messaging_privacy_updated');
+    const second=waitFor(b2,m=>m.type==='messaging_privacy_updated');
+    const muted=await req(bc,'mute',{username:A.toLowerCase(),muted:true});
+    assert.equal(muted.response.headers.get('cache-control'),'no-store');
+    assert.deepEqual(muted.json.mutedUsers,[A]);
+    assert.deepEqual((await first).messagingPrivacy,muted.json);
+    assert.deepEqual((await second).messagingPrivacy,muted.json);
+
+    const direct=waitFor(b,m=>m.type==='dm'&&m.message.text==='muted dm is delivered');
+    assert.equal((await sendAndWait(a,{type:'dm',to:B,text:'muted dm is delivered',clientMessageId:'7103'},m=>m.clientMessageId==='7103')).ok,true);
+    const directFrame=await direct;
+    assert.equal(directFrame.suppressNotification,true);
+    assert.equal(directFrame.unread,1);
+
+    const groupB=waitFor(b,m=>m.type==='group_dm_message'&&m.groupId===group.id);
+    const groupC=waitFor(c,m=>m.type==='group_dm_message'&&m.groupId===group.id);
+    assert.equal((await sendAndWait(a,{type:'group_dm_message',groupId:group.id,text:'muted group message arrives',clientMessageId:'7104'},m=>m.clientMessageId==='7104')).ok,true);
+    assert.equal((await groupB).suppressNotification,true);
+    assert.equal((await groupC).suppressNotification,undefined);
+
+    await closeSocket(b);
+    sockets.splice(sockets.indexOf(b),1);
+    const blockEvent=waitFor(b2,m=>m.type==='messaging_privacy_updated');
+    assert.deepEqual((await req(bc,'block',{username:A,blocked:true})).json.blockedUsers,[A]);
+    assert.deepEqual((await blockEvent).messagingPrivacy.blockedUsers,[A]);
+    const {ready:reconnected}=await open(bc);
+    assert.deepEqual(reconnected.messagingPrivacy,{allowSharedServerDMs:true,disableIncomingFriendRequests:false,blockedUsers:[A],mutedUsers:[A]});
+    const {ready:sender}=await open(ac);
+    assert.deepEqual(sender.messagingPrivacy.mutedUsers,[]);
+    assert.deepEqual(sender.messagingPrivacy.blockedUsers,[]);
+    assert.deepEqual(otherUpdates,[]);
+
+    await Promise.all(sockets.splice(0).map(closeSocket));
+    await stopServer(running.child);
+    running=await startServer(port,'','','','','','',true);
+    const {socket:newB,ready:restarted}=await open(bc);
+    assert.deepEqual(restarted.messagingPrivacy,reconnected.messagingPrivacy);
+    const receipt=waitFor(newB,m=>m.type==='messaging_privacy_updated');
+    assert.deepEqual((await req(bc,'mute',{username:A,muted:false})).json.mutedUsers,[]);
+    assert.deepEqual((await receipt).messagingPrivacy.mutedUsers,[]);
+    assert.deepEqual((await req(bc,'privacy')).json.blockedUsers,[A]);
+
+    await Promise.all(sockets.splice(0).map(closeSocket));
+    await stopServer(running.child);
+    running=await startServer(port);
+    const {ready:disabled}=await open(bc);
+    assert.equal(disabled.messagingPrivacy.mutedUsers,undefined);
+    assert.deepEqual(disabled.messagingPrivacy.blockedUsers,[A]);
+    assert.equal((await req(bc,'mute',{username:A,muted:true})).response.status,404);
+  } finally {
+    await Promise.all(sockets.splice(0).map(closeSocket));
+    await stopServer(running.child);
+  }
+});
