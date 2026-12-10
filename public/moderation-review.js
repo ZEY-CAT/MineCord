@@ -103,12 +103,16 @@
       status.textContent = count ? count + ' pending reports shown.' : 'No pending reports.';
     });
   }
-  removal.addEventListener('close', () => {
+  // Consume the selection synchronously. Native dialog close events are queued,
+  // and a previous cancel must never clear a newly opened confirmation.
+  removal.querySelector('form').addEventListener('submit', event => {
+    event.preventDefault();
     const reportId = pendingRemoval;
     pendingRemoval = null;
-    if (reportId && removal.returnValue === 'remove') void resolve(reportId, 'removed');
-    removal.returnValue = '';
+    removal.close();
+    if (reportId && event.submitter?.value === 'remove') void resolve(reportId, 'removed');
   });
+  removal.addEventListener('cancel', () => { pendingRemoval = null; });
   // Do not leave previous private evidence visible in a restored browser page.
   window.addEventListener('pagehide', () => {
     pendingRemoval = null;
