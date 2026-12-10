@@ -1473,6 +1473,14 @@ test('moderation reports only visible messages, limits abuse, and persists priva
     await restart(ownerId);
     assert.equal(status(await request(undefined)), 401);
     assert.equal(status(await request(receiver)), 403);
+    assert.equal((await fetch(running.origin + '/moderation')).status, 401);
+    assert.equal((await fetch(running.origin + '/moderation', { headers: { Cookie: receiver } })).status, 404);
+    const reviewPage = await fetch(running.origin + '/moderation', { headers: { Cookie: owner } });
+    assert.equal(reviewPage.status, 200);
+    assert.equal(reviewPage.headers.get('cache-control'), 'no-store');
+    assert.match(reviewPage.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+    assert.match(await reviewPage.text(), /moderation-review\.js/);
+
     assert.deepEqual((await request(receiver, undefined, '/api/moderation/status')).json, { enabled: true, canReview: false });
     assert.deepEqual((await request(owner, undefined, '/api/moderation/status')).json, { enabled: true, canReview: true });
     const receiverSession = await openSocket(running.origin, receiver);

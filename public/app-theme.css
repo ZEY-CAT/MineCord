@@ -267,16 +267,19 @@ button:disabled { cursor: not-allowed; }
   }
 }
 
-#onboardingModal {
+#onboardingModal, #messageReportDialog {
   color: var(--ink);
   width: min(440px, calc(100% - 24px));
   max-height: 85dvh;
   overflow: auto;
 }
-#onboardingModal::backdrop { background: #061009c9; }
-#onboardingModal h2 { margin-top: 0; }
+#onboardingModal::backdrop, #messageReportDialog::backdrop { background: #061009c9; }
+#onboardingModal h2, #messageReportDialog h2 { margin-top: 0; }
+#messageReportForm label { display: block; margin-top: 12px; }
+#messageReportForm :is(select, textarea) { display: block; width: 100%; }
+#messageReportForm .row { margin-top: 16px; flex-wrap: wrap; }
 #onboardingGuidelines { flex: none; accent-color: var(--green); }
-#onboardingStatus:empty { display: none; }
+#onboardingStatus:empty, #messageReportStatus:empty { display: none; }
 
 
 .chatWelcome, .recapPane, .main > .worldsPage {
@@ -345,7 +348,7 @@ button:disabled { cursor: not-allowed; }
 .sidebarScroll .nav { overflow: visible; }
 .sidebarScroll:focus-visible { outline: 2px solid #9fe4af; outline-offset: -2px; }
 
-.msgEdit {
+.msgEdit, .msgReport {
   margin-left: 4px;
   min-height: 26px;
   padding: 2px 8px;
@@ -353,7 +356,7 @@ button:disabled { cursor: not-allowed; }
 }
 .msgEdited { margin-left: 6px; color: var(--muted); font-size: 11px; }
 .minecordMessageText { white-space: pre-wrap; overflow-wrap: anywhere; }
-@media (pointer: coarse) { .msgEdit { min-height: 42px; } }
+@media (pointer: coarse) { .msgEdit, .msgReport { min-height: 42px; } }
 
 /* A phone is a single pane. Move navigation into drawers and keep the chat
    composer in flow so short viewports never place it over the message list. */

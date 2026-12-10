@@ -1,0 +1,181 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { test } = require('node:test');
+const staticDir = path.resolve(__dirname, '../public');
+const executable = process.env.MINECORD_TEST_CHROMIUM;
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function until(check, description) {
+  const end = Date.now() + 10000;
+  while (Date.now() < end) {
+    const result = await check();
+    if (result) return result;
+    await wait(50);
+  }
+  assert.fail(description);
+}
+
+test('web /app reports one visible incoming message only after server capability and confirmation', {
+  skip: !executable && 'Set MINECORD_TEST_CHROMIUM to Chrome/Chromium.',
+  timeout: 35000
+}, async t => {
+  const reports = [];
+  let rateLimited = true;
+  let pendingReview = true;
+  const reportId = '64c178a9-a024-4c9d-a7a9-7e2cbc03047e';
+  const unsafeText = '<img src=x onerror=window.__bad=1>';
+  const reviewRequests = [];
+  const site = http.createServer(async (req, res) => {
+    const pathname = new URL(req.url, 'http://127.0.0.1').pathname;
+    if (pathname === '/api/moderation/reports' && req.method === 'POST') {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      reports.push(JSON.parse(body));
+      const response = rateLimited ? [429, { error: 'Too many reports' }]
+        : [201, { reportId: 'test-report', status: 'pending' }];
+      return res.writeHead(response[0], { 'Content-Type': 'application/json' }).end(JSON.stringify(response[1]));
+    }
+    if (pathname === '/api/moderation/reports' && req.method === 'GET') {
+      const reports = pendingReview ? [
+        { reportId, kind: 'dm', subjectId: 'person-1', reason: 'spam', messageText: unsafeText, description: null }
+      ] : [];
+      return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ reports }));
+    }
+    if (pathname === '/api/moderation/reports/' + reportId + '/resolve' && req.method === 'POST') {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      reviewRequests.push(JSON.parse(raw));
+      pendingReview = false;
+      return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ reportId, status: 'reviewed' }));
+    }
+    if (pathname.startsWith('/api/')) return res.writeHead(401, { 'Content-Type': 'application/json' }).end('{}');
+    const filename = path.resolve(staticDir, pathname === '/app' ? 'index.html' : pathname === '/moderation' ? 'moderation-review.html' : pathname.slice(1));
+    if (!filename.startsWith(staticDir + path.sep) || !fs.existsSync(filename) || !fs.statSync(filename).isFile()) {
+      return res.writeHead(404).end();
+    }
+    const mime = { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css',
+      '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' }[path.extname(filename)];
+    res.writeHead(200, { 'Content-Type': mime || 'application/octet-stream', 'Cache-Control': 'no-store' });
+    fs.createReadStream(filename).pipe(res);
+  });
+  site.listen(0, '127.0.0.1');
+  await once(site, 'listening');
+  const base = 'http://127.0.0.1:' + site.address().port;
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'minecord-report-browser-'));
+  const browser = spawn(executable, ['--headless', '--no-sandbox', '--disable-gpu',
+    '--disable-dev-shm-usage', '--no-first-run', '--disable-background-networking',
+    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+    '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'],
+  { stdio: ['ignore', 'ignore', 'pipe'] });
+  let errors = '';
+  let socket;
+  browser.stderr.on('data', chunk => { errors += chunk; });
+  t.after(async () => {
+    socket?.close();
+    if (browser.exitCode == null) {
+      browser.kill();
+      await Promise.race([once(browser, 'exit'), wait(1500)]);
+    }
+    site.closeAllConnections();
+    await new Promise(resolve => site.close(resolve));
+    fs.rmSync(profile, { recursive: true, force: true });
+  });
+  await until(() => errors.includes('DevTools listening on ws://'), 'Chromium did not start');
+  const debuggerBase = errors.match(/DevTools listening on ws:\/\/([^/\s]+)/)[1];
+  const pages = await fetch('http://' + debuggerBase + '/json/list').then(response => response.json());
+  socket = new WebSocket(pages.find(page => page.type === 'page').webSocketDebuggerUrl);
+  await once(socket, 'open');
+  let sequence = 0;
+  const pending = new Map();
+  socket.addEventListener('message', event => {
+    const result = JSON.parse(event.data);
+    const handler = pending.get(result.id);
+    if (!handler) return;
+    pending.delete(result.id);
+    if (result.error) handler.reject(Error(result.error.message));
+    else handler.resolve(result.result);
+  });
+  function cdp(method, params = {}) {
+    const id = ++sequence;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async function js(expression) {
+    const reply = await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (reply.exceptionDetails) throw Error(reply.exceptionDetails.exception?.description || reply.exceptionDetails.text);
+    return reply.result.value;
+  }
+  await cdp('Page.navigate', { url: base + '/app' });
+  await until(() => js("document.readyState === 'complete' && !!document.getElementById('messageReportForm')"), 'Actual app failed to load');
+  await js(`(() => {
+    const viewer = { id: 'synthetic-viewer-id', username: 'synthetic_viewer' };
+    ws = { readyState: WebSocket.OPEN, send() {} };
+    const ready = { type: 'ready', me: viewer, servers: [], online: [], friends: [] };
+    handle(ready);
+    currentDM = 'synthetic_friend';
+    currentGroupDm = null;
+    const inbound = { id: 'dm-synthetic-incoming', from: 'synthetic_friend', to: viewer.username, text: 'fixture private text' };
+    addMessage(inbound);
+    if (document.querySelector('.msgReport')) throw Error('Report unexpectedly available before capability');
+    handle({ ...ready, messageReporting: true });
+    currentDM = 'synthetic_friend';
+    currentGroupDm = null;
+    document.getElementById('messages').replaceChildren();
+    addMessage({ id:'dm-self', from:viewer.username, to:currentDM, text:'own' });
+    addMessage({ ...inbound, id:'dm-unrelated', from:'synthetic_outsider' });
+    addMessage({ ...inbound, id:'dm-wrong-recipient', to:'synthetic_outsider' });
+    addMessage({ ...inbound, id:undefined });
+    addMessage({ ...inbound, to:undefined });
+  })()`);
+  assert.equal(await js("document.querySelectorAll('.msgReport').length"), 1);
+  await js("document.querySelector('.msgReport').click()");
+  assert.equal(await js("document.getElementById('messageReportDialog').open"), true);
+  await js("document.getElementById('messageReportCancel').click()");
+  assert.deepEqual(reports, []);
+  await js(`(() => {
+    document.querySelector('.msgReport').click();
+    document.getElementById('messageReportReason').value = 'spam';
+    document.getElementById('messageReportDescription').value = ' Fixture details ';
+    document.getElementById('messageReportSubmit').click();
+    document.getElementById('messageReportSubmit').click();
+  })()`);
+  await until(() => js("document.getElementById('messageReportStatus').textContent.includes('Too many')"), 'Rate limit not surfaced');
+  const captured = { kind: 'dm', scope: 'synthetic_friend', messageId: 'dm-synthetic-incoming', reason: 'spam', description: 'Fixture details' };
+  assert.deepEqual(reports, [captured]);
+  rateLimited = false;
+  await js("document.getElementById('messageReportSubmit').click()");
+  await until(() => js("document.getElementById('messageReportStatus').textContent.includes('Report received')"), 'No confirmed receipt');
+  assert.deepEqual(reports, [captured, captured]);
+  await js(`(() => {
+    document.getElementById('messageReportCancel').click();
+    currentDM = null;
+    currentGroupDm = null;
+    currentServer = { id:'synthetic-server' };
+    currentChannel = { id:'synthetic-channel', type:'text' };
+    document.getElementById('messages').replaceChildren();
+    addMessage({ id:'channel-message', from:'synthetic_friend', text:'fixture channel text' });
+    document.querySelector('.msgReport').click();
+    document.getElementById('messageReportReason').value = 'privacy';
+    document.getElementById('messageReportSubmit').click();
+  })()`);
+  await until(() => js("document.getElementById('messageReportStatus').textContent.includes('Report received')"), 'No channel receipt');
+  assert.deepEqual(reports[2], { kind:'channel', scope:'synthetic-server:synthetic-channel',
+    messageId:'channel-message', reason:'privacy', description:'' });
+  await cdp('Page.navigate', { url: base + '/moderation' });
+  await until(() => js("document.getElementById('review-status')?.textContent.includes('pending reports shown')"), 'Moderator queue did not render');
+  assert.equal(await js("document.querySelector('article').textContent.includes('<img src=x')"), true);
+  assert.equal(await js("document.querySelector('article img') === null && window.__bad === undefined"), true);
+  await js("Array.from(document.querySelectorAll('article button')).find(button => button.textContent === 'Mark reviewed').click()");
+  await until(() => js("document.getElementById('review-status').textContent.includes('Report updated')"), 'Review receipt not rendered');
+  assert.deepEqual(reviewRequests, [{ decision: 'reviewed' }]);
+  assert.equal(await js("document.querySelector('article') === null"), true);
+});
