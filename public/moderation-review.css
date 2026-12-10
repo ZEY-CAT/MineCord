@@ -3,3 +3,6 @@ main { max-width: 48rem; margin: auto; padding: 1.25rem; }
 article { border: 1px solid GrayText; padding: 1rem; margin-block: 1rem; }
 article p { white-space: pre-wrap; overflow-wrap: anywhere; }
 button { min-height: 2.75rem; margin-inline-end: .5rem; font: inherit; }
+dialog { width: min(24rem, calc(100% - 3rem)); border: 1px solid GrayText; padding: 1.25rem; }
+dialog::backdrop { background: #0009; }
+dialog h2 { margin-top: 0; }

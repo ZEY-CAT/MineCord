@@ -8,6 +8,8 @@
     ['privacy', 'Personal information'], ['threat', 'Threat or safety concern'], ['other', 'Other'],
   ]);
   let busy = false;
+  let pendingRemoval = null;
+  const removal = document.getElementById('confirm-removal');
 
   function paragraph(parent, text) {
     const item = document.createElement('p');
@@ -25,6 +27,11 @@
 
   async function request(path, options) {
     const response = await fetch(path, { ...options, credentials: 'same-origin', cache: 'no-store' });
+    if (response.status === 409) {
+      const conflict = new Error('The message changed or is no longer available.');
+      conflict.name = 'ReviewConflict';
+      throw conflict;
+    }
     if (!response.ok) throw new Error('Review unavailable');
     return response.json();
   }
@@ -39,12 +46,21 @@
       const heading = document.createElement('h2');
       heading.textContent = categories.get(row.reason) || 'Message report';
       article.append(heading);
-      paragraph(article, row.kind === 'dm' ? 'Direct message' : 'Channel message');
+      const kindLabels = { dm: 'Direct message', channel: 'Channel message',
+        group: 'Group message', user: 'User profile' };
+      paragraph(article, kindLabels[row.kind] || 'Report');
       if (typeof row.subjectId === 'string') paragraph(article, 'Reported account: ' + row.subjectId);
       if (typeof row.messageText === 'string') paragraph(article, 'Reported message: ' + row.messageText);
       if (typeof row.description === 'string') paragraph(article, 'Optional details: ' + row.description);
       action(article, 'Mark reviewed', () => void resolve(row.reportId, 'reviewed'));
       action(article, 'Dismiss report', () => void resolve(row.reportId, 'dismissed'));
+      if (row.kind !== 'user' && row.canRemove === true) {
+        action(article, 'Remove message', () => {
+          if (busy || removal.open) return;
+          pendingRemoval = row.reportId;
+          removal.showModal();
+        });
+      }
       list.append(article);
     }
     return list.childElementCount;
@@ -57,10 +73,12 @@
     for (const button of list.querySelectorAll('button')) button.disabled = true;
     try {
       await job();
-    } catch {
+    } catch (error) {
       // Never display a raw response, diagnostic, or stale private evidence.
       list.replaceChildren();
-      status.textContent = 'MineCord couldn’t confirm this action. Refresh to check again.';
+      status.textContent = error.name === 'ReviewConflict'
+        ? 'The message changed or is no longer available. Nothing was removed. Refresh to check again.'
+        : 'MineCord couldn’t confirm this action. Refresh to check again.';
     } finally {
       busy = false;
       refresh.disabled = false;
@@ -75,7 +93,7 @@
       });
       if (body.reportId !== reportId || body.status !== decision) throw new Error('Invalid receipt');
       const count = await load();
-      status.textContent = 'Report updated. ' + count + ' shown.';
+      status.textContent = (decision === 'removed' ? 'Message removed. ' : 'Report updated. ') + count + ' shown.';
     });
   }
 
@@ -85,8 +103,16 @@
       status.textContent = count ? count + ' pending reports shown.' : 'No pending reports.';
     });
   }
+  removal.addEventListener('close', () => {
+    const reportId = pendingRemoval;
+    pendingRemoval = null;
+    if (reportId && removal.returnValue === 'remove') void resolve(reportId, 'removed');
+    removal.returnValue = '';
+  });
   // Do not leave previous private evidence visible in a restored browser page.
   window.addEventListener('pagehide', () => {
+    pendingRemoval = null;
+    if (removal.open) removal.close();
     list.replaceChildren();
   });
   window.addEventListener('pageshow', event => {

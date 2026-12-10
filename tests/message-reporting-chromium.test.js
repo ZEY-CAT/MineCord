@@ -29,6 +29,7 @@ test('web /app reports one visible incoming message only after server capability
   const reports = [];
   let rateLimited = true;
   let pendingReview = true;
+  let stale = true;
   const reportId = '64c178a9-a024-4c9d-a7a9-7e2cbc03047e';
   const unsafeText = '<img src=x onerror=window.__bad=1>';
   const reviewRequests = [];
@@ -44,16 +45,18 @@ test('web /app reports one visible incoming message only after server capability
     }
     if (pathname === '/api/moderation/reports' && req.method === 'GET') {
       const reports = pendingReview ? [
-        { reportId, kind: 'dm', subjectId: 'person-1', reason: 'spam', messageText: unsafeText, description: null }
+        { reportId, kind: 'group', subjectId: 'person-1', reason: 'spam', messageText: unsafeText, description: null, canRemove: true }
       ] : [];
       return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ reports }));
     }
     if (pathname === '/api/moderation/reports/' + reportId + '/resolve' && req.method === 'POST') {
       let raw = '';
       for await (const chunk of req) raw += chunk;
-      reviewRequests.push(JSON.parse(raw));
+      const { decision } = JSON.parse(raw);
+      reviewRequests.push({ decision });
+      if (stale) return res.writeHead(409, { 'Content-Type': 'application/json' }).end(JSON.stringify({ code: 'message_changed' }));
       pendingReview = false;
-      return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ reportId, status: 'reviewed' }));
+      return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ reportId, status: decision }));
     }
     if (pathname.startsWith('/api/')) return res.writeHead(401, { 'Content-Type': 'application/json' }).end('{}');
     const filename = path.resolve(staticDir, pathname === '/app' ? 'index.html' : pathname === '/moderation' ? 'moderation-review.html' : pathname.slice(1));
@@ -170,12 +173,71 @@ test('web /app reports one visible incoming message only after server capability
   await until(() => js("document.getElementById('messageReportStatus').textContent.includes('Report received')"), 'No channel receipt');
   assert.deepEqual(reports[2], { kind:'channel', scope:'synthetic-server:synthetic-channel',
     messageId:'channel-message', reason:'privacy', description:'' });
+  await js(`(() => {
+    document.getElementById('messageReportCancel').click();
+    currentDM = null;
+    currentGroupDm = { id:'test-group', name:'Test group' };
+    renderMessages([{ id:'group-message', from:'synthetic_friend', text:'group fixture' }]);
+    if (document.querySelector('.msgReport')) throw Error('Legacy ready enabled group reports');
+    document.querySelector('.mc-message-profile').click();
+    if ([...document.querySelectorAll('.mc-profile-actions button')].some(button => button.textContent === 'Report user'))
+      throw Error('Legacy ready enabled profile reports');
+    document.querySelector('.mc-profile-actions').close();
+    handle({ type:'ready', me:me, servers:[], online:[], friends:[], members:{
+      synthetic_friend:{ id:'friend-canonical-id', username:'synthetic_friend' }
+    }, messageReporting:true, groupMessageReporting:true, userReporting:true });
+    currentDM = null;
+    currentGroupDm = { id:'test-group', name:'Test group' };
+    renderMessages([{ id:'group-message', from:'synthetic_friend', text:'group fixture' }]);
+    document.querySelector('.msgReport').click();
+    document.getElementById('messageReportReason').value = 'threat';
+    document.getElementById('messageReportSubmit').click();
+  })()`);
+  await until(() => js("document.getElementById('messageReportStatus').textContent.includes('Report received')"), 'No group receipt');
+  assert.deepEqual(reports[3], { kind:'group', scope:'test-group', messageId:'group-message', reason:'threat', description:'' });
+  await js(`(() => {
+    document.getElementById('messageReportCancel').click();
+    document.querySelector('.mc-message-profile').click();
+    Array.from(document.querySelectorAll('.mc-profile-actions button')).find(button => button.textContent === 'Report user').click();
+    if (document.getElementById('messageReportTitle').textContent !== 'Report user') throw Error('Incorrect consent dialog');
+    document.getElementById('messageReportReason').value = 'harassment';
+    document.getElementById('messageReportSubmit').click();
+  })()`);
+  await until(() => js("document.getElementById('messageReportStatus').textContent.includes('Report received')"), 'No profile receipt');
+  assert.deepEqual(reports[4], { kind:'user', subjectId:'friend-canonical-id', reason:'harassment', description:'' });
+  const deletion = await js(`(() => {
+    document.getElementById('messageReportCancel').click();
+    const row = () => !!document.querySelector('[data-message-id="group-message"]');
+    handle({type:'message_deleted',scope:'gdm:other-group',groupId:'other-group',messageId:'group-message'});
+    const otherStayed = row();
+    handle({type:'message_deleted',scope:'gdm:test-group',groupId:'test-group',messageId:'group-message'});
+    const groupRemoved = !row();
+    currentGroupDm = null; currentDM = 'synthetic_friend'; currentServer = null; currentChannel = null;
+    renderMessages([{ id:'dm-delete', from:currentDM, text:'direct fixture' }]);
+    dmLastMessages[currentDM] = {id:'dm-delete'};
+    handle({type:'message_deleted',scope:'dm:synthetic_friend::synthetic_viewer',peer:currentDM,messageId:'dm-delete'});
+    return [otherStayed, groupRemoved, !document.querySelector('[data-message-id="dm-delete"]'), !dmLastMessages[currentDM]];
+  })()`);
+  assert.deepEqual(deletion, [true, true, true, true]);
   await cdp('Page.navigate', { url: base + '/moderation' });
   await until(() => js("document.getElementById('review-status')?.textContent.includes('pending reports shown')"), 'Moderator queue did not render');
   assert.equal(await js("document.querySelector('article').textContent.includes('<img src=x')"), true);
   assert.equal(await js("document.querySelector('article img') === null && window.__bad === undefined"), true);
-  await js("Array.from(document.querySelectorAll('article button')).find(button => button.textContent === 'Mark reviewed').click()");
-  await until(() => js("document.getElementById('review-status').textContent.includes('Report updated')"), 'Review receipt not rendered');
-  assert.deepEqual(reviewRequests, [{ decision: 'reviewed' }]);
+  const openRemoval = "Array.from(document.querySelectorAll('article button')).find(button => button.textContent === 'Remove message').click()";
+  await js(openRemoval);
+  assert.equal(await js("document.getElementById('confirm-removal').open"), true);
+  await js("document.querySelector('#confirm-removal button[value=cancel]').click()");
+  assert.deepEqual(reviewRequests, []);
+  await js(openRemoval);
+  await js("document.querySelector('#confirm-removal button[value=remove]').click()");
+  await until(() => js("document.getElementById('review-status').textContent.includes('Nothing was removed')"), 'Stale removal not surfaced');
+  assert.equal(await js("document.querySelector('article') === null"), true);
+  stale = false;
+  await js("document.getElementById('refresh').click()");
+  await until(() => js("document.getElementById('review-status').textContent.includes('pending reports shown')"), 'Queue did not refresh');
+  await js(openRemoval);
+  await js("document.querySelector('#confirm-removal button[value=remove]').click()");
+  await until(() => js("document.getElementById('review-status').textContent.includes('Message removed')"), 'Removal receipt not rendered');
+  assert.deepEqual(reviewRequests, [{ decision: 'removed' }, { decision: 'removed' }]);
   assert.equal(await js("document.querySelector('article') === null"), true);
 });

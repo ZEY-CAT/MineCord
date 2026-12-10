@@ -717,8 +717,36 @@
   const handleBeforeMessageDeletion = handle;
   handle = function (message) {
     handleBeforeMessageDeletion(message);
-    if (message.type === 'message_deleted') {
-      const node = [...document.querySelectorAll('#messages [data-message-id]')].find(item => item.dataset.messageId === message.messageId);
+    if (message.type !== 'message_deleted' || typeof message.scope !== 'string' ||
+        typeof message.messageId !== 'string') return;
+
+    let visible = false;
+    if (message.scope.startsWith('dm:')) {
+      if (!me?.username) return;
+      const peer = typeof message.peer === 'string' ? message.peer :
+        message.scope.slice(3).split('::').find(username => username !== me.username);
+      if (!peer || peer === me.username ||
+          message.scope !== 'dm:' + [me.username, peer].sort().join('::')) return;
+      visible = currentDM === peer && !currentGroupDm;
+      if (dmLastMessages[peer]?.id === message.messageId) {
+        delete dmLastMessages[peer];
+        renderDMs();
+      }
+    } else if (message.scope.startsWith('gdm:')) {
+      const groupId = message.scope.slice(4);
+      if (!groupId || (message.groupId != null && message.groupId !== groupId)) return;
+      visible = currentGroupDm?.id === groupId;
+      if (groupLastMessages[groupId]?.id === message.messageId) {
+        delete groupLastMessages[groupId];
+        renderGroupDms();
+      }
+    } else {
+      visible = !currentDM && !currentGroupDm && currentChannel?.type === 'text' &&
+        !!currentServer && scope() === message.scope;
+    }
+    if (visible) {
+      const node = [...document.querySelectorAll('#messages [data-message-id]')]
+        .find(item => item.dataset.messageId === message.messageId);
       if (node) node.remove();
     }
   };

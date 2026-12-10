@@ -127,6 +127,8 @@
       if (online.includes(username)) actions.push(pingAction(username));
       actions.push(waveAction(username));
     }
+    const report = window.minecordProfileReportAction?.(username, anchor);
+    if (report) actions.push({label: 'Report user', danger: true, run: report});
     showDialog(anchor, name, details, actions);
   }
 
