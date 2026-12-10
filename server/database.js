@@ -166,7 +166,7 @@ const schema = `
   CREATE INDEX IF NOT EXISTS moderation_extended_queue ON moderation_extended_reports(status, created_at, id);
   CREATE INDEX IF NOT EXISTS moderation_extended_rate ON moderation_extended_reports(reporter_id, created_at);
   CREATE UNIQUE INDEX IF NOT EXISTS moderation_extended_group_key
-    ON moderation_extended_reports(reporter_id, message_id) WHERE kind = 'group';
+    ON moderation_extended_reports(reporter_id, group_scope, message_id) WHERE kind = 'group';
   CREATE INDEX IF NOT EXISTS moderation_extended_profile_lookup
     ON moderation_extended_reports(reporter_id, subject_id, created_at) WHERE kind = 'user' AND status = 'pending';
   CREATE TABLE IF NOT EXISTS moderation_extended_audit (
@@ -752,7 +752,8 @@ function fileModerationReport({ id, reporterId, kind, messageId, reason, descrip
           ORDER BY created_at DESC LIMIT 1`).get(reporterId, evidence.subjectId, evidenceCutoff)
       : kind === 'group'
         ? db.prepare(`SELECT id, status FROM moderation_extended_reports
-            WHERE reporter_id = ? AND message_id = ? AND kind = 'group'`).get(reporterId, messageId)
+            WHERE reporter_id = ? AND group_scope = ? AND message_id = ? AND kind = 'group'`)
+          .get(reporterId, evidence.groupScope, messageId)
         : db.prepare('SELECT id, status FROM moderation_reports WHERE reporter_id = ? AND message_id = ?')
           .get(reporterId, messageId);
     if (existing) return existing;
