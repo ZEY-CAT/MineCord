@@ -25,8 +25,7 @@ function mountModeration(app, {
   if (!enabled) return;
   app.get('/api/moderation/status', requireAuth, (req, res) => {
     const user = req.minecordUser;
-    const enabled = eligibleReporter(user);
-    return res.json({ enabled, canReview: Boolean(reviewAccess(user)), groupMessageReporting: enabled, userReporting: enabled });
+    return res.json({ enabled: eligibleReporter(user), canReview: Boolean(reviewAccess(user)) });
   });
   const reporterAttempts = new Map();
   function expireEvidence() {

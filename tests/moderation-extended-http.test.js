@@ -68,7 +68,7 @@ test('group and profile reports expose only authorized, minimal evidence and sha
 
     const status = await get('reporter','/api/moderation/status');
     assert.equal(status.headers.get('cache-control'), 'no-store');
-    assert.deepEqual(await status.json(), {enabled:true,canReview:false,groupMessageReporting:true,userReporting:true});
+    assert.deepEqual(await status.json(), {enabled:true,canReview:false});
     socket = new WebSocket(base.replace(/^http/, 'ws'), { headers:{ Origin:base, Cookie:cookie('reporter') } });
     await new Promise((resolve, reject) => {
       socket.on('error', reject);
