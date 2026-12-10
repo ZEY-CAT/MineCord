@@ -21,6 +21,8 @@ import 'minecord_presence.dart';
 import 'minecraft_hub.dart';
 import 'minecraft_hub_screen.dart';
 import 'messaging_privacy.dart';
+import 'moderation_review.dart';
+import 'moderation_review_screen.dart';
 import 'message_removals.dart';
 import 'messaging_privacy_screen.dart';
 import 'native_call_panel.dart';
@@ -130,6 +132,9 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       api is HttpMineCordApi ? api as HttpMineCordApi : null;
   MessageReportingApi? get reporting =>
       api is MessageReportingApi ? api as MessageReportingApi : null;
+
+  NativeModerationApi? get moderation =>
+      api is NativeModerationApi ? api as NativeModerationApi : null;
 
   @override
   void initState() {
@@ -707,6 +712,17 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
               key: accountKey,
               api: api as AccountPasswordApi,
             ),
+          ),
+        ),
+      );
+    } else if (section == 'moderation-review') {
+      final review = moderation;
+      if (review?.canReviewReports != true) return;
+      unawaited(
+        navigator.currentState?.push<void>(
+          MaterialPageRoute(
+            builder: (_) =>
+                ModerationReviewScreen(key: accountKey, api: review!),
           ),
         ),
       );
@@ -1628,6 +1644,11 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                           tooltip: 'Account settings',
                           icon: const Icon(Icons.settings_outlined),
                           itemBuilder: (_) => [
+                            if (moderation?.canReviewReports == true)
+                              const PopupMenuItem(
+                                value: 'moderation-review',
+                                child: Text('Moderation review'),
+                              ),
                             const PopupMenuItem(
                               value: 'performance',
                               child: Text('Performance'),
@@ -2271,6 +2292,26 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _reportServer(BuildContext context, String id) async {
+    final reporting = moderation;
+    if (reporting?.canReportServer != true || account == null) return;
+    final g = generation;
+    final messenger = ScaffoldMessenger.of(context);
+    final accepted = await showReportMessageDialog(
+      context,
+      server: true,
+      send: (reason, description) {
+        if (!mounted || g != generation || account == null) {
+          throw const MineCordException('Sign in again before reporting.');
+        }
+        return reporting!.reportServer(id, reason, description);
+      },
+    );
+    if (accepted == true && mounted && g == generation && messenger.mounted) {
+      messenger.showSnackBar(const SnackBar(content: Text('Report sent.')));
+    }
+  }
+
   Widget chat() {
     final thread = selected;
     if (thread == null)
@@ -2289,7 +2330,17 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     return Column(
       children: [
         ListTile(
-          leading: privacy != null
+          leading:
+              thread.serverId != null && moderation?.canReportServer == true
+              ? Builder(
+                  builder: (context) => IconButton(
+                    tooltip: 'Report server',
+                    icon: const Icon(Icons.flag_outlined),
+                    onPressed: () =>
+                        unawaited(_reportServer(context, thread.serverId!)),
+                  ),
+                )
+              : privacy != null
               ? Builder(
                   builder: (context) => PopupMenuButton<String>(
                     tooltip: 'Conversation privacy',

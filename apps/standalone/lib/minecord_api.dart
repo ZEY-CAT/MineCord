@@ -1,3 +1,4 @@
+import 'moderation_review.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -94,6 +95,7 @@ final class HttpMineCordApi
         AccountOnboardingApi,
         MessageReportingApi,
         ExtendedReportingApi,
+        NativeModerationApi,
         NativeCallTransport,
         NativeGroupCallTransport {
   HttpMineCordApi()
@@ -133,8 +135,98 @@ final class HttpMineCordApi
   bool _messageReporting = false,
       _groupReporting = false,
       _userReporting = false;
+  bool _serverReporting = false, _reviewReports = false;
+
   @override
   String? reportingUsername;
+  @override
+  bool get canReportServer =>
+      _serverReporting && _socket?.readyState == WebSocket.open;
+  @override
+  bool get canReviewReports =>
+      _reviewReports && _socket?.readyState == WebSocket.open;
+  @override
+  Stream<void> get moderationChanges => events
+      .where(
+        (frame) => const {
+          'ready',
+          'session_expired',
+          'call_transport_disconnected',
+        }.contains(frame['type']),
+      )
+      .map<void>((_) {});
+
+  @override
+  Future<void> reportServer(
+    String serverId,
+    String reason,
+    String description,
+  ) => _submitReport(
+    () => canReportServer,
+    {'kind': 'server', 'scope': serverId},
+    reason,
+    description,
+  );
+
+  @override
+  Future<List<ModerationReport>> fetchModerationReports() {
+    final session = _sessionCookie;
+    return _enqueue(() async {
+      if (session == null ||
+          !identical(session, _sessionCookie) ||
+          !canReviewReports) {
+        throw const MineCordException('Moderation review is unavailable.');
+      }
+      final (status, body) = await _request('GET', '/api/moderation/reports');
+      if (!identical(session, _sessionCookie) ||
+          !canReviewReports ||
+          status != HttpStatus.ok ||
+          body['reports'] is! List) {
+        throw const MineCordException('Could not load the review queue.');
+      }
+      final reports = body['reports'] as List;
+      if (reports.length > 50)
+        throw const MineCordException('Invalid review queue.');
+      return List.unmodifiable(
+        reports.map((record) {
+          if (record is! MineCordRecord)
+            throw const FormatException('Invalid moderation report.');
+          return ModerationReport.fromJson(record);
+        }),
+      );
+    });
+  }
+
+  @override
+  Future<void> resolveModerationReport(
+    String reportId,
+    ReviewDecision decision,
+  ) {
+    final session = _sessionCookie;
+    return _enqueue(() async {
+      if (session == null ||
+          !identical(session, _sessionCookie) ||
+          !canReviewReports ||
+          !ModerationReport.validId(reportId)) {
+        throw const MineCordException('Moderation review is unavailable.');
+      }
+      final (status, body) = await _request(
+        'POST',
+        '/api/moderation/reports/$reportId/resolve',
+        body: {'decision': decision.name},
+      );
+      if (!identical(session, _sessionCookie) ||
+          !canReviewReports ||
+          status != HttpStatus.ok ||
+          body['reportId'] != reportId ||
+          body['status'] != decision.name) {
+        throw const MineCordException(
+          'MineCord could not confirm the review decision.',
+        );
+      }
+    });
+  }
+
   @override
   bool get canReportGroupMessage =>
       _groupReporting && _socket?.readyState == WebSocket.open;
@@ -1286,6 +1378,8 @@ final class HttpMineCordApi
             _messageReporting = response['messageReporting'] == true;
             _groupReporting = response['groupMessageReporting'] == true;
             _userReporting = response['userReporting'] == true;
+            _serverReporting = response['serverReporting'] == true;
+            _reviewReports = response['messageReview'] == true;
             final me = response['me'];
             reportingUsername = me is MineCordRecord && me['username'] is String
                 ? me['username'] as String
@@ -1564,7 +1658,8 @@ final class HttpMineCordApi
   }
 
   void _disconnect({bool retry = false, bool keepRetryBudget = false}) {
-    _messageReporting = _groupReporting = _userReporting = false;
+    _messageReporting = _groupReporting = _userReporting = _serverReporting =
+        _reviewReports = false;
     reportingUsername = null;
     if (!retry && !keepRetryBudget) _contactPrivacy = null;
     _reconnectTimer?.cancel();

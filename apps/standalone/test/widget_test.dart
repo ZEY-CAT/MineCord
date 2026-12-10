@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:minecord_standalone/main.dart';
 import 'package:minecord_standalone/messaging_privacy.dart';
 import 'package:minecord_standalone/minecord_api.dart';
+import 'package:minecord_standalone/moderation_review.dart';
 
 class FixtureApi implements MineCordApi {
   bool fail = true;
@@ -154,6 +155,43 @@ class _SettingsFixtureApi extends FixtureApi implements MessagingPrivacyApi {
   ) => throw UnimplementedError();
 }
 
+class _ServerReportFixture extends _SettingsFixtureApi
+    implements NativeModerationApi {
+  final published = <(String, String, String)>[];
+  final decisions = <(String, ReviewDecision)>[];
+  final changes = StreamController<void>.broadcast();
+  bool review = true;
+  bool waiting = false;
+  final report = ModerationReport.fromJson({
+    'reportId': '99990000-1111-2222-3333-444455556666',
+    'kind': 'channel',
+    'reason': 'spam',
+    'messageText': 'Synthetic channel evidence',
+    'canRemove': true,
+  });
+
+  @override
+  bool get canReportServer => true;
+  @override
+  bool get canReviewReports => review;
+  @override
+  Stream<void> get moderationChanges => changes.stream;
+  @override
+  Future<void> reportServer(
+    String serverId,
+    String reason,
+    String description,
+  ) async => published.add((serverId, reason, description));
+  @override
+  Future<List<ModerationReport>> fetchModerationReports() async =>
+      decisions.isEmpty ? [report] : [];
+  @override
+  Future<void> resolveModerationReport(
+    String reportId,
+    ReviewDecision decision,
+  ) async => decisions.add((reportId, decision));
+}
+
 Future<void> signIn(WidgetTester tester, FixtureApi api) async {
   await tester.pumpWidget(MineCordApp(api: api));
   await tester.enterText(find.byType(TextField).at(0), 'tester');
@@ -163,6 +201,62 @@ Future<void> signIn(WidgetTester tester, FixtureApi api) async {
 }
 
 void main() {
+  testWidgets(
+    'reports a server from its actual native channel without sending chat',
+    (tester) async {
+      final api = _ServerReportFixture();
+      addTearDown(api.changes.close);
+      await signIn(tester, api);
+      await tester.tap(find.text('general'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Report server'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('No member list or messages'), findsOneWidget);
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Spam or scam').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Send report'));
+      await tester.pumpAndSettle();
+      expect(api.published, [('s1', 'spam', '')]);
+      expect(find.text('Report sent.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'opens the private native queue and rechecks access before removal',
+    (tester) async {
+      final api = _ServerReportFixture();
+      addTearDown(api.changes.close);
+      await signIn(tester, api);
+      await tester.tap(find.byTooltip('Account settings'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Moderation review'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Synthetic channel evidence'), findsOneWidget);
+      await tester.tap(find.text('Remove message'));
+      await tester.pumpAndSettle();
+      api.review = false;
+      api.changes.add(null);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Synthetic channel evidence'), findsNothing);
+      await tester.tap(find.widgetWithText(FilledButton, 'Remove message'));
+      await tester.pumpAndSettle();
+      expect(api.decisions, isEmpty);
+      expect(find.text('Moderation review is unavailable.'), findsOneWidget);
+      api.review = true;
+      api.changes.add(null);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove message'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Remove message'));
+      await tester.pumpAndSettle();
+      expect(api.decisions, [(api.report.id, ReviewDecision.removed)]);
+      expect(find.text('Message removed.'), findsOneWidget);
+      expect(find.textContaining('Synthetic channel evidence'), findsNothing);
+    },
+  );
+
   testWidgets('reports the selected confirmed DM from native chat', (
     tester,
   ) async {

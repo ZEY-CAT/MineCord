@@ -6,9 +6,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:crypto/crypto.dart';
 import 'package:minecord_standalone/friend_activity.dart';
 import 'package:minecord_standalone/minecord_api.dart';
+import 'package:minecord_standalone/moderation_review.dart';
 import 'package:minecord_standalone/messaging_privacy.dart';
 import 'package:minecord_standalone/native_oauth.dart';
 
+const _reviewId = '99990000-1111-2222-3333-444455556666';
 const _cookie = 'test_only_000000000000000000000000000000000';
 const _me = {
   'id': 'usr_fixture',
@@ -71,7 +73,9 @@ void main() {
   late bool holdSend;
   late bool allowReports;
   late bool rejectReport;
-  late bool groupReport, userReport;
+  late bool groupReport, userReport, serverReport, reviewer, wrongReceipt;
+  late int reviewReads;
+  late List<Object?> reviewWrites;
   late MineCordRecord? privacy;
   late List<Object?> postedReports;
   late Completer<(WebSocket, String)> lastSend;
@@ -81,6 +85,9 @@ void main() {
     rejectSend = holdSend = expireSession = false;
     allowReports = rejectReport = groupReport = userReport = false;
     postedReports = [];
+    serverReport = reviewer = wrongReceipt = false;
+    reviewReads = 0;
+    reviewWrites = [];
     privacy = null;
     sockets = [];
     commands = [];
@@ -148,6 +155,31 @@ void main() {
           await response.close();
         } else if (path == '/api/auth/me') {
           await _json(response, {'user': _me});
+        } else if (path == '/api/moderation/reports' &&
+            request.method == 'GET') {
+          reviewReads++;
+          await _json(response, {
+            'reports': [
+              {
+                'reportId': _reviewId,
+                'kind': 'server',
+                'reason': 'spam',
+                'serverId': 'srv_fixture',
+                'messageText': 'irrelevant fixture',
+                'canRemove': true,
+              },
+            ],
+          });
+        } else if (path == '/api/moderation/reports/$_reviewId/resolve') {
+          expect(request.method, 'POST');
+          expect(request.headers.value('origin'), origin.origin);
+          final body =
+              jsonDecode(await utf8.decoder.bind(request).join()) as Map;
+          reviewWrites.add(body);
+          await _json(response, {
+            'reportId': _reviewId,
+            'status': wrongReceipt ? 'pending' : body['decision'],
+          });
         } else if (path == '/api/moderation/reports') {
           expect(request.method, 'POST');
           expect(request.headers.value('origin'), origin.origin);
@@ -243,6 +275,8 @@ void main() {
               'messageReporting': allowReports,
               'groupMessageReporting': groupReport,
               'userReporting': userReport,
+              'serverReporting': serverReport,
+              'messageReview': reviewer,
               if (privacy != null) 'messagingPrivacy': privacy,
             }),
           );
@@ -257,6 +291,8 @@ void main() {
                     'messageReporting': allowReports,
                     'groupMessageReporting': groupReport,
                     'userReporting': userReport,
+                    'serverReporting': serverReport,
+                    'messageReview': reviewer,
                     if (privacy != null) 'messagingPrivacy': privacy,
                   }),
                 );
@@ -474,6 +510,49 @@ void main() {
       expect(sockets, hasLength(2));
       await client.logout();
       expect(client.contactPrivacy, isNull);
+    },
+  );
+
+  test(
+    'server reporting and native review use independent current capabilities',
+    () async {
+      final client = api as HttpMineCordApi;
+      await client.login('tester', 'fixture-password');
+      serverReport = true;
+      await client.fetchFriends();
+      await client.reportServer('srv_fixture', 'spam', '');
+      expect(postedReports, [
+        {'kind': 'server', 'scope': 'srv_fixture', 'reason': 'spam'},
+      ]);
+      await expectLater(
+        client.fetchModerationReports(),
+        throwsA(isA<MineCordException>()),
+      );
+      expect(reviewReads, 0);
+      reviewer = true;
+      await client.fetchFriends();
+      final report = (await client.fetchModerationReports()).single;
+      expect(
+        (report.id, report.subject, report.evidence, report.canRemove),
+        (_reviewId, 'srv_fixture', null, false),
+      );
+      await client.resolveModerationReport(report.id, ReviewDecision.dismissed);
+      wrongReceipt = true;
+      await expectLater(
+        client.resolveModerationReport(report.id, ReviewDecision.reviewed),
+        throwsA(isA<MineCordException>()),
+      );
+      expect(reviewWrites, [
+        {'decision': 'dismissed'},
+        {'decision': 'reviewed'},
+      ]);
+      reviewer = false;
+      await client.fetchFriends();
+      await expectLater(
+        client.fetchModerationReports(),
+        throwsA(isA<MineCordException>()),
+      );
+      expect(reviewReads, 1);
     },
   );
 
