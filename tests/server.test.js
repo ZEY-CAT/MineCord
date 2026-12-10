@@ -3186,3 +3186,94 @@ test('messaging privacy syncs only to the actor and direct/group mutes survive r
     await stopServer(running.child);
   }
 });
+
+test('server timeouts are scoped, private, persistent and delegated only by the server owner', {timeout:30000}, async () => {
+  const port=await availablePort(), sockets=[];
+  let running=await startServer(port,'','','','','','',true);
+  const {origin}=running;
+  const O='TimeoutOwner', M='TimeoutMod', U='TimeoutUser', X='TimeoutOutside';
+  const connect=async cookie=>{const opened=await openSocket(origin,cookie);sockets.push(opened.socket);return opened};
+  async function account(name){const cookie=await createAccount(origin,name);return {cookie,...await connect(cookie)};}
+  async function newServer(socket,name){return (await sendAndWait(socket,{type:'create_server',name},m=>m.type==='server_created')).server;}
+  async function join(member,creator,serverId){
+    const {code}=await sendAndWait(creator,{type:'invite_create',serverId},m=>m.type==='invite');
+    await sendAndWait(member,{type:'invite_join',code},m=>m.type==='joined_server'||m.type==='server_joined'||m.type==='server_member_joined');
+  }
+  function access(cookie,serverId,body){
+    return httpJson(origin,'/api/moderation/server-timeouts/'+serverId,{cookie,...(body?{method:'POST',body}:{})});
+  }
+  let seq=8600;
+  function sendText(socket,scope,val){const clientMessageId=String(++seq);return sendAndWait(socket,{type:'message',scope,text:val,clientMessageId,includeSavedItem:true},m=>m.type==='message_send_result'&&m.clientMessageId===clientMessageId);}
+  try {
+    const owner=await account(O), mod=await account(M), user=await account(U), outsider=await account(X);
+    const first=await newServer(owner.socket,'Timeout testing');
+    const second=await newServer(user.socket,'Unrelated server');
+    await join(mod.socket,owner.socket,first.id);
+    await join(user.socket,owner.socket,first.id);
+    const groupText=first.id+':general', voice=first.id+':voice';
+    const command=(action,username=U,extra={})=>({action,username,...extra});
+    const timed=command('timeout',U,{durationMinutes:15,reason:'Private synthetic audit note'});
+    assert.equal((await access(outsider.cookie,first.id)).response.status,404);
+    assert.equal((await access(mod.cookie,first.id,timed)).response.status,403);
+    assert.equal((await access(user.cookie,first.id,command('grant',M))).response.status,403);
+    assert.equal((await access(owner.cookie,first.id,command('timeout',O,{durationMinutes:15,reason:'Protected'}))).response.status,404);
+    assert.equal((await access(owner.cookie,first.id,command('timeout',U,{durationMinutes:10081,reason:'Invalid duration'}))).response.status,400);
+
+    assert.equal((await access(owner.cookie,first.id,command('grant',M))).response.status,200);
+    assert.equal((await access(mod.cookie,first.id)).json.canManage,true);
+    assert.equal((await access(mod.cookie,first.id,command('grant',U))).response.status,403);
+    assert.equal((await access(mod.cookie,second.id,timed)).response.status,404);
+    assert.equal((await access(mod.cookie,first.id,command('timeout',O,{durationMinutes:15,reason:'Protected'}))).response.status,404);
+    const original=(await sendText(user.socket,groupText,'A message existing before timeout')).savedItem;
+    assert.ok(original.id);
+    await sendAndWait(owner.socket,{type:'voice_join',room:voice},m=>m.type==='voice_members'&&m.room===voice);
+    await sendAndWait(user.socket,{type:'voice_join',room:voice},m=>m.type==='voice_members'&&m.room===voice);
+    const evicted=waitFor(owner.socket,m=>m.type==='voice_peer_left'&&m.peer===U&&m.room===voice);
+    const status=waitFor(user.socket,m=>m.type==='server_timeout_updated');
+    const leaked=[];
+    for(const sock of [owner.socket,outsider.socket])sock.on('message',raw=>{const m=JSON.parse(raw);if(m.type==='server_timeout_updated'||JSON.stringify(m).includes(timed.reason))leaked.push(m);});
+    const result=await access(mod.cookie,first.id,timed);
+    assert.equal(result.response.status,200);
+    assert.equal(result.response.headers.get('cache-control'),'no-store');
+    assert.equal(result.json.audit,undefined,'delegates do not get private audit notes');
+    const until=(await status).timeoutUntil;
+    assert.ok(until>Date.now());
+    await evicted;
+    assert.deepEqual((await access(user.cookie,first.id)).json,{canGrant:false,canManage:false,timeoutUntil:until});
+    assert.ok((await access(owner.cookie,first.id)).json.audit.find(row=>row.actor===M&&row.reason===timed.reason));
+    assert.deepEqual(leaked,[]);
+    assert.equal((await sendText(user.socket,groupText,'Do not deliver in server')).ok,false);
+    const edit=await sendAndWait(user.socket,{type:'edit_message',scope:groupText,messageId:original.id,text:'Do not edit'},m=>m.type==='error');
+    assert.match(edit.message,/timed out/);
+    const history=await sendAndWait(user.socket,{type:'history',scope:groupText},m=>m.type==='history');
+    assert.equal(history.messages.find(row=>row.id===original.id).text,'A message existing before timeout');
+    const joinResult=await sendAndWait(user.socket,{type:'voice_join',room:voice},m=>m.type==='error');
+    assert.match(joinResult.message,/timed out/);
+    assert.equal((await sendText(user.socket,second.id+':general','Allowed in another server')).ok,true);
+    const privateSend=await sendAndWait(user.socket,{type:'dm',to:O,text:'Private DM unaffected',clientMessageId:'8620'},m=>m.type==='message_send_result'&&m.clientMessageId==='8620');
+    assert.equal(privateSend.ok,true);
+
+    await Promise.all(sockets.splice(0).map(closeSocket));
+    await stopServer(running.child);
+    running=await startServer(port,'','','','','','',true);
+    const resumed=await connect(user.cookie);
+    assert.deepEqual(resumed.ready.serverTimeouts,{[first.id]:until});
+    assert.deepEqual((await connect(owner.cookie)).ready.serverTimeouts,{});
+    assert.equal((await sendText(resumed.socket,groupText,'Still blocked after restart')).ok,false);
+    const clearNotice=waitFor(resumed.socket,m=>m.type==='server_timeout_updated'&&m.timeoutUntil===null);
+    assert.equal((await access(mod.cookie,first.id,command('clear',U,{reason:'Resolved'}))).response.status,200);
+    await clearNotice;
+    assert.equal((await sendText(resumed.socket,groupText,'Allowed after timeout ends')).ok,true);
+    assert.equal((await access(owner.cookie,first.id,command('revoke',M))).response.status,200);
+    assert.equal((await access(mod.cookie,first.id,timed)).response.status,403);
+
+    await Promise.all(sockets.splice(0).map(closeSocket));
+    await stopServer(running.child);
+    running=await startServer(port);
+    assert.equal((await access(owner.cookie,first.id)).response.status,404);
+    assert.equal((await connect(user.cookie)).ready.serverTimeouts,undefined);
+  } finally {
+    await Promise.all(sockets.map(closeSocket));
+    await stopServer(running.child);
+  }
+});
