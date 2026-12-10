@@ -1466,6 +1466,9 @@ test('moderation reports only visible messages, limits abuse, and persists priva
     const outsider = await createAccount(running.origin, 'safety_outsider');
     assert.equal(status(await request(receiver, undefined, '/api/moderation/status')), 404);
     assert.equal(status(await request(receiver, {})), 404);
+    const disabledSocket = await openSocket(running.origin, receiver);
+    sockets.push(disabledSocket.socket);
+    assert.equal(disabledSocket.ready.messageReporting, undefined);
     const ownerId = (await request(owner, undefined, '/api/auth/me')).json.user.id;
     await restart(ownerId);
     assert.equal(status(await request(undefined)), 401);
@@ -1518,6 +1521,12 @@ test('moderation reports only visible messages, limits abuse, and persists priva
       if (i < 9) channelReports.push(result.json.reportId);
     }
     await restart(ownerId);
+    const recvAfter = (await openSocket(running.origin, receiver)).socket;
+    const sendAfter = (await openSocket(running.origin, sender)).socket;
+    sockets.push(recvAfter, sendAfter);
+    const extra = waitFor(recvAfter, m => m.type === 'dm' && m.message.text === 'Report after restart');
+    sendAfter.send(JSON.stringify({ type: 'dm', to: 'safety_receiver', text: 'Report after restart' }));
+    assert.equal(status(await request(receiver, { ...report, messageId: (await extra).message.id })), 429);
     const queue = await request(owner);
     assert.equal(status(queue), 200);
     assert.equal(queue.response.headers.get('cache-control'), 'no-store');

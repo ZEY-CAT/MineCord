@@ -454,18 +454,18 @@ require('./moderation').mountModeration(app,{
  eligibleReporter:eligibleDirectMessageAccount,
  canReview:user=>Boolean(user&&!user.isBot&&APP_OWNER_USER_ID&&user.id===APP_OWNER_USER_ID),
  getVisibleMessage(user,kind,scope,messageId){
-  let messages;
+  let messages, peer;
   if(kind==='channel'){
    if(!channelForUser(user.username,scope,'text'))return null;
    messages=data.messages[scope]||[];
   }else{
-   const peer=directMessagePeerFor(user.username,scope);
+   peer=directMessagePeerFor(user.username,scope);
    if(!peer||!canAccessDM(user.username,peer))return null;
    messages=existingDirectMessages(user.username,peer);
   }
   const message=messages.find(item=>item.id===messageId);
   if(!message||message.from===user.username||typeof message.text!=='string')return null;
-  if(kind==='dm'&&message.to!==undefined&&message.to!==user.username)return null;
+  if(kind==='dm'&&(message.from!==peer||(message.to!==undefined&&message.to!==user.username)))return null;
   const subject=Object.hasOwn(data.users,message.from)?data.users[message.from]:null;
   if(!subject?.id||subject.id===user.id)return null;
   return {subjectId:subject.id,channelScope:kind==='channel'?scope:null,text:message.text.slice(0,2000)};
