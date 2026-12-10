@@ -1436,6 +1436,7 @@ final class HttpMineCordApi
                     'dm',
                     'dm_unread',
                     'message_deleted',
+                    'server_timeout_updated',
                     'activity_update',
                     'friend_status',
                     'profile_ping',
@@ -1473,7 +1474,10 @@ final class HttpMineCordApi
       onDone: () {
         if (_socket != socket) return;
         if (socket.closeCode == 1008 &&
-            socket.closeReason == 'Sign in required.') {
+            const {
+              'Sign in required.',
+              'Session signed out on another device.',
+            }.contains(socket.closeReason)) {
           _expireSession(session);
         } else {
           _disconnect(retry: true);

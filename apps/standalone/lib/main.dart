@@ -23,6 +23,7 @@ import 'minecraft_hub_screen.dart';
 import 'messaging_privacy.dart';
 import 'moderation_review.dart';
 import 'moderation_review_screen.dart';
+import 'server_timeout_snapshot.dart';
 import 'message_removals.dart';
 import 'messaging_privacy_screen.dart';
 import 'native_call_panel.dart';
@@ -76,6 +77,8 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   bool loadingDirectory = false, openingDirect = false;
   bool _historyReady = false;
   final _removedMessages = MessageRemovals();
+  final _serverTimeouts = ServerTimeoutSnapshot();
+  Timer? _timeoutBanner;
 
   String _scope(_Thread thread) => thread.serverId != null
       ? '${thread.serverId}:${thread.id}'
@@ -270,8 +273,19 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       return;
     }
     if (frame['type'] == 'ready') {
+      _serverTimeouts.replace(frame['serverTimeouts'], DateTime.now());
+      _scheduleTimeoutBanner();
       // Availability may change when the server reconnects.
       setState(() {});
+    } else if (frame['type'] == 'server_timeout_updated') {
+      _serverTimeouts.update(
+        frame['serverId'],
+        frame['timeoutUntil'],
+        DateTime.now(),
+      );
+      _scheduleTimeoutBanner();
+      if (frame['serverId'] == selected?.serverId) setState(() {});
+      return;
     }
     if (frame['type'] == 'quest_reward' && frame['hasNewRewards'] == true) {
       _questBadgeRequest++;
@@ -311,6 +325,17 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
         frame['scope'] == '${thread!.serverId}:${thread.id}') {
       final message = frame['item'];
       if (message is MineCordRecord) appendLive(message);
+    }
+  }
+
+  void _scheduleTimeoutBanner() {
+    _timeoutBanner?.cancel();
+    final now = DateTime.now();
+    final until = _serverTimeouts.active(selected?.serverId, now);
+    if (until != null) {
+      _timeoutBanner = Timer(until.difference(now), () {
+        if (mounted && account != null) setState(() {});
+      });
     }
   }
 
@@ -985,6 +1010,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _timeoutBanner?.cancel();
     unawaited(events?.cancel() ?? Future<void>.value());
     unawaited(_contactPrivacyEvents?.cancel() ?? Future<void>.value());
     friendActivity.dispose();
@@ -1254,6 +1280,8 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     }
     final g = ++generation;
     _removedMessages.clear();
+    _timeoutBanner?.cancel();
+    _serverTimeouts.replace(null, DateTime.now());
     setState(() {
       signingIn = true;
       status = null;
@@ -1482,6 +1510,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       showingChat = true;
       status = null;
     });
+    _scheduleTimeoutBanner();
     if (initial == null) {
       unawaited(loadHistory(thread));
     } else {
@@ -2380,6 +2409,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
         thread.serverId == null &&
         client is ExtendedReportingApi &&
         (client as ExtendedReportingApi).canReportUser;
+    final timeout = _serverTimeouts.active(thread.serverId, DateTime.now());
     final privacy = thread.serverId == null ? transport?.contactPrivacy : null;
     return Column(
       children: [
@@ -2476,6 +2506,21 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                   ),
                 ),
         ),
+        if (timeout != null)
+          Builder(
+            builder: (context) => Semantics(
+              liveRegion: true,
+              child: ListTile(
+                leading: const Icon(Icons.timer_outlined),
+                title: const Text(
+                  'You’re temporarily timed out in this server.',
+                ),
+                subtitle: Text(
+                  'You can still read messages. Ends at ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(timeout))}.',
+                ),
+              ),
+            ),
+          ),
         if (loading) const LinearProgressIndicator(),
         notice,
         Expanded(

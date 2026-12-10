@@ -597,6 +597,22 @@ void main() {
   );
 
   test(
+    'server-driven sign-out immediately clears the revoked native session',
+    () async {
+      final client = api as HttpMineCordApi;
+      await client.login('tester', 'fixture-password');
+      await client.fetchFriends();
+      final expired = client.events.firstWhere(
+        (event) => event['type'] == 'session_expired',
+      );
+      await sockets.single.close(1008, 'Session signed out on another device.');
+      await expired.timeout(const Duration(seconds: 5));
+      expect(await client.session(), isNull);
+      expect(client.chatSocketReady, isFalse);
+    },
+  );
+
+  test(
     'activity updates and friend removal arrive on the authenticated socket',
     () async {
       final client = api as HttpMineCordApi;
