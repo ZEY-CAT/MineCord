@@ -170,6 +170,19 @@ test('web Player opens from the sidebar, decodes local WAV and WebM, and keeps p
   await tap(action('next'));
   await until(() => js(`${get('mcPlayerTrack')}.textContent === "private-02.wav" && !${media}.paused`), 'Next track did not play');
   assert.equal(await js(`window.releasedBlobUrls.includes(${JSON.stringify(firstSource)})`), true);
+  await js(`renderMessages(Array.from({length: 100}, (_,id) => ({
+    id: 'scroll-' + id, text: 'Synthetic timeline message ' + id, from: 'synthetic_friend'
+  })))`);
+  await until(() => js(`document.getElementById('jumpToLatest').hidden`), 'Jump button appeared at the live edge');
+  await js(`document.getElementById('messages').scrollTop = 0`);
+  await until(() => js(`!document.getElementById('jumpToLatest').hidden`), 'Jump button missing while reading older messages');
+  await tap('#jumpToLatest');
+  await until(() => js(`(() => {
+    const list = document.getElementById('messages');
+    return document.getElementById('jumpToLatest').hidden && list === document.activeElement
+      && list.scrollHeight - list.clientHeight - list.scrollTop < 2;
+  })()`), 'Jump did not return the actual conversation to the newest message');
+
   await tap(action('previous'));
   await until(() => js(`${get('mcPlayerTrack')}.textContent === "private-01.wav" && !${media}.paused`), 'Previous track did not play');
   await tap(action('view'));

@@ -505,7 +505,7 @@ body.presence-dnd .count{display:none!important}
     <p>Pick a server or a conversation to get started.</p>
     <div class="chatWelcomeActions"><button type="button" class="primary mobileOnly" onclick="openDrawer('side')">Open chats</button><button type="button" class="liveButton" onclick="showHome(true)" aria-label="Minecraft LIVE recaps">LIVE</button></div>
   </div>
-</section><div id="messages" class="messages" hidden></div><form id="composer" class="composer" hidden><div class="composerBox"><input id="messageInput" autocomplete="off" placeholder="Message #general"><button class="primary" id="composerSend" type="submit">Send</button></div><div id="composerStatus" class="muted" role="status"></div></form><section id="homePage" class="recapPane" aria-labelledby="recapHeading" hidden>
+</section><button type="button" id="jumpToLatest" class="secondary" aria-controls="messages" style="align-self:center;margin:4px 0;min-height:36px" hidden>Jump to latest ↓</button><div id="messages" class="messages" tabindex="-1" hidden></div><form id="composer" class="composer" hidden><div class="composerBox"><input id="messageInput" autocomplete="off" placeholder="Message #general"><button class="primary" id="composerSend" type="submit">Send</button></div><div id="composerStatus" class="muted" role="status"></div></form><section id="homePage" class="recapPane" aria-labelledby="recapHeading" hidden>
   <header class="recapHeader">
     <div><span class="recapEyebrow">OFFICIAL MINECRAFT NEWS</span><h1 id="recapHeading" tabindex="-1">Minecraft LIVE Recaps</h1></div>
     <button type="button" class="secondary" onclick="showHome(false)">Back to chat</button>
@@ -4506,4 +4506,34 @@ function closeDrawer(side) {
 <script src="/server-timeouts.js" defer></script>
 <script src="/app-performance.js" defer></script>
 <script src="/minecord-player.js" defer></script>
+<script>
+(() => {
+  const list = document.getElementById('messages');
+  const button = document.getElementById('jumpToLatest');
+  let updatePending = false;
+  function update() {
+    updatePending = false;
+    const hidden = list.hidden || list.scrollHeight - list.scrollTop - list.clientHeight <= 160;
+    if (button.hidden !== hidden) button.hidden = hidden;
+  }
+  function schedule() {
+    if (!updatePending) {
+      updatePending = true;
+      requestAnimationFrame(update);
+    }
+  }
+  button.addEventListener('click', () => {
+    list.scrollTop = list.scrollHeight;
+    list.focus({ preventScroll: true });
+    schedule();
+  });
+  list.addEventListener('scroll', schedule, { passive: true });
+  // Observe direct message rows and visibility, never individual message contents.
+  new MutationObserver(schedule).observe(list, {
+    childList: true, attributes: true, attributeFilter: ['hidden']
+  });
+  if (typeof ResizeObserver === 'function') new ResizeObserver(schedule).observe(list);
+})();
+</script>
+
 </body></html>
