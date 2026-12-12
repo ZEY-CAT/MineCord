@@ -208,6 +208,14 @@ test('web Player opens from the sidebar, decodes local WAV and WebM, and keeps p
   assert.equal(await js(`${media}.paused`), true, 'Opt-in pause must activate for a joined call');
   await callEnd();
   await until(() => js(`!${media}.paused`), 'Call end did not resume affected playback');
+  await callStart();
+  assert.equal(await js(`${media}.paused`), true);
+  await js(`${media}.play()`);
+  await js(`${media}.pause()`);
+  await callEnd();
+  assert.equal(await js(`${media}.paused`), true, 'Manual media element play and pause override auto-resume');
+  await tap(action('play'));
+  await until(() => js(`!${media}.paused`), 'Player did not restart on explicit Play');
   await changeCallMode('quiet');
   await callStart();
   assert.equal(await js(`${media}.volume`), 0.075, 'Opt-in volume reduction');
