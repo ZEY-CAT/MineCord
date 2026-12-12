@@ -16,6 +16,7 @@
   const volume = byId('mcPlayerVolume');
   const shuffle = byId('mcPlayerShuffle');
   const repeat = byId('mcPlayerRepeat');
+  const callMode = byId('mcPlayerCallMode');
   const session = navigator.mediaSession;
   const sessionActions = ['play', 'pause', 'previoustrack', 'nexttrack', 'seekto'];
   const maxFiles = 50;
@@ -28,6 +29,8 @@
   let lastDisplayedSecond = -1;
   let opener = null;
   let volumeSupported = false;
+  let inCall = false;
+  let autoResumeSource = null;
   // iOS implementations may expose volume but ignore all writes.
   const initialVolume = media.volume;
   try {
@@ -38,6 +41,7 @@
   } catch {}
   volume.value = String(media.volume);
   byId('mcPlayerVolumeLabel').hidden = !volumeSupported;
+  if (!volumeSupported) callMode.querySelector('[value=quiet]').remove();
 
   const message = text => {
     status.textContent = text;
@@ -91,8 +95,8 @@
       ownsSession = true;
       // Do not surface personal filenames in lock-screen metadata.
       try { if (typeof MediaMetadata === 'function') session.metadata = new MediaMetadata({ title: 'MineCord Player' }); } catch {}
-      mediaAction('play', play);
-      mediaAction('pause', () => media.pause());
+      mediaAction('play', userPlay);
+      mediaAction('pause', userPause);
       mediaAction('seekto', event => {
         if (Number.isFinite(event.seekTime) && duration()) seekTo(event.seekTime);
       });
@@ -106,6 +110,7 @@
   }
 
   function release() {
+    autoResumeSource = null;
     if (!url) return;
     media.pause();
     if (document.pictureInPictureElement === media) document.exitPictureInPicture().catch(() => {});
@@ -159,6 +164,40 @@
       if (url === current && !media.error) message('Playback did not start. Press Play to retry.');
     }
   }
+  function userPlay() {
+    autoResumeSource = null;
+    play();
+  }
+  function userPause() {
+    autoResumeSource = null;
+    media.pause();
+  }
+  function updateVolume() {
+    if (volumeSupported) media.volume = Number(volume.value) * (inCall && callMode.value === 'quiet' ? 0.25 : 1);
+  }
+  function applyCallPause() {
+    if (inCall && callMode.value === 'pause' && url && !media.paused) {
+      autoResumeSource = url;
+      media.pause();
+    }
+  }
+  document.addEventListener('minecord:player-call-active', event => {
+    if (typeof event.detail !== 'boolean' || inCall === event.detail) return;
+    inCall = event.detail;
+    updateVolume();
+    if (inCall) {
+      applyCallPause();
+    } else {
+      const shouldResume = autoResumeSource && autoResumeSource === url && callMode.value === 'pause';
+      autoResumeSource = null;
+      if (shouldResume && !panel.hidden && media.paused) play();
+    }
+  });
+  callMode.addEventListener('change', () => {
+    autoResumeSource = null;
+    updateVolume();
+    applyCallPause();
+  });
   function seekTo(position) {
     if (duration()) media.currentTime = Math.min(duration(), Math.max(0, position));
   }
@@ -249,7 +288,10 @@
   });
   shuffle.addEventListener('change', () => { history = []; refillShuffle(); });
   seek.addEventListener('input', () => seekTo(Number(seek.value)));
-  volume.addEventListener('input', () => { if (volumeSupported) media.volume = Number(volume.value); });
+  volume.addEventListener('input', updateVolume);
+  media.addEventListener('volumechange', () => {
+    if (volumeSupported && !(inCall && callMode.value === 'quiet')) volume.value = String(media.volume);
+  });
   ['loadedmetadata', 'durationchange'].forEach(name => media.addEventListener(name, () => syncTrackControls()));
   media.addEventListener('timeupdate', () => updateTime());
   media.addEventListener('playing', () => { message(''); syncState(); });
@@ -262,7 +304,7 @@
     }
   });
 
-  button('play').addEventListener('click', () => media.paused ? play() : media.pause());
+  button('play').addEventListener('click', () => media.paused ? userPlay() : userPause());
   button('previous').addEventListener('click', () => move(-1, false));
   button('next').addEventListener('click', () => move(1, false));
   button('close').addEventListener('click', () => close());
