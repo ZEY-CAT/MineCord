@@ -1,0 +1,210 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { test } = require('node:test');
+const staticDir = path.resolve(__dirname, '../public');
+const executable = process.env.MINECORD_TEST_CHROMIUM;
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+async function until(check, description) {
+  const end = Date.now() + 10000;
+  while (Date.now() < end) {
+    const result = await check();
+    if (result) return result;
+    await wait(50);
+  }
+  assert.fail(description);
+}
+
+// Generated sample: ffmpeg -f lavfi -i color=c=green:s=24x16:r=8:d=2 -an -c:v libvpx -b:v 20k pattern.webm
+function writeTone(filename, hz) {
+  const samples = 8 * 8000;
+  const bytes = Buffer.alloc(44 + samples * 2);
+  bytes.write('RIFF', 0);
+  bytes.writeUInt32LE(bytes.length - 8, 4);
+  bytes.write('WAVEfmt ', 8);
+  bytes.writeUInt32LE(16, 16);
+  bytes.writeUInt16LE(1, 20);
+  bytes.writeUInt16LE(1, 22);
+  bytes.writeUInt32LE(8000, 24);
+  bytes.writeUInt32LE(16000, 28);
+  bytes.writeUInt16LE(2, 32);
+  bytes.writeUInt16LE(16, 34);
+  bytes.write('data', 36);
+  bytes.writeUInt32LE(samples * 2, 40);
+  for (let i = 0; i < samples; i++) bytes.writeInt16LE(Math.round(3500 * Math.sin(i * hz * 2 * Math.PI / 8000)), 44 + i * 2);
+  fs.writeFileSync(filename, bytes);
+}
+
+test('web Player opens from the sidebar, decodes local WAV and WebM, and keeps playback while chatting without uploading', {
+  skip: !executable && 'Set MINECORD_TEST_CHROMIUM to Chrome/Chromium.',
+  timeout: 35000
+}, async t => {
+  const requests = [];
+  const site = http.createServer(async (req, res) => {
+    const pathname = new URL(req.url, 'http://127.0.0.1').pathname;
+    let body = '';
+    if (req.method !== 'GET') for await (const chunk of req) body += chunk;
+    requests.push({ url:req.url, body });
+    if (pathname.startsWith('/api/')) return res.writeHead(401, { 'Content-Type': 'application/json' }).end('{}');
+    const filename = path.resolve(staticDir, pathname === '/app' ? 'index.html' : pathname.slice(1));
+    if (!filename.startsWith(staticDir + path.sep) || !fs.existsSync(filename) || !fs.statSync(filename).isFile()) {
+      return res.writeHead(404).end();
+    }
+    const mime = { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css',
+      '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml' }[path.extname(filename)];
+    res.writeHead(200, { 'Content-Type': mime || 'application/octet-stream', 'Cache-Control': 'no-store' });
+    fs.createReadStream(filename).pipe(res);
+  });
+  site.listen(0, '127.0.0.1');
+  await once(site, 'listening');
+  const base = 'http://127.0.0.1:' + site.address().port;
+  const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'minecord-player-browser-'));
+  const browser = spawn(executable, ['--headless', '--no-sandbox', '--disable-gpu',
+    '--disable-dev-shm-usage', '--no-first-run', '--disable-background-networking',
+    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+    '--remote-debugging-port=0', '--user-data-dir=' + profile, 'about:blank'],
+  { stdio: ['ignore', 'ignore', 'pipe'] });
+  let errors = '';
+  let socket;
+  browser.stderr.on('data', chunk => { errors += chunk; });
+  t.after(async () => {
+    socket?.close();
+    if (browser.exitCode == null) {
+      browser.kill();
+      await Promise.race([once(browser, 'exit'), wait(1500)]);
+    }
+    site.closeAllConnections();
+    await new Promise(resolve => site.close(resolve));
+    fs.rmSync(profile, { recursive: true, force: true });
+  });
+  await until(() => errors.includes('DevTools listening on ws://'), 'Chromium did not start');
+  const debuggerBase = errors.match(/DevTools listening on ws:\/\/([^/\s]+)/)[1];
+  const pages = await fetch('http://' + debuggerBase + '/json/list').then(response => response.json());
+  socket = new WebSocket(pages.find(page => page.type === 'page').webSocketDebuggerUrl);
+  await once(socket, 'open');
+  let sequence = 0;
+  const pending = new Map();
+  socket.addEventListener('message', event => {
+    const result = JSON.parse(event.data);
+    const handler = pending.get(result.id);
+    if (!handler) return;
+    pending.delete(result.id);
+    if (result.error) handler.reject(Error(result.error.message));
+    else handler.resolve(result.result);
+  });
+  function cdp(method, params = {}) {
+    const id = ++sequence;
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async function js(expression) {
+    const reply = await cdp('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+    if (reply.exceptionDetails) throw Error(reply.exceptionDetails.exception?.description || reply.exceptionDetails.text);
+    return reply.result.value;
+  }
+  const wav1 = path.join(profile, 'private-01.wav');
+  const wav2 = path.join(profile, 'private-02.wav');
+  const invalid = path.join(profile, 'invalid.wav');
+  writeTone(wav1, 440);
+  writeTone(wav2, 330);
+  fs.writeFileSync(invalid, 'synthetic invalid WAV');
+  const video = path.resolve(__dirname, 'fixtures/minecord-player-pattern.webm');
+
+  await cdp('Emulation.setDeviceMetricsOverride', { width:1200, height:850, deviceScaleFactor:1, mobile:false });
+  await cdp('Page.navigate', { url: base + '/app' });
+  await until(() => js("document.readyState === 'complete' && !!document.getElementById('mcPlayerFiles')"), 'Actual /app failed to load');
+  await js(`(() => {
+    window.syntheticMessages = [];
+    ws = { readyState:WebSocket.OPEN, send(message){ window.syntheticMessages.push(message); } };
+    handle({ type:'ready', me:{ id:'synthetic-player-id', username:'synthetic_player' }, servers:[], online:[], friends:['synthetic_friend'] });
+    releaseMineCordSessionCheck();
+    show('login', false);
+    window.releasedBlobUrls = [];
+    const revoke = URL.revokeObjectURL;
+    URL.revokeObjectURL = function(url) { window.releasedBlobUrls.push(url); return revoke.call(this, url); };
+  })()`);
+  await until(() => js("!document.querySelector('.app').inert"), 'Test sign-in did not activate app');
+  const get = id => 'document.getElementById(' + JSON.stringify(id) + ')';
+  async function tap(selector) {
+    const { x, y } = await js(`(() => {
+      const item = document.querySelector(${JSON.stringify(selector)});
+      item.scrollIntoView({block:'nearest'});
+      const r = item.getBoundingClientRect();
+      if (!r.width || !r.height) throw new Error('Not interactable: ' + item.outerHTML);
+      return {x:r.left + r.width / 2, y:r.top + r.height / 2};
+    })()`);
+    await cdp('Input.dispatchMouseEvent', { type:'mousePressed', x,y, button:'left', clickCount:1 });
+    await cdp('Input.dispatchMouseEvent', { type:'mouseReleased', x,y, button:'left', clickCount:1 });
+  }
+  async function setFiles(paths) {
+    const { root } = await cdp('DOM.getDocument');
+    const { nodeId } = await cdp('DOM.querySelector', { nodeId:root.nodeId, selector:'#mcPlayerFiles' });
+    await cdp('DOM.setFileInputFiles', { nodeId, files:paths });
+  }
+  const media = get('mcPlayerMedia');
+  const player = get('mcPlayer');
+  const action = name => '[data-player-action="' + name + '"]';
+  await tap('.app [data-mc-player-open]');
+  assert.equal(await js(`!${player}.hidden && document.activeElement.id === "mcPlayerTitle"`), true);
+  await setFiles([wav1, wav2, video]);
+  await until(() => js(`${media}.duration === 8 && ${get('mcPlayerQueue')}.options.length === 3`), 'WAV selection did not decode locally');
+  assert.equal(await js(`${media}.paused && ${media}.hidden && ${media}.src.startsWith('blob:')`), true);
+  assert.equal(await js('navigator.mediaSession.metadata.title'), 'MineCord Player');
+  const firstSource = await js(`${media}.src`);
+  await tap(action('play'));
+  await until(() => js(`!${media}.paused && ${media}.currentTime > 0.05`), 'WAV did not actually play');
+  await tap(action('view'));
+  assert.equal(await js(`${player}.dataset.view`), 'mini');
+  const beforeChat = await js(`${media}.currentTime`);
+  await js("openDM('synthetic_friend')");
+  await until(() => js(`!document.getElementById('composer').hidden && !${media}.paused && ${media}.currentTime > ${beforeChat}`), 'Chat navigation broke local playback');
+  await tap(action('next'));
+  await until(() => js(`${get('mcPlayerTrack')}.textContent === "private-02.wav" && !${media}.paused`), 'Next track did not play');
+  assert.equal(await js(`window.releasedBlobUrls.includes(${JSON.stringify(firstSource)})`), true);
+  await tap(action('previous'));
+  await until(() => js(`${get('mcPlayerTrack')}.textContent === "private-01.wav" && !${media}.paused`), 'Previous track did not play');
+  await tap(action('view'));
+  await tap(action('play'));
+  await until(() => js(`${media}.paused && ${get('mcPlayerSeek')}.max === "8"`), 'Pause/update seek range did not work');
+  await js(`
+    ${get('mcPlayerSeek')}.value = '3';
+    ${get('mcPlayerSeek')}.dispatchEvent(new Event('input'));
+    ${get('mcPlayerVolume')}.value = '0.3';
+    ${get('mcPlayerVolume')}.dispatchEvent(new Event('input'));
+  `);
+  assert.equal(await js(`${media}.currentTime === 3 && ${media}.volume === 0.3`), true);
+  await js(`
+    ${get('mcPlayerQueue')}.value = '2';
+    ${get('mcPlayerQueue')}.dispatchEvent(new Event('change'));
+  `);
+  await until(() => js(`!${media}.hidden && ${media}.videoWidth === 24 && ${media}.videoHeight === 16`), 'WebM did not decode to video frames');
+  await tap(action('play'));
+  await until(() => js(`!${media}.paused && ${media}.currentTime > 0.03`), 'WebM did not actually play');
+  await tap(action('close'));
+  assert.equal(await js(`${player}.hidden && ${media}.paused && !${media}.hasAttribute('src') && !${get('mcPlayerQueue')}.options.length`), true);
+  assert.equal(await js('navigator.mediaSession.metadata === null'), true);
+
+  await cdp('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
+  await tap('#sideDrawerBtn');
+  await until(() => js("Math.abs(document.getElementById('sideDrawer').getBoundingClientRect().left) < 1"), 'Mobile navigation did not open');
+  await tap('#sideDrawer [data-mc-player-open]');
+  assert.equal(await js(`!${player}.hidden && !document.getElementById('sideDrawer').classList.contains('open')`), true);
+  assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
+  await setFiles([invalid]);
+  await until(() => js(`${get('mcPlayerStatus')}.textContent.includes("could not be played")`), 'Corrupt WAV lacked an actionable error');
+  const lastSource = await js(`${media}.src`);
+  await js("dispatchEvent(new PageTransitionEvent('pagehide'))");
+  assert.equal(await js(`${player}.hidden && window.releasedBlobUrls.includes(${JSON.stringify(lastSource)})`), true);
+  const privateTrace = /private-0|pattern\.webm|RIFF|blob:/;
+  assert(requests.every(({ body, url }) => !privateTrace.test(body + url)));
+  assert((await js('window.syntheticMessages')).every(message => !privateTrace.test(message)));
+});

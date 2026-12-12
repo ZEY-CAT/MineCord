@@ -1,0 +1,299 @@
+'use strict';
+
+(() => {
+  const byId = id => document.getElementById(id);
+  const panel = byId('mcPlayer');
+  const media = byId('mcPlayerMedia');
+  const files = byId('mcPlayerFiles');
+  const launchers = [...document.querySelectorAll('[data-mc-player-open]')];
+  if (!panel || !media?.canPlayType || !files || typeof URL.createObjectURL !== 'function') return;
+
+  const button = name => panel.querySelector('[data-player-action="' + name + '"]');
+  const queueSelect = byId('mcPlayerQueue');
+  const track = byId('mcPlayerTrack');
+  const status = byId('mcPlayerStatus');
+  const seek = byId('mcPlayerSeek');
+  const volume = byId('mcPlayerVolume');
+  const shuffle = byId('mcPlayerShuffle');
+  const repeat = byId('mcPlayerRepeat');
+  const session = navigator.mediaSession;
+  const sessionActions = ['play', 'pause', 'previoustrack', 'nexttrack', 'seekto'];
+  const maxFiles = 50;
+  let queue = [];
+  let index = -1;
+  let history = [];
+  let upNext = [];
+  let url = null;
+  let ownsSession = false;
+  let lastDisplayedSecond = -1;
+  let opener = null;
+  let volumeSupported = false;
+  // iOS implementations may expose volume but ignore all writes.
+  const initialVolume = media.volume;
+  try {
+    const probe = initialVolume === 0.5 ? 0.25 : 0.5;
+    media.volume = probe;
+    volumeSupported = media.volume === probe;
+    media.volume = initialVolume;
+  } catch {}
+  volume.value = String(media.volume);
+  byId('mcPlayerVolumeLabel').hidden = !volumeSupported;
+
+  const message = text => {
+    status.textContent = text;
+    status.hidden = !text;
+  };
+  const nameOf = item => item.file.name || 'Local file';
+  const duration = () => Number.isFinite(media.duration) && media.duration > 0 ? media.duration : 0;
+  const time = seconds => {
+    const n = Math.floor(Math.max(seconds, 0));
+    return Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
+  };
+  const updateTime = (force = false) => {
+    const length = duration();
+    const position = Number.isFinite(media.currentTime) ? media.currentTime : 0;
+    const seconds = Math.floor(position);
+    if (force || !seek.matches(':active')) seek.value = String(position);
+    if (force || seconds !== lastDisplayedSecond) {
+      lastDisplayedSecond = seconds;
+      byId('mcPlayerTime').textContent = time(position) + ' / ' + time(length);
+    }
+    if (force) {
+      seek.max = String(length);
+      seek.value = String(position);
+      seek.disabled = !length;
+    }
+  };
+
+  const mediaAction = (action, handler) => {
+    try { session?.setActionHandler(action, handler); } catch {} // Available actions vary by engine.
+  };
+  function syncState() {
+    button('play').textContent = media.paused ? 'Play' : 'Pause';
+    if (ownsSession) {
+      try { session.playbackState = media.paused ? 'paused' : 'playing'; } catch {}
+    }
+  }
+  function syncTrackControls() {
+    const item = queue[index];
+    byId('mcPlayerNow').hidden = !item;
+    byId('mcPlayerDetails').hidden = !item;
+    byId('mcPlayerQueueLabel').hidden = !item;
+    queueSelect.value = String(index);
+    track.textContent = item ? nameOf(item) : '';
+    track.title = item ? nameOf(item) : '';
+    media.hidden = !item?.video;
+    button('fullscreen').hidden = !item?.video || !(document.fullscreenEnabled && media.requestFullscreen
+      || media.webkitSupportsFullscreen && media.webkitEnterFullscreen);
+    button('pip').hidden = !item?.video || !document.pictureInPictureEnabled || !media.requestPictureInPicture;
+    button('previous').hidden = button('next').hidden = shuffle.closest('label').hidden = queue.length < 2;
+    if (item && session && !ownsSession) {
+      ownsSession = true;
+      // Do not surface personal filenames in lock-screen metadata.
+      try { if (typeof MediaMetadata === 'function') session.metadata = new MediaMetadata({ title: 'MineCord Player' }); } catch {}
+      mediaAction('play', play);
+      mediaAction('pause', () => media.pause());
+      mediaAction('seekto', event => {
+        if (Number.isFinite(event.seekTime) && duration()) seekTo(event.seekTime);
+      });
+    }
+    if (item && ownsSession) {
+      mediaAction('previoustrack', queue.length > 1 ? () => move(-1, false) : null);
+      mediaAction('nexttrack', queue.length > 1 ? () => move(1, false) : null);
+    }
+    updateTime(true);
+    syncState();
+  }
+
+  function release() {
+    if (!url) return;
+    media.pause();
+    if (document.pictureInPictureElement === media) document.exitPictureInPicture().catch(() => {});
+    if (document.fullscreenElement === media) document.exitFullscreen().catch(() => {});
+    if (media.webkitDisplayingFullscreen) {
+      try { media.webkitExitFullscreen(); } catch {}
+    }
+    media.removeAttribute('src');
+    media.load();
+    URL.revokeObjectURL(url);
+    url = null;
+  }
+  function close(focus = true) {
+    release();
+    queue = [];
+    history = [];
+    upNext = [];
+    index = -1;
+    files.value = '';
+    queueSelect.replaceChildren();
+    panel.hidden = true;
+    launchers.forEach(item => item.setAttribute('aria-expanded', 'false'));
+    if (ownsSession) {
+      ownsSession = false;
+      sessionActions.forEach(action => mediaAction(action, null));
+      try { session.metadata = null; session.playbackState = 'none'; } catch {}
+    }
+    message('');
+    syncTrackControls();
+    if (focus) (opener?.closest('#sideDrawer') ? byId('sideDrawerBtn') : opener)?.focus();
+    opener = null;
+  }
+  function setView(mode) {
+    panel.dataset.view = mode;
+    button('view').textContent = mode === 'mini' ? 'Expand' : 'Minimize';
+    launchers.forEach(item => item.setAttribute('aria-expanded', String(!panel.hidden && mode === 'full')));
+  }
+  function open(event) {
+    if (panel.closest('[inert]')) return;
+    opener = event.currentTarget;
+    if (opener.closest('#sideDrawer') && typeof closeDrawer === 'function') closeDrawer('side');
+    panel.hidden = false;
+    setView('full');
+    byId('mcPlayerTitle').focus();
+  }
+  async function play() {
+    const current = url;
+    if (!current) return;
+    try { await media.play(); }
+    catch {
+      if (url === current && !media.error) message('Playback did not start. Press Play to retry.');
+    }
+  }
+  function seekTo(position) {
+    if (duration()) media.currentTime = Math.min(duration(), Math.max(0, position));
+  }
+  function refillShuffle() {
+    upNext = queue.map((_, candidate) => candidate).filter(candidate => candidate !== index);
+    for (let i = upNext.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [upNext[i], upNext[j]] = [upNext[j], upNext[i]];
+    }
+  }
+  function select(next, autoplay) {
+    if (!queue[next]) return;
+    release();
+    index = next;
+    try { url = URL.createObjectURL(queue[index].file); }
+    catch {
+      message('Could not open this local file.');
+      syncTrackControls();
+      return;
+    }
+    message('');
+    media.src = url;
+    syncTrackControls();
+    if (autoplay) play();
+  }
+  function move(delta, ended) {
+    if (index < 0) return;
+    if (ended && repeat.checked) {
+      seekTo(0);
+      play();
+      return;
+    }
+    if (shuffle.checked && queue.length > 1) {
+      let next;
+      if (delta < 0) {
+        next = history.pop();
+        if (next === undefined) { seekTo(0); return; }
+        upNext.unshift(index);
+      } else {
+        if (!upNext.length && ended) { syncState(); return; }
+        if (!upNext.length) refillShuffle();
+        next = upNext.shift();
+        history.push(index);
+        if (history.length > maxFiles) history.shift();
+      }
+      select(next, true);
+    } else if (!ended || index + 1 < queue.length) {
+      select((index + delta + queue.length) % queue.length, true);
+    } else {
+      syncState();
+    }
+  }
+
+  function classify(file) {
+    const extension = file.name.split('.').at(-1)?.toLowerCase() || '';
+    const types = {
+      mp3: 'audio/mpeg', wav: 'audio/wav', flac: 'audio/flac', ogg: 'audio/ogg',
+      oga: 'audio/ogg', ogv: 'video/ogg', opus: 'audio/ogg', m4a: 'audio/mp4',
+      mp4: 'video/mp4', webm: 'video/webm', aac: 'audio/aac', mov: 'video/quicktime'
+    };
+    const declared = /^(audio|video)\//i.test(file.type) ? file.type : '';
+    const type = [declared, types[extension]].find(candidate => candidate && media.canPlayType(candidate));
+    return type && file.size ? { file, video: type.startsWith('video/') } : null;
+  }
+
+  files.addEventListener('change', () => {
+    const chosen = Array.from(files.files || []);
+    files.value = '';
+    if (!chosen.length) return;
+    const playable = chosen.slice(0, maxFiles).map(classify).filter(Boolean);
+    if (!playable.length) {
+      message('No playable files selected. Try a format your browser supports, such as WAV or WebM.');
+      return;
+    }
+    queue = playable;
+    history = [];
+    queueSelect.replaceChildren(...queue.map((item, position) => new Option(nameOf(item), String(position))));
+    select(0, false);
+    refillShuffle();
+    if (url && playable.length < chosen.length) {
+      message('Some files were skipped. The queue accepts up to ' + maxFiles + ' supported files.');
+    }
+  });
+  queueSelect.addEventListener('change', () => {
+    select(Number(queueSelect.value), !media.paused);
+    history = [];
+    refillShuffle();
+  });
+  shuffle.addEventListener('change', () => { history = []; refillShuffle(); });
+  seek.addEventListener('input', () => seekTo(Number(seek.value)));
+  volume.addEventListener('input', () => { if (volumeSupported) media.volume = Number(volume.value); });
+  ['loadedmetadata', 'durationchange'].forEach(name => media.addEventListener(name, () => syncTrackControls()));
+  media.addEventListener('timeupdate', () => updateTime());
+  media.addEventListener('playing', () => { message(''); syncState(); });
+  media.addEventListener('pause', syncState);
+  media.addEventListener('ended', () => move(1, true));
+  media.addEventListener('error', () => {
+    if (url && media.error) {
+      message('This file could not be played. Its format or codec may not be supported.');
+      syncState();
+    }
+  });
+
+  button('play').addEventListener('click', () => media.paused ? play() : media.pause());
+  button('previous').addEventListener('click', () => move(-1, false));
+  button('next').addEventListener('click', () => move(1, false));
+  button('close').addEventListener('click', () => close());
+  button('view').addEventListener('click', () => {
+    if (!queue.length) { close(); return; }
+    setView(panel.dataset.view === 'mini' ? 'full' : 'mini');
+  });
+  button('fullscreen').addEventListener('click', async () => {
+    try {
+      if (document.fullscreenEnabled && media.requestFullscreen) await media.requestFullscreen();
+      else media.webkitEnterFullscreen();
+    } catch { message('Fullscreen is unavailable for this video.'); }
+  });
+  button('pip').addEventListener('click', async () => {
+    try {
+      if (document.pictureInPictureElement === media) await document.exitPictureInPicture();
+      else await media.requestPictureInPicture();
+    } catch { message('Picture-in-picture is unavailable for this video.'); }
+  });
+  const syncFullscreenControls = () => {
+    media.controls = document.fullscreenElement === media || !!media.webkitDisplayingFullscreen;
+  };
+  document.addEventListener('fullscreenchange', syncFullscreenControls);
+  ['webkitbeginfullscreen', 'webkitendfullscreen'].forEach(name =>
+    media.addEventListener(name, syncFullscreenControls));
+  ['enterpictureinpicture', 'leavepictureinpicture'].forEach(name =>
+    media.addEventListener(name, () => {
+      button('pip').textContent = document.pictureInPictureElement === media ? 'Exit picture-in-picture' : 'Picture-in-picture';
+    }));
+  launchers.forEach(item => { item.hidden = false; item.addEventListener('click', open); });
+  byId('signOut')?.addEventListener('click', () => close(false), true);
+  // Clear file handles even if the browser keeps this page in its back/forward cache.
+  addEventListener('pagehide', () => close(false));
+})();
