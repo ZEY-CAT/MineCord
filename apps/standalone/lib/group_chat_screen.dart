@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'chat_timeline.dart';
 import 'group_chat.dart';
 import 'minecord_api.dart';
 import 'message_removals.dart';
@@ -419,8 +420,7 @@ class _ConversationState extends State<GroupConversationScreen> {
                 if (messages.isEmpty && pending == null) {
                   return const Center(child: Text('No messages yet.'));
                 }
-                return ListView.builder(
-                  reverse: true,
+                return ChatTimeline(
                   itemCount: messages.length + (pending == null ? 0 : 1),
                   itemBuilder: (context, index) {
                     if (pending != null) {

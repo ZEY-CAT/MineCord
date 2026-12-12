@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:minecord_standalone/chat_timeline.dart';
 import 'package:minecord_standalone/main.dart';
 import 'package:minecord_standalone/messaging_privacy.dart';
 import 'package:minecord_standalone/minecord_api.dart';
@@ -72,6 +73,17 @@ class FixtureApi implements MineCordApi {
   ) async => null;
   @override
   void close() {}
+}
+
+class _DeepHistoryFixture extends FixtureApi {
+  @override
+  Future<List<MineCordRecord>> fetchDirectMessages(String peerId) async {
+    directHistoryReads++;
+    return [
+      for (var i = 0; i < 100; i++)
+        {'id': 'fixture-$i', 'from': peerId, 'text': 'History item $i'},
+    ];
+  }
 }
 
 class _OnboardingFixtureApi extends FixtureApi implements AccountOnboardingApi {
@@ -201,6 +213,45 @@ Future<void> signIn(WidgetTester tester, FixtureApi api) async {
 }
 
 void main() {
+  testWidgets(
+    'jump to latest returns to the live edge without rereading chat',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1100, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final api = _DeepHistoryFixture();
+      await signIn(tester, api);
+      await tester.tap(find.text('Friend'));
+      await tester.pumpAndSettle();
+      final timeline = find.byType(ChatTimeline);
+      final list = find.descendant(
+        of: timeline,
+        matching: find.byType(ListView),
+      );
+      expect(find.text('History item 99'), findsOneWidget);
+      expect(find.text('Jump to latest'), findsNothing);
+      await tester.drag(list, const Offset(0, 450));
+      await tester.pumpAndSettle();
+      expect(find.text('Jump to latest'), findsOneWidget);
+      expect(find.text('History item 99').hitTestable(), findsNothing);
+      final reads = api.directHistoryReads;
+      await tester.tap(find.text('Jump to latest'));
+      await tester.pumpAndSettle();
+      expect(find.text('History item 99').hitTestable(), findsOneWidget);
+      expect(find.text('Jump to latest'), findsNothing);
+      expect(api.directHistoryReads, reads);
+
+      await tester.drag(list, const Offset(0, 450));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('general'));
+      await tester.pumpAndSettle();
+      expect(find.text('Channel history').hitTestable(), findsOneWidget);
+      expect(find.text('Jump to latest'), findsNothing);
+      await tester.tap(find.text('Friend'));
+      await tester.pumpAndSettle();
+      expect(find.text('History item 99').hitTestable(), findsOneWidget);
+    },
+  );
+
   testWidgets(
     'reports a server from its actual native channel without sending chat',
     (tester) async {

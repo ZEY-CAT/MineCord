@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'chat_timeline.dart';
 import 'account_onboarding.dart';
 import 'community_rules_screen.dart';
 import 'report_message_dialog.dart';
@@ -2526,8 +2527,8 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
         Expanded(
           child: history.isEmpty && !loading && _pendingSend?.thread != thread
               ? const Center(child: Text('No messages yet.'))
-              : ListView.builder(
-                  reverse: true,
+              : ChatTimeline(
+                  key: ValueKey(thread),
                   itemCount:
                       history.length + (_pendingSend?.thread == thread ? 1 : 0),
                   itemBuilder: (context, index) {
