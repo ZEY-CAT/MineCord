@@ -294,7 +294,13 @@
   });
   ['loadedmetadata', 'durationchange'].forEach(name => media.addEventListener(name, () => syncTrackControls()));
   media.addEventListener('timeupdate', () => updateTime());
-  media.addEventListener('playing', () => { message(''); syncState(); });
+  media.addEventListener('playing', () => {
+    // Fullscreen/native controls can resume the element without our Play handler.
+    // Do not restart it later if the user subsequently pauses it again.
+    if (!media.paused) autoResumeSource = null;
+    message('');
+    syncState();
+  });
   media.addEventListener('pause', syncState);
   media.addEventListener('ended', () => move(1, true));
   media.addEventListener('error', () => {
