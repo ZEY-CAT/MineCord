@@ -10,6 +10,8 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.OpenableColumns
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
@@ -41,6 +43,19 @@ internal class AndroidLocalPlayer(private val activity: Activity, messenger: Bin
     private var title: String? = null
     private var state = "empty"
     private var error: String? = null
+    private val events = Handler(Looper.getMainLooper())
+    private var durationMs = 0
+    private var seekAvailable = false
+    private val seekTimeout = Runnable {
+        if (seekPending) {
+            seekPending = false
+            seekAvailable = false
+            error = "Seeking is unavailable for this audio file."
+            publish()
+        }
+    }
+    private var seekPending = false
+    private var volume = 1.0
 
     init {
         channel.setMethodCallHandler { call, result ->
@@ -66,13 +81,26 @@ internal class AndroidLocalPlayer(private val activity: Activity, messenger: Bin
                 }
                 "play" -> { play(); result.success(snapshot()) }
                 "pause" -> { pause(); result.success(snapshot()) }
+                "seek" -> { seek(call.arguments as? Int); result.success(snapshot()) }
+                "volume" -> { setVolume(call.arguments as? Double); result.success(snapshot()) }
                 "clear" -> { clear(); result.success(snapshot()) }
                 else -> result.notImplemented()
             }
         }
     }
 
-    private fun snapshot() = mapOf("title" to title, "state" to state, "error" to error, "picking" to picking)
+    private fun snapshot(): Map<String, Any?> {
+        val positioned = durationMs > 0 && (state == "ready" || state == "playing")
+        val position = if (positioned) {
+            runCatching { player?.currentPosition }.getOrNull()?.coerceIn(0, durationMs)
+        } else null
+        return mapOf(
+            "title" to title, "state" to state, "error" to error, "picking" to picking,
+            "durationMs" to durationMs, "positionMs" to position, "seeking" to seekPending,
+            "canSeek" to seekAvailable,
+            "volume" to volume,
+        )
+    }
     private fun publish() { channel.invokeMethod("changed", snapshot()) }
 
     fun onVisibility(visible: Boolean) {
@@ -100,7 +128,19 @@ internal class AndroidLocalPlayer(private val activity: Activity, messenger: Bin
             state = "loading"
             selected.setAudioAttributes(attributes)
             selected.setOnPreparedListener {
-                if (player === it) { state = "ready"; publish() }
+                if (player === it) {
+                    durationMs = runCatching { it.duration }.getOrDefault(0).coerceAtLeast(0)
+                    seekAvailable = durationMs > 0
+                    state = "ready"
+                    publish()
+                }
+            }
+            selected.setOnSeekCompleteListener {
+                if (player === it && seekPending) {
+                    events.removeCallbacks(seekTimeout)
+                    seekPending = false
+                    publish()
+                }
             }
             selected.setOnCompletionListener {
                 if (player === it) { abandonFocus(); state = "ready"; publish() }
@@ -136,11 +176,45 @@ internal class AndroidLocalPlayer(private val activity: Activity, messenger: Bin
             if (Build.VERSION.SDK_INT >= 33) activity.registerReceiver(noisy, filter, Context.RECEIVER_NOT_EXPORTED)
             else activity.registerReceiver(noisy, filter)
             watchingOutput = true
+            selected.setVolume(volume.toFloat(), volume.toFloat())
             selected.start()
             error = null
             state = "playing"
             publish()
         } catch (_: RuntimeException) { fail() }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun seek(requested: Int?) {
+        if (requested == null || !seekAvailable || seekPending ||
+            (state != "ready" && state != "playing")) return
+        val selected = player ?: return
+        val destination = requested.coerceIn(0, durationMs)
+        try {
+            seekPending = true
+            error = null
+            if (Build.VERSION.SDK_INT >= 26) selected.seekTo(destination.toLong(), MediaPlayer.SEEK_CLOSEST)
+            else selected.seekTo(destination)
+            events.postDelayed(seekTimeout, 4000L)
+        } catch (_: RuntimeException) {
+            seekPending = false
+            seekAvailable = false
+            error = "This audio file could not seek to that position."
+        }
+    }
+
+    private fun setVolume(requested: Double?) {
+        if (requested == null || !requested.isFinite() ||
+            (state != "ready" && state != "playing")) return
+        val selected = player ?: return
+        val next = requested.coerceIn(0.0, 1.0)
+        try {
+            selected.setVolume(next.toFloat(), next.toFloat())
+            volume = next
+            error = null
+        } catch (_: RuntimeException) {
+            error = "The player could not change its volume."
+        }
     }
 
     private fun pause() {
@@ -172,6 +246,10 @@ internal class AndroidLocalPlayer(private val activity: Activity, messenger: Bin
         abandonFocus()
         title = null
         error = null
+        events.removeCallbacks(seekTimeout)
+        durationMs = 0
+        seekPending = false
+        seekAvailable = false
         state = "empty"
     }
 
@@ -183,6 +261,7 @@ internal class AndroidLocalPlayer(private val activity: Activity, messenger: Bin
 
     private fun clear() {
         acceptDocument = false
+        volume = 1.0
         reset()
         publish()
     }

@@ -2063,6 +2063,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       context: context,
       useRootNavigator: true,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (context) {
         _localPlayerRoute = ModalRoute.of<void>(context);
         return const NativeLocalPlayer();
