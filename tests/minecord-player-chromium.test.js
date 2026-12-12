@@ -173,6 +173,14 @@ test('web Player opens from the sidebar, decodes local WAV and WebM, and keeps p
   await tap(action('previous'));
   await until(() => js(`${get('mcPlayerTrack')}.textContent === "private-01.wav" && !${media}.paused`), 'Previous track did not play');
   await tap(action('view'));
+  await js(`${get('mcPlayerShuffle')}.checked = true; ${get('mcPlayerShuffle')}.dispatchEvent(new Event('change'))`);
+  await tap(action('next'));
+  await until(() => js(`${get('mcPlayerQueue')}.value !== '0' && !${media}.paused`), 'Shuffle did not select another track');
+  await tap(action('previous'));
+  await until(() => js(`${get('mcPlayerQueue')}.value === '0' && !${media}.paused`), 'Shuffle Previous did not return to prior track');
+  await js(`${get('mcPlayerRepeat')}.checked = true; ${media}.currentTime = 7.98`);
+  await until(() => js(`!${media}.paused && ${media}.currentTime < 2 && ${get('mcPlayerQueue')}.value === '0'`), 'Repeat did not restart the same track');
+  await js(`${get('mcPlayerRepeat')}.checked = false; ${get('mcPlayerShuffle')}.checked = false; ${get('mcPlayerShuffle')}.dispatchEvent(new Event('change'))`);
   await tap(action('play'));
   await until(() => js(`${media}.paused && ${get('mcPlayerSeek')}.max === "8"`), 'Pause/update seek range did not work');
   await js(`
@@ -182,6 +190,37 @@ test('web Player opens from the sidebar, decodes local WAV and WebM, and keeps p
     ${get('mcPlayerVolume')}.dispatchEvent(new Event('input'));
   `);
   assert.equal(await js(`${media}.currentTime === 3 && ${media}.volume === 0.3`), true);
+  const callMode = get('mcPlayerCallMode');
+  const changeCallMode = value => js(`${callMode}.value = '${value}'; ${callMode}.dispatchEvent(new Event('change'))`);
+  // Drive the production call UI through a synthetic remote membership lifecycle.
+  const callStart = () => js(`activeCall = {
+    id:'synthetic-call', type:'private', mediaType:'audio',
+    participants:new Set([me.username, 'synthetic_friend']), invited:new Set(), declined:new Set()
+  }; renderCallBar()`);
+  const callEnd = () => js('finishCall(false)');
+  await changeCallMode('pause');
+  await callStart();
+  await callEnd();
+  assert.equal(await js(`${media}.paused`), true, 'Never resume a track paused before the call');
+  await tap(action('play'));
+  await until(() => js(`!${media}.paused`), 'Track did not start before simulated call');
+  await callStart();
+  assert.equal(await js(`${media}.paused`), true, 'Opt-in pause must activate for a joined call');
+  await callEnd();
+  await until(() => js(`!${media}.paused`), 'Call end did not resume affected playback');
+  await changeCallMode('quiet');
+  await callStart();
+  assert.equal(await js(`${media}.volume`), 0.075, 'Opt-in volume reduction');
+  await js(`${get('mcPlayerVolume')}.value = '0.6'; ${get('mcPlayerVolume')}.dispatchEvent(new Event('input'))`);
+  assert.equal(await js(`${media}.volume`), 0.15, 'User changes desired volume during call');
+  await callEnd();
+  assert.equal(await js(`${media}.volume`), 0.6, 'Restore latest user volume, not stale volume');
+  await changeCallMode('keep');
+  await callStart();
+  assert.equal(await js(`!${media}.paused && ${media}.volume === 0.6`), true, 'Keep must not change playback');
+  await callEnd();
+  await tap(action('play'));
+  await until(() => js(`${media}.paused`), 'Track did not pause before selecting video');
   await js(`
     ${get('mcPlayerQueue')}.value = '2';
     ${get('mcPlayerQueue')}.dispatchEvent(new Event('change'));
@@ -189,6 +228,12 @@ test('web Player opens from the sidebar, decodes local WAV and WebM, and keeps p
   await until(() => js(`!${media}.hidden && ${media}.videoWidth === 24 && ${media}.videoHeight === 16`), 'WebM did not decode to video frames');
   await tap(action('play'));
   await until(() => js(`!${media}.paused && ${media}.currentTime > 0.03`), 'WebM did not actually play');
+  if (await js('document.fullscreenEnabled')) {
+    await tap(action('fullscreen'));
+    await until(() => js(`document.fullscreenElement === ${media} && ${media}.controls`), 'Fullscreen video did not expose playback controls');
+    await js('document.exitFullscreen()');
+    await until(() => js(`!${media}.controls`), 'Fullscreen exit did not restore the in-panel controls');
+  }
   await tap(action('close'));
   assert.equal(await js(`${player}.hidden && ${media}.paused && !${media}.hasAttribute('src') && !${get('mcPlayerQueue')}.options.length`), true);
   assert.equal(await js('navigator.mediaSession.metadata === null'), true);

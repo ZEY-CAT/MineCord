@@ -11,7 +11,7 @@
 #mcPlayerTitle { flex:1 1 auto; margin:0; font-size:1rem; }
 #mcPlayerBody { display:grid; gap:4px; margin-block:6px; }
 #mcPlayer .mcPlayerPrivacy, #mcPlayerStatus { margin:2px 0; font-size:.85rem; color:var(--muted); }
-#mcPlayer :is(.mcPlayerFile,#mcPlayerQueueLabel) { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+#mcPlayer :is(.mcPlayerFile,.mcPlayerCall,#mcPlayerQueueLabel) { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
 #mcPlayer :is(select,input[type=file]) { box-sizing:border-box; max-width:100%; min-width:0; }
 #mcPlayerNow { justify-content:space-between; }
 #mcPlayerTrack { flex:1 1 9rem; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }

@@ -816,7 +816,15 @@
     }
   }
 
+  let playerCallActive = false;
   function renderCallBar() {
+    const joinedForPlayback = Boolean(voiceRoom || (activeCall?.participants.size >= 2 && activeCall.participants.has(me?.username)));
+    if (joinedForPlayback !== playerCallActive) {
+      playerCallActive = joinedForPlayback;
+      if (typeof CustomEvent === 'function') {
+        document.dispatchEvent?.(new CustomEvent('minecord:player-call-active', { detail: playerCallActive }));
+      }
+    }
     const visible = callPanelVisible();
     show('callBar', visible);
     if (!visible) {

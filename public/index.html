@@ -465,6 +465,13 @@ body.presence-dnd .count{display:none!important}
       <input id="mcPlayerFiles" type="file" accept="audio/*,video/*,.flac,.ogg,.opus,.webm,.mp4,.m4a,.wav,.mp3" multiple>
     </label>
     <p class="mcPlayerPrivacy">Files play only on this device. The queue is not saved or shared.</p>
+    <label class="mcPlayerCall">During MineCord calls
+      <select id="mcPlayerCallMode">
+        <option value="keep">Keep playing</option>
+        <option value="pause">Pause, then resume</option>
+        <option value="quiet">Lower volume</option>
+      </select>
+    </label>
     <label id="mcPlayerQueueLabel" hidden>Queue
       <select id="mcPlayerQueue" aria-label="Playback queue"></select>
     </label>
