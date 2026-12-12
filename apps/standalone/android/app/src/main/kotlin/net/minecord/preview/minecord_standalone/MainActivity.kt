@@ -19,6 +19,7 @@ class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var inBackground = false
     private var browserAuth: MethodChannel? = null
+    private var localPlayer: AndroidLocalPlayer? = null
     private var releaseUpdates: AndroidReleaseUpdates? = null
 
     private fun openAuthorization(raw: String?): Boolean {
@@ -63,6 +64,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         releaseUpdates = AndroidReleaseUpdates(this, flutterEngine.dartExecutor.binaryMessenger)
+        localPlayer = AndroidLocalPlayer(this, flutterEngine.dartExecutor.binaryMessenger)
         browserAuth = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "net.minecord/browser-auth")
         browserAuth?.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -97,6 +99,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        localPlayer?.dispose()
+        localPlayer = null
         releaseUpdates?.dispose()
         releaseUpdates = null
         browserAuth?.setMethodCallHandler(null)
@@ -112,12 +116,21 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         inBackground = false
+        localPlayer?.onVisibility(true)
         notifications.cancel(ALERT_ID)
     }
 
     override fun onPause() {
         inBackground = true
+        localPlayer?.onVisibility(false)
         super.onPause()
+    }
+
+    @Deprecated("Legacy activity result for the Android document picker")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (localPlayer?.onActivityResult(requestCode, resultCode, data) != true) {
+            super.onActivityResult(requestCode, resultCode, data)
+        }
     }
 
     override fun onRequestPermissionsResult(

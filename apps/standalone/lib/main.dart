@@ -41,6 +41,7 @@ import 'native_oauth.dart';
 import 'native_quests_screen.dart';
 import 'native_shop_screen.dart';
 import 'native_flappy_screen.dart';
+import 'native_local_player.dart';
 import 'native_paintball_screen.dart';
 import 'native_snake_screen.dart';
 import 'native_tic_tac_toe_screen.dart';
@@ -1360,6 +1361,13 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
 
   int _clearAccount({required bool busy, String? message}) {
     final g = ++generation;
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      final playerRoute = _localPlayerRoute;
+      if (playerRoute != null && playerRoute.isActive) {
+        playerRoute.navigator?.removeRoute(playerRoute);
+      }
+      unawaited(clearNativePlayer());
+    }
     inbox?.startSession(null);
     friendActivity.startSession(null);
     nativeCalls?.setAccount(null);
@@ -2047,6 +2055,22 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     await calls.startGroup(chosen.toList(growable: false), media);
   }
 
+  ModalRoute<void>? _localPlayerRoute;
+
+  Future<void> openLocalPlayer(BuildContext context) async {
+    if (account == null || _localPlayerRoute != null) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      showDragHandle: true,
+      builder: (context) {
+        _localPlayerRoute = ModalRoute.of<void>(context);
+        return const NativeLocalPlayer();
+      },
+    );
+    _localPlayerRoute = null;
+  }
+
   Widget directory() => Column(
     children: [
       if (loadingDirectory) const LinearProgressIndicator(),
@@ -2054,6 +2078,14 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       Expanded(
         child: ListView(
           children: [
+            if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+              Builder(
+                builder: (context) => ListTile(
+                  leading: const Icon(Icons.music_note_outlined),
+                  title: const Text('MineCord Player'),
+                  onTap: () => unawaited(openLocalPlayer(context)),
+                ),
+              ),
             Builder(
               builder: (context) => ListTile(
                 title: const Text('Friends & direct messages'),
