@@ -398,6 +398,7 @@ body.presence-dnd .count{display:none!important}
  .callDeviceSelect select{max-width:none;flex:1}
 }
 @media(max-width:470px){.callControl .callControlLabel{display:none}.callControl{padding:8px}.callVideoGrid{grid-template-columns:1fr}.callInviteCard{width:100%;max-height:92vh}.callInviteFooter button{flex:1}}
+.msg:focus-visible,#messages:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
 </style><link rel="stylesheet" href="/app-theme.css"><link rel="stylesheet" href="/app-performance.css"><link rel="stylesheet" href="/app-workspace.css"><link rel="stylesheet" href="/minecord-player.css"><link rel="stylesheet" href="/feature-roadmap.css"><link rel="stylesheet" href="/registered-games.css"><link rel="stylesheet" href="/app-inbox-search.css"><link rel="stylesheet" href="/app-profile-actions.css"><link rel="stylesheet" href="/owner-directory.css"><link rel="stylesheet" href="/quests.css"><link rel="stylesheet" href="/mention-picker.css"></head><body>
 <svg class="iconSprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
 <symbol id="icon-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5v9a1.5 1.5 0 0 1-1.5 1.5h-5v-6h-5v6h-5A1.5 1.5 0 0 1 3 19.5z"/></symbol>
@@ -533,7 +534,7 @@ body.presence-dnd .count{display:none!important}
     <p>Pick a server or a conversation to get started.</p>
     <div class="chatWelcomeActions"><button type="button" class="primary mobileOnly" onclick="openDrawer('side')">Open chats</button><button type="button" class="liveButton" onclick="showHome(true)" aria-label="Minecraft LIVE recaps">LIVE</button></div>
   </div>
-</section><div id="messages" class="messages" hidden></div><form id="composer" class="composer" hidden><div class="composerBox"><input id="messageInput" autocomplete="off" placeholder="Message #general"><button class="primary" id="composerSend" type="submit">Send</button></div><div id="composerStatus" class="muted" role="status"></div></form><section id="homePage" class="recapPane" aria-labelledby="recapHeading" hidden>
+</section><p hidden id="messageKeyboardHelp">Use the Up and Down arrow keys to move through messages, Home and End to jump, and Escape to return to the message box.</p><div id="messages" class="messages" role="region" aria-label="Message history" aria-describedby="messageKeyboardHelp" tabindex="0" hidden></div><form id="composer" class="composer" hidden><div class="composerBox"><input id="messageInput" autocomplete="off" placeholder="Message #general"><button class="primary" id="composerSend" type="submit">Send</button></div><div id="composerStatus" class="muted" role="status"></div></form><section id="homePage" class="recapPane" aria-labelledby="recapHeading" hidden>
   <header class="recapHeader">
     <div><span class="recapEyebrow">OFFICIAL MINECRAFT NEWS</span><h1 id="recapHeading" tabindex="-1">Minecraft LIVE Recaps</h1></div>
     <button type="button" class="secondary" onclick="showHome(false)">Back to chat</button>
@@ -1033,11 +1034,44 @@ function currentServerPerms(){const empty={manageServer:false,manageChannels:fal
 function selectServer(id){const nextServer=servers.find(s=>s.id===id);if(!nextServer)return;if(voiceRoom)leaveServerVoice();currentServer=nextServer;currentChannel=null;currentDM=null;currentGroupDm=null;$('serverTitle').textContent=currentServer.name;renderServers();renderChannels();renderDMs();renderGroupDms();const c=currentServer.channels.find(x=>x.type==='text')||currentServer.channels[0];if(c)selectChannel(c.id)}
 function renderChannels(){let html='';for(const c of currentServer?.channels||[])html+=`<div class="navItem ${currentChannel?.id===c.id?'active':''}" onclick="selectChannel('${c.id}')"><svg class="uiIcon"><use href="#icon-${c.type==='voice'?'call':'hash'}"></use></svg> ${esc(c.name)}</div>`;if(currentServer){const perms=currentServerPerms();html+='<div class="navItem" onclick="openServerSettings()"><svg class="uiIcon"><use href="#icon-settings"></use></svg> Server Settings</div>';if(perms.manageChannels)html+='<div class="navItem" onclick="createChannel()"><svg class="uiIcon"><use href="#icon-add"></use></svg> Create Channel</div>'} $('channels').innerHTML=html}
 function selectChannel(id){const nextChannel=currentServer?.channels.find(c=>c.id===id);if(!nextChannel)return;currentDM=null;currentGroupDm=null;const nextRoom=nextChannel.type==='voice'?`${currentServer.id}:${nextChannel.id}`:'';if(voiceRoom&&voiceRoom!==nextRoom)leaveServerVoice();currentChannel=nextChannel;$('channelTitle').textContent=currentChannel.name;$('channelIcon').innerHTML=`<svg class="uiIcon"><use href="#icon-${currentChannel.type==='voice'?'call':'hash'}"></use></svg>`;$('messageInput').placeholder=currentChannel.type==='voice'?'Voice channel selected':'Message #'+currentChannel.name;renderChannels();renderDMs();$('messages').innerHTML='';if(currentChannel.type==='voice'){joinServerVoice();$('messages').innerHTML='<div class="empty">Voice channel selected. Your voice controls are below.</div>'}else send({type:'history',scope:scope()})}
+// Only handle navigation while the history or a message itself has focus.
+$('messages').addEventListener('keydown', event => {
+  const list = event.currentTarget;
+  const row = event.target === list ? null : event.target;
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey ||
+      event.metaKey || event.shiftKey || (row && !row.matches('.msg')) ||
+      (row && row.parentElement !== list)) return;
+  if (event.key === 'Escape') {
+    const composer = $('messageInput');
+    if (composer.closest('[hidden], [inert]') || composer.disabled) return;
+    event.preventDefault();
+    composer.focus();
+    return;
+  }
+  let message;
+  switch (event.key) {
+    case 'ArrowDown': message = row ? row.nextElementSibling : list.firstElementChild; break;
+    case 'ArrowUp': message = row ? row.previousElementSibling : list.lastElementChild; break;
+    case 'Home': message = list.firstElementChild; break;
+    case 'End': message = list.lastElementChild; break;
+    default: return;
+  }
+  if (!message?.matches('.msg')) return;
+  event.preventDefault();
+  message.focus({ preventScroll: true });
+  message.scrollIntoView({ block: 'nearest' });
+});
+function keyboardMessageRow(message) {
+  const row = createMessageRow(message);
+  row.tabIndex = -1;
+  row.setAttribute('role', 'article');
+  return row;
+}
 function renderMessages(history) {
   // Assemble the history offscreen so it only needs one synchronous scroll/layout read.
   const list = $('messages');
   const batch = document.createDocumentFragment();
-  for (const message of history) batch.appendChild(createMessageRow(message));
+  for (const message of history) batch.appendChild(keyboardMessageRow(message));
   list.replaceChildren(batch);
   list.scrollTop = list.scrollHeight;
 }
@@ -1045,7 +1079,7 @@ function addMessage(message) {
   const list = $('messages');
   const fromMe = Boolean(me?.username && (message.from || message.username) === me.username);
   const followLatest = fromMe || list.scrollHeight - list.scrollTop - list.clientHeight <= 48;
-  list.appendChild(createMessageRow(message));
+  list.appendChild(keyboardMessageRow(message));
   if (followLatest) list.scrollTop = list.scrollHeight;
 }
 function createMessageRow(m){const d=document.createElement('div'),u=userObj(m.from||m.username);d.className='msg';const when=new Date(m.at||Date.now()).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});d.innerHTML=`<div class="avatar">${avatar(u)}</div><div class="msgBody"><div class="meta"><span class="name">${esc(m.botName?m.botName+' (BOT)':u.displayName||u.username)}</span><span class="time">${when}</span></div><div class="bubble">${esc(m.text||'')}</div></div>`;return d}
