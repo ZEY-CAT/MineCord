@@ -534,7 +534,7 @@ body.presence-dnd .count{display:none!important}
     <p>Pick a server or a conversation to get started.</p>
     <div class="chatWelcomeActions"><button type="button" class="primary mobileOnly" onclick="openDrawer('side')">Open chats</button><button type="button" class="liveButton" onclick="showHome(true)" aria-label="Minecraft LIVE recaps">LIVE</button></div>
   </div>
-</section><p hidden id="messageKeyboardHelp">Use the Up and Down arrow keys to move through messages, Home and End to jump, and Escape to return to the message box.</p><div id="messages" class="messages" role="region" aria-label="Message history" aria-describedby="messageKeyboardHelp" tabindex="0" hidden></div><form id="composer" class="composer" hidden><div class="composerBox"><input id="messageInput" autocomplete="off" placeholder="Message #general"><button class="primary" id="composerSend" type="submit">Send</button></div><div id="composerStatus" class="muted" role="status"></div></form><section id="homePage" class="recapPane" aria-labelledby="recapHeading" hidden>
+</section><button type="button" id="jumpToLatest" class="secondary" aria-controls="messages" style="align-self:center;margin:4px 0;min-height:36px" hidden>Jump to latest ↓</button><p hidden id="messageKeyboardHelp">Use the Up and Down arrow keys to move through messages, Home and End to jump, and Escape to return to the message box.</p><div id="messages" class="messages" role="region" aria-label="Message history" aria-describedby="messageKeyboardHelp" tabindex="0" hidden></div><form id="composer" class="composer" hidden><div class="composerBox"><input id="messageInput" autocomplete="off" placeholder="Message #general"><button class="primary" id="composerSend" type="submit">Send</button></div><div id="composerStatus" class="muted" role="status"></div></form><section id="homePage" class="recapPane" aria-labelledby="recapHeading" hidden>
   <header class="recapHeader">
     <div><span class="recapEyebrow">OFFICIAL MINECRAFT NEWS</span><h1 id="recapHeading" tabindex="-1">Minecraft LIVE Recaps</h1></div>
     <button type="button" class="secondary" onclick="showHome(false)">Back to chat</button>
@@ -1061,17 +1061,11 @@ $('messages').addEventListener('keydown', event => {
   message.focus({ preventScroll: true });
   message.scrollIntoView({ block: 'nearest' });
 });
-function keyboardMessageRow(message) {
-  const row = createMessageRow(message);
-  row.tabIndex = -1;
-  row.setAttribute('role', 'article');
-  return row;
-}
 function renderMessages(history) {
   // Assemble the history offscreen so it only needs one synchronous scroll/layout read.
   const list = $('messages');
   const batch = document.createDocumentFragment();
-  for (const message of history) batch.appendChild(keyboardMessageRow(message));
+  for (const message of history) batch.appendChild(createMessageRow(message));
   list.replaceChildren(batch);
   list.scrollTop = list.scrollHeight;
 }
@@ -1079,10 +1073,10 @@ function addMessage(message) {
   const list = $('messages');
   const fromMe = Boolean(me?.username && (message.from || message.username) === me.username);
   const followLatest = fromMe || list.scrollHeight - list.scrollTop - list.clientHeight <= 48;
-  list.appendChild(keyboardMessageRow(message));
+  list.appendChild(createMessageRow(message));
   if (followLatest) list.scrollTop = list.scrollHeight;
 }
-function createMessageRow(m){const d=document.createElement('div'),u=userObj(m.from||m.username);d.className='msg';const when=new Date(m.at||Date.now()).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});d.innerHTML=`<div class="avatar">${avatar(u)}</div><div class="msgBody"><div class="meta"><span class="name">${esc(m.botName?m.botName+' (BOT)':u.displayName||u.username)}</span><span class="time">${when}</span></div><div class="bubble">${esc(m.text||'')}</div></div>`;return d}
+function createMessageRow(m){const d=document.createElement('div'),u=userObj(m.from||m.username);d.className='msg';d.tabIndex=-1;d.setAttribute('role','article');const when=new Date(m.at||Date.now()).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});d.innerHTML=`<div class="avatar">${avatar(u)}</div><div class="msgBody"><div class="meta"><span class="name">${esc(m.botName?m.botName+' (BOT)':u.displayName||u.username)}</span><span class="time">${when}</span></div><div class="bubble">${esc(m.text||'')}</div></div>`;return d}
 function renderPeople(){$('people').innerHTML='';for(const x of online){const el=document.createElement('div');el.className='person';el.dataset.user=x;if(x!==me?.username)el.onclick=()=>openDM(x);const activity=activities[x];el.innerHTML='<span class="dot on"></span><span class="personInfo">'+esc(x)+(x===me?.username?' (you)':'')+(activity?'<span class="activityLine">'+activityTitle(activity)+'</span>':'')+'</span>';$('people').appendChild(el)}if(!online.length)$('people').innerHTML='<div class="muted" style="padding:10px">Nobody online.</div>';renderActivities()}
 function renderDMs(){const names=[...new Set([...online.filter(x=>x&&x!==me?.username),...friendsList.filter(x=>x&&x!==me?.username),...Object.keys(unread)])].filter(x=>x&&x!==me?.username).sort((a,b)=>a.localeCompare(b));let html='';for(const x of names)html+=`<div class="navItem ${currentDM===x?'active':''}" onclick="openDM('${esc(x)}')"><svg class="uiIcon"><use href="#icon-dm"></use></svg> ${esc(serverMemberProfiles[x]?.displayName||x)} ${unread[x]?'<span class="count">'+unread[x]+'</span>':''}</div>`;$('dms').innerHTML=html||'<div class="muted" style="padding:8px">No conversations yet.</div>'}
 function renderGroupDms(){const html=(groupDms||[]).map(group=>`<div class="navItem ${currentGroupDm?.id===group.id?'active':''}" onclick="openGroupDM('${esc(group.id)}')" title="${esc(group.name)}"><svg class="uiIcon"><use href="#icon-users"></use></svg> ${esc(group.name)} ${groupUnread[group.id]?'<span class="count">'+groupUnread[group.id]+'</span>':''}</div>`).join('');$('groupDms').innerHTML=html||'<div class="muted" style="padding:8px">No group conversations.</div>'}
@@ -4538,4 +4532,33 @@ function closeDrawer(side) {
 <script src="/direct-messages.js" defer></script>
 <script src="/app-performance.js" defer></script>
 <script src="/minecord-player.js" defer></script>
+<script>
+(() => {
+  const list = document.getElementById('messages');
+  const button = document.getElementById('jumpToLatest');
+  let updatePending = false;
+  function update() {
+    updatePending = false;
+    const hidden = list.hidden || list.scrollHeight - list.scrollTop - list.clientHeight <= 160;
+    if (button.hidden !== hidden) button.hidden = hidden;
+  }
+  function schedule() {
+    if (!updatePending) {
+      updatePending = true;
+      requestAnimationFrame(update);
+    }
+  }
+  button.addEventListener('click', () => {
+    list.scrollTop = list.scrollHeight;
+    list.focus({ preventScroll: true });
+    schedule();
+  });
+  list.addEventListener('scroll', schedule, { passive: true });
+  // Observe direct message rows and visibility, never individual message contents.
+  new MutationObserver(schedule).observe(list, {
+    childList: true, attributes: true, attributeFilter: ['hidden']
+  });
+  if (typeof ResizeObserver === 'function') new ResizeObserver(schedule).observe(list);
+})();
+</script>
 </body></html>

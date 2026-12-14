@@ -700,6 +700,8 @@
     const profile = memberProfiles[message.from] || (message.from === me?.username ? me : { username: message.from, displayName: message.from });
     const effectiveRole = message.role || profile.role;
     element.className = 'msg';
+    element.tabIndex = -1;
+    element.setAttribute('role', 'article');
     element.dataset.shopAuthor = message.from || '';
     if (message.id) element.dataset.messageId = message.id;
     const at = new Date(message.at || Date.now());

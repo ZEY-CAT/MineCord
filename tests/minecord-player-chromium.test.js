@@ -170,10 +170,32 @@ test('web Player decodes local media, edits the private queue, and continues whi
   await tap(action('next'));
   await until(() => js(`${get('mcPlayerTrack')}.textContent === "private-02.wav" && !${media}.paused`), 'Next track did not play');
   assert.equal(await js(`window.releasedBlobUrls.includes(${JSON.stringify(firstSource)})`), true);
+  await js(`renderMessages(Array.from({length: 100}, (_,id) => ({
+    id: 'scroll-' + id, text: 'Synthetic timeline message ' + id, from: 'synthetic_friend'
+  })))`);
+  await until(() => js(`document.getElementById('jumpToLatest').hidden`), 'Jump button appeared at the live edge');
+  await js(`document.getElementById('messages').scrollTop = 0`);
+  await until(() => js(`!document.getElementById('jumpToLatest').hidden`), 'Jump button missing while reading older messages');
+  await tap('#jumpToLatest');
+  await until(() => js(`(() => {
+    const list = document.getElementById('messages');
+    return document.getElementById('jumpToLatest').hidden && list === document.activeElement
+      && list.scrollHeight - list.clientHeight - list.scrollTop < 2;
+  })()`), 'Jump did not return the actual conversation to the newest message');
+
   await tap(action('previous'));
   await until(() => js(`${get('mcPlayerTrack')}.textContent === "private-01.wav" && !${media}.paused`), 'Previous track did not play');
   await tap(action('view'));
-  await js(`${get('mcPlayerShuffle')}.checked = true; ${get('mcPlayerShuffle')}.dispatchEvent(new Event('change'))`);
+  // Keep this check on the longer WAV under parallel suite load. A separate
+  // check below explicitly exercises the short WebM video and its controls.
+  await js(`(() => {
+    const random = Math.random;
+    try {
+      Math.random = () => 0.99;
+      ${get('mcPlayerShuffle')}.checked = true;
+      ${get('mcPlayerShuffle')}.dispatchEvent(new Event('change'));
+    } finally { Math.random = random; }
+  })()`);
   await tap(action('next'));
   await until(() => js(`${get('mcPlayerQueue')}.value !== '0' && !${media}.paused`), 'Shuffle did not select another track');
   await tap(action('previous'));
