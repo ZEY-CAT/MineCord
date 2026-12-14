@@ -23,6 +23,15 @@ Media file paths, tokens, and local play history must not be exposed in presence
 logs, telemetry, call signaling, or browser storage accessible to other accounts.
 Call ducking/pause must never route player sound into outgoing call audio.
 
+## Local queue
+
+Use **Add local audio or video** to append files while the current track keeps
+playing. **Edit queue** moves or removes tracks without opening them. Removing
+the current track stops playback and selects a replacement without starting it.
+The queue holds up to 50 files; **Clear queue**, closing the Player, signing out,
+or leaving the page releases all file references. Nothing in the queue is saved,
+uploaded, synced to other devices, or included in presence.
+
 ## Shared playback acceptance
 
 Start with original or expressly licensed fixtures and separate playback rights

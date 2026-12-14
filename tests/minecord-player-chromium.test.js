@@ -42,7 +42,7 @@ function writeTone(filename, hz) {
   fs.writeFileSync(filename, bytes);
 }
 
-test('web Player opens from the sidebar, decodes local WAV and WebM, and keeps playback while chatting without uploading', {
+test('web Player decodes local media, edits the private queue, and continues while chatting', {
   skip: !executable && 'Set MINECORD_TEST_CHROMIUM to Chrome/Chromium.',
   timeout: 35000
 }, async t => {
@@ -259,6 +259,49 @@ test('web Player opens from the sidebar, decodes local WAV and WebM, and keeps p
   assert.equal(await js(`${player}.hidden && ${media}.paused && !${media}.hasAttribute('src') && !${get('mcPlayerQueue')}.options.length`), true);
   assert.equal(await js('navigator.mediaSession.metadata === null'), true);
 
+  await tap('.app [data-mc-player-open]');
+  await setFiles([wav1, wav2]);
+  await until(() => js(`${media}.duration === 8`), 'Queue editing fixture did not load');
+  await tap(action('play'));
+  await until(() => js(`!${media}.paused && ${media}.currentTime > 0.1`), 'Queue editing fixture did not start');
+  const editingSource = await js(`${media}.src`);
+  const editingTime = await js(`${media}.currentTime`);
+  await setFiles([video]);
+  const queueNames = () => js(`Array.from(${get('mcPlayerQueue')}.options, option => option.text)`);
+  assert.deepEqual(await queueNames(), ['private-01.wav', 'private-02.wav', 'minecord-player-pattern.webm']);
+  assert.equal(await js(`!${media}.paused && ${media}.src === ${JSON.stringify(editingSource)}
+    && ${media}.currentTime >= ${editingTime}`), true, 'Adding files must not restart playback');
+  await tap('#mcPlayerQueueEditor > summary');
+  const editor = get('mcPlayerQueueEdit');
+  await tap(action('move-down'));
+  assert.deepEqual(await queueNames(), ['private-02.wav', 'private-01.wav', 'minecord-player-pattern.webm']);
+  assert.equal(await js(`${editor}.selectedIndex === 1 && ${get('mcPlayerQueue')}.selectedIndex === 1
+    && !${media}.paused && ${media}.src === ${JSON.stringify(editingSource)}`), true,
+    'Reordering the current item must preserve both selection and playback');
+  await js(`${editor}.selectedIndex = 0; ${editor}.dispatchEvent(new Event('change'))`);
+  await tap(action('remove'));
+  assert.deepEqual(await queueNames(), ['private-01.wav', 'minecord-player-pattern.webm']);
+  assert.equal(await js(`!${media}.paused && ${media}.src === ${JSON.stringify(editingSource)}`), true,
+    'Removing a different track must preserve playback');
+  await tap(action('remove'));
+  await until(() => js(`${media}.paused && ${media}.videoWidth === 24
+    && window.releasedBlobUrls.includes(${JSON.stringify(editingSource)})`),
+    'Removing the current track must release it and not autoplay the replacement');
+  await js(`(() => {
+    const transfer = new DataTransfer();
+    for (let i = 0; i < 52; i++) transfer.items.add(new File(['fixture'], 'private-bulk-' + i + '.wav', {type:'audio/wav'}));
+    const input = ${get('mcPlayerFiles')};
+    input.files = transfer.files;
+    input.dispatchEvent(new Event('change'));
+  })()`);
+  assert.equal((await queueNames()).length, 50);
+  assert.equal(await js(`${media}.paused && ${get('mcPlayerStatus')}.textContent.includes('Some files were skipped')`), true);
+  await tap(action('clear'));
+  assert.deepEqual(await queueNames(), []);
+  assert.equal(await js(`${media}.paused && !${media}.hasAttribute('src') && navigator.mediaSession.metadata === null
+    && document.activeElement.id === 'mcPlayerFiles'`), true, 'Clearing must release media and restore keyboard focus');
+  await tap(action('close'));
+
   await cdp('Emulation.setDeviceMetricsOverride', { width:390, height:844, deviceScaleFactor:1, mobile:true });
   await tap('#sideDrawerBtn');
   await until(() => js("Math.abs(document.getElementById('sideDrawer').getBoundingClientRect().left) < 1"), 'Mobile navigation did not open');
@@ -270,7 +313,7 @@ test('web Player opens from the sidebar, decodes local WAV and WebM, and keeps p
   const lastSource = await js(`${media}.src`);
   await js("dispatchEvent(new PageTransitionEvent('pagehide'))");
   assert.equal(await js(`${player}.hidden && window.releasedBlobUrls.includes(${JSON.stringify(lastSource)})`), true);
-  const privateTrace = /private-0|pattern\.webm|RIFF|blob:/;
+  const privateTrace = /private-(?:0|bulk)|pattern\.webm|RIFF|blob:/;
   assert(requests.every(({ body, url }) => !privateTrace.test(body + url)));
   assert((await js('window.syntheticMessages')).every(message => !privateTrace.test(message)));
 });

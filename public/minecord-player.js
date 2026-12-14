@@ -6,7 +6,10 @@
   const media = byId('mcPlayerMedia');
   const files = byId('mcPlayerFiles');
   const launchers = [...document.querySelectorAll('[data-mc-player-open]')];
-  if (!panel || !media?.canPlayType || !files || typeof URL.createObjectURL !== 'function') return;
+  const editor = byId('mcPlayerQueueEditor');
+  const editorSelect = byId('mcPlayerQueueEdit');
+  if (!panel || !media?.canPlayType || !files || !editor || !editorSelect ||
+      typeof URL.createObjectURL !== 'function') return;
 
   const button = name => panel.querySelector('[data-player-action="' + name + '"]');
   const queueSelect = byId('mcPlayerQueue');
@@ -123,16 +126,15 @@
     URL.revokeObjectURL(url);
     url = null;
   }
-  function close(focus = true) {
+  function clearQueue() {
     release();
     queue = [];
     history = [];
     upNext = [];
     index = -1;
     files.value = '';
-    queueSelect.replaceChildren();
-    panel.hidden = true;
-    launchers.forEach(item => item.setAttribute('aria-expanded', 'false'));
+    renderQueue();
+    editor.open = false;
     if (ownsSession) {
       ownsSession = false;
       sessionActions.forEach(action => mediaAction(action, null));
@@ -140,6 +142,11 @@
     }
     message('');
     syncTrackControls();
+  }
+  function close(focus = true) {
+    clearQueue();
+    panel.hidden = true;
+    launchers.forEach(item => item.setAttribute('aria-expanded', 'false'));
     if (focus) (opener?.closest('#sideDrawer') ? byId('sideDrawerBtn') : opener)?.focus();
     opener = null;
   }
@@ -251,6 +258,75 @@
     }
   }
 
+  function editedIndex() {
+    return editorSelect.selectedIndex;
+  }
+  function syncEditor() {
+    const selected = editedIndex();
+    editor.hidden = !queue.length;
+    button('remove').disabled = selected < 0;
+    button('move-up').disabled = selected <= 0;
+    button('move-down').disabled = selected < 0 || selected >= queue.length - 1;
+  }
+  function renderQueue(selected = 0) {
+    queueSelect.replaceChildren(...queue.map((item, position) => new Option(nameOf(item), String(position))));
+    editorSelect.replaceChildren(...queue.map((item, position) =>
+      new Option(`${position + 1}. ${nameOf(item)}`, String(position))));
+    if (queue.length) editorSelect.selectedIndex = Math.min(selected, queue.length - 1);
+    syncEditor();
+  }
+  function editQueue(next, selected) {
+    const previous = queue;
+    const currentItem = previous[index];
+    const nextIndex = next.indexOf(currentItem);
+    const remap = positions => positions.map(position => next.indexOf(previous[position])).filter(position => position >= 0);
+    queue = next;
+    history = remap(history);
+    upNext = remap(upNext);
+    renderQueue(selected);
+    if (nextIndex >= 0) {
+      // Preserve the decoder, playback position and any pending call auto-resume.
+      index = nextIndex;
+      syncTrackControls();
+    } else {
+      select(Math.min(selected, next.length - 1), false);
+      history = [];
+      refillShuffle();
+    }
+  }
+  function shiftSelected(delta) {
+    const selected = editedIndex();
+    const to = selected + delta;
+    if (selected < 0 || to < 0 || to >= queue.length) return;
+    const next = queue.slice();
+    [next[selected], next[to]] = [next[to], next[selected]];
+    editQueue(next, to);
+    if (button(delta < 0 ? 'move-up' : 'move-down').disabled) editorSelect.focus();
+    message(`Track moved to position ${to + 1}.`);
+  }
+  editorSelect.addEventListener('change', syncEditor);
+  button('move-up').addEventListener('click', () => shiftSelected(-1));
+  button('move-down').addEventListener('click', () => shiftSelected(1));
+  button('remove').addEventListener('click', () => {
+    const selected = editedIndex();
+    if (selected < 0) return;
+    const removedActive = selected === index;
+    const next = queue.filter((_, position) => position !== selected);
+    if (next.length) {
+      editQueue(next, selected);
+      message(removedActive ? 'Track removed. Press Play to start the selected track.' : 'Track removed.');
+    } else {
+      clearQueue();
+      files.focus();
+      message('Queue is empty.');
+    }
+  });
+  button('clear').addEventListener('click', () => {
+    clearQueue();
+    files.focus();
+    message('Queue cleared.');
+  });
+
   function classify(file) {
     const extension = file.name.split('.').at(-1)?.toLowerCase() || '';
     const types = {
@@ -267,17 +343,37 @@
     const chosen = Array.from(files.files || []);
     files.value = '';
     if (!chosen.length) return;
-    const playable = chosen.slice(0, maxFiles).map(classify).filter(Boolean);
+    const first = queue.length;
+    if (first >= maxFiles) {
+      message('Queue is full. Remove a track before adding more.');
+      return;
+    }
+    const playable = [];
+    for (const file of chosen) {
+      if (first + playable.length >= maxFiles) break;
+      const item = classify(file);
+      if (item) playable.push(item);
+    }
     if (!playable.length) {
       message('No playable files selected. Try a format your browser supports, such as WAV or WebM.');
       return;
     }
-    queue = playable;
-    history = [];
-    queueSelect.replaceChildren(...queue.map((item, position) => new Option(nameOf(item), String(position))));
-    select(0, false);
-    refillShuffle();
-    if (url && playable.length < chosen.length) {
+    if (first === 0) {
+      queue = playable;
+      renderQueue();
+      select(0, false);
+      refillShuffle();
+    } else {
+      const selected = editedIndex();
+      queue = queue.concat(playable);
+      for (let i = first; i < queue.length; i++) {
+        upNext.splice(Math.floor(Math.random() * (upNext.length + 1)), 0, i);
+      }
+      renderQueue(selected);
+      syncTrackControls();
+      message(playable.length === 1 ? '1 track added.' : `${playable.length} tracks added.`);
+    }
+    if (playable.length < chosen.length) {
       message('Some files were skipped. The queue accepts up to ' + maxFiles + ' supported files.');
     }
   });
