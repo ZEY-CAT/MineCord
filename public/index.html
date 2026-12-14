@@ -461,10 +461,10 @@ body.presence-dnd .count{display:none!important}
     <button type="button" data-player-action="close" aria-label="Close player and clear queue">Close</button>
   </header>
   <div id="mcPlayerBody">
-    <label class="mcPlayerFile">Open local audio or video
+    <label class="mcPlayerFile">Add local audio or video
       <input id="mcPlayerFiles" type="file" accept="audio/*,video/*,.flac,.ogg,.opus,.webm,.mp4,.m4a,.wav,.mp3" multiple>
     </label>
-    <p class="mcPlayerPrivacy">Files play only on this device. The queue is not saved or shared.</p>
+    <p class="mcPlayerPrivacy">Files play only on this device. Closing the Player clears the queue.</p>
     <label class="mcPlayerCall">During MineCord calls
       <select id="mcPlayerCallMode">
         <option value="keep">Keep playing</option>
@@ -475,6 +475,16 @@ body.presence-dnd .count{display:none!important}
     <label id="mcPlayerQueueLabel" hidden>Queue
       <select id="mcPlayerQueue" aria-label="Playback queue"></select>
     </label>
+    <details id="mcPlayerQueueEditor" hidden>
+      <summary>Edit queue</summary>
+      <label>Track to edit <select id="mcPlayerQueueEdit"></select></label>
+      <div class="mcPlayerTransport" role="group" aria-label="Queue editing controls">
+        <button type="button" data-player-action="move-up">Move up</button>
+        <button type="button" data-player-action="move-down">Move down</button>
+        <button type="button" data-player-action="remove">Remove track</button>
+        <button type="button" data-player-action="clear">Clear queue</button>
+      </div>
+    </details>
   </div>
   <video id="mcPlayerMedia" playsinline preload="metadata" disableRemotePlayback hidden></video>
   <div id="mcPlayerNow" class="mcPlayerNow" hidden>
