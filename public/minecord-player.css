@@ -12,7 +12,7 @@
 #mcPlayerBody { display:grid; gap:4px; margin-block:6px; }
 #mcPlayerLocal { display:grid; gap:4px; min-width:0; }
 #mcPlayer .mcPlayerSources { display:flex; flex-wrap:wrap; gap:4px; }
-#mcPlayer .mcPlayerSources [aria-pressed=true] { border-color:var(--accent); font-weight:700; }
+#mcPlayer .mcPlayerSources [aria-pressed=true] { border-color:var(--blue); font-weight:700; }
 #mcPlayer .mcPlayerServiceList {
   list-style:none; margin:6px 0 0; padding:0;
   display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr)); gap:6px;
@@ -23,7 +23,7 @@
   color:var(--ink); text-decoration:underline;
 }
 #mcPlayer .mcPlayerServiceList a:focus-visible, #mcPlayer .mcPlayerSources button:focus-visible {
-  outline:2px solid var(--accent); outline-offset:-3px;
+  outline:2px solid currentColor; outline-offset:-3px;
 }
 #mcPlayer .mcPlayerPrivacy, #mcPlayerStatus { margin:2px 0; font-size:.85rem; color:var(--muted); }
 #mcPlayer :is(.mcPlayerFile,.mcPlayerCall,#mcPlayerQueueLabel) { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
