@@ -23,6 +23,26 @@ Media file paths, tokens, and local play history must not be exposed in presence
 logs, telemetry, call signaling, or browser storage accessible to other accounts.
 Call ducking/pause must never route player sound into outgoing call audio.
 
+## Order 006 follow-up (December 14, 2026)
+
+- [Opera GX's Player](https://www.opera.com/gx/features/music-player) is a browser
+  feature with playback in its sidebar and controls outside the browser window.
+  A web link picker does not reproduce either capability.
+- [Spotify's official embeds](https://developer.spotify.com/business/documentation/embeds)
+  are distinct from full account playback. Spotify says using its embeds accepts
+  its developer terms; neither those terms nor playback eligibility have been
+  approved for an integration here. Apple's [MusicKit](https://developer.apple.com/musickit/)
+  is also a real playback path, not a public anonymous streaming API.
+- [Radio 47's public embed instructions](https://radio47.com/player) explicitly
+  permit its branded iframe, but the supplied frame fetched on December 14
+  includes Google Analytics. It is not enabled in the authenticated app. Do not
+  strip the station's code or use its direct stream as an unapproved workaround.
+  [Anti Radio's embed terms](https://antiradio.net/terms-of-use/) require agreement
+  with separate terms and privacy policy; no acceptance or integration occurred.
+- An external playback controller would need the provider's supported controls
+  or a separately permissioned browser feature. MineCord does not poke at
+  third-party tabs, read their cookies or scrape media metadata.
+
 ## Music services picker
 
 **Player → Music services** opens the official web player in a new tab:
