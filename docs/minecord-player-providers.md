@@ -23,6 +23,16 @@ Media file paths, tokens, and local play history must not be exposed in presence
 logs, telemetry, call signaling, or browser storage accessible to other accounts.
 Call ducking/pause must never route player sound into outgoing call audio.
 
+## Music services picker
+
+**Player → Music services** opens the official web player in a new tab:
+YouTube Music, Spotify, Apple Music, Deezer, TIDAL, SoundCloud, and Amazon Music.
+These are direct HTTPS links without MineCord referrers, embeds, API calls, or
+provider credentials. Selecting the picker does not start external playback,
+load third-party resources, or disrupt the separate local queue. Browser media
+keys and background playback follow the service and browser, not MineCord.
+This is not authenticated streaming inside MineCord or an Opera GX partnership.
+
 ## Local queue
 
 Use **Add local audio or video** to append files while the current track keeps

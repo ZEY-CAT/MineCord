@@ -253,6 +253,31 @@ test('web Player decodes local media, edits the private queue, and continues whi
   await until(() => js(`!${media}.paused && ${media}.currentTime > 0.1`), 'Queue editing fixture did not start');
   const editingSource = await js(`${media}.src`);
   const editingTime = await js(`${media}.currentTime`);
+  await tap(action('source-services'));
+  assert.equal(await js(`${get('mcPlayerLocal')}.hidden && !${get('mcPlayerServices')}.hidden
+    && document.activeElement.getAttribute('aria-pressed') === 'true'`), true);
+  const serviceLinks = await js(`Array.from(document.querySelectorAll('#mcPlayerServices a'), a => ({
+    url: a.href, target: a.target, safe: a.relList.contains('noopener') && a.relList.contains('noreferrer')
+  }))`);
+  assert.deepEqual(serviceLinks.map(link => link.url), [
+    'https://music.youtube.com/', 'https://open.spotify.com/', 'https://music.apple.com/',
+    'https://www.deezer.com/', 'https://listen.tidal.com/', 'https://soundcloud.com/', 'https://music.amazon.com/'
+  ]);
+  assert(serviceLinks.every(link => link.target === '_blank' && link.safe));
+  assert.equal(await js(`performance.getEntriesByType('resource').some(entry =>
+    /^https?:/.test(entry.name) && !entry.name.startsWith(location.origin + '/'))`), false,
+    'Opening the picker must not fetch third-party resources');
+  assert.equal(await js(`!!document.querySelector('#mcPlayerServices iframe, #mcPlayerServices audio, #mcPlayerServices video')`), false);
+  await tap('#mcPlayerServices a[href="https://music.youtube.com/"]');
+  const newTab = await until(async () => (await cdp('Target.getTargets')).targetInfos
+    .find(info => info.type === 'page' && info.url === 'https://music.youtube.com/'),
+  'Music service click did not open its public address in a new tab');
+  await cdp('Target.closeTarget', { targetId: newTab.targetId });
+  assert.equal(await js(`!document.hidden && location.pathname === '/app'
+    && !${media}.paused && ${media}.src === ${JSON.stringify(editingSource)}`), true,
+    'Launching the service should leave the chat page and local decoder intact');
+  await tap(action('source-local'));
+  assert.equal(await js(`${get('mcPlayerServices')}.hidden && !${get('mcPlayerFiles')}.closest('[hidden]')`), true);
   await setFiles([video]);
   const queueNames = () => js(`Array.from(${get('mcPlayerQueue')}.options, option => option.text)`);
   assert.deepEqual(await queueNames(), ['private-01.wav', 'private-02.wav', 'minecord-player-pattern.webm']);
@@ -295,6 +320,9 @@ test('web Player decodes local media, edits the private queue, and continues whi
   await tap('#sideDrawer [data-mc-player-open]');
   assert.equal(await js(`!${player}.hidden && !document.getElementById('sideDrawer').classList.contains('open')`), true);
   assert.equal(await js('document.documentElement.scrollWidth <= innerWidth'), true);
+  await tap(action('source-services'));
+  assert.equal(await js(`!${get('mcPlayerServices')}.hidden && document.documentElement.scrollWidth <= innerWidth`), true);
+  await tap(action('source-local'));
   await setFiles([invalid]);
   await until(() => js(`${get('mcPlayerStatus')}.textContent.includes("could not be played")`), 'Corrupt WAV lacked an actionable error');
   const lastSource = await js(`${media}.src`);

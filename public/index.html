@@ -461,30 +461,48 @@ body.presence-dnd .count{display:none!important}
     <button type="button" data-player-action="close" aria-label="Close player and clear queue">Close</button>
   </header>
   <div id="mcPlayerBody">
-    <label class="mcPlayerFile">Add local audio or video
-      <input id="mcPlayerFiles" type="file" accept="audio/*,video/*,.flac,.ogg,.opus,.webm,.mp4,.m4a,.wav,.mp3" multiple>
-    </label>
-    <p class="mcPlayerPrivacy">Files play only on this device. Closing the Player clears the queue.</p>
-    <label class="mcPlayerCall">During MineCord calls
-      <select id="mcPlayerCallMode">
-        <option value="keep">Keep playing</option>
-        <option value="pause">Pause, then resume</option>
-        <option value="quiet">Lower volume</option>
-      </select>
-    </label>
-    <label id="mcPlayerQueueLabel" hidden>Queue
-      <select id="mcPlayerQueue" aria-label="Playback queue"></select>
-    </label>
-    <details id="mcPlayerQueueEditor" hidden>
-      <summary>Edit queue</summary>
-      <label>Track to edit <select id="mcPlayerQueueEdit"></select></label>
-      <div class="mcPlayerTransport" role="group" aria-label="Queue editing controls">
-        <button type="button" data-player-action="move-up">Move up</button>
-        <button type="button" data-player-action="move-down">Move down</button>
-        <button type="button" data-player-action="remove">Remove track</button>
-        <button type="button" data-player-action="clear">Clear queue</button>
-      </div>
-    </details>
+    <div class="mcPlayerSources" role="group" aria-label="Playback source">
+      <button type="button" data-player-action="source-local" aria-controls="mcPlayerLocal" aria-pressed="true">Local files</button>
+      <button type="button" data-player-action="source-services" aria-controls="mcPlayerServices" aria-pressed="false">Music services</button>
+    </div>
+    <div id="mcPlayerLocal">
+      <label class="mcPlayerFile">Add local audio or video
+        <input id="mcPlayerFiles" type="file" accept="audio/*,video/*,.flac,.ogg,.opus,.webm,.mp4,.m4a,.wav,.mp3" multiple>
+      </label>
+      <p class="mcPlayerPrivacy">Files play only on this device. Closing the Player clears the queue.</p>
+      <label class="mcPlayerCall">During MineCord calls
+        <select id="mcPlayerCallMode">
+          <option value="keep">Keep playing</option>
+          <option value="pause">Pause, then resume</option>
+          <option value="quiet">Lower volume</option>
+        </select>
+      </label>
+      <label id="mcPlayerQueueLabel" hidden>Queue
+        <select id="mcPlayerQueue" aria-label="Playback queue"></select>
+      </label>
+      <details id="mcPlayerQueueEditor" hidden>
+        <summary>Edit queue</summary>
+        <label>Track to edit <select id="mcPlayerQueueEdit"></select></label>
+        <div class="mcPlayerTransport" role="group" aria-label="Queue editing controls">
+          <button type="button" data-player-action="move-up">Move up</button>
+          <button type="button" data-player-action="move-down">Move down</button>
+          <button type="button" data-player-action="remove">Remove track</button>
+          <button type="button" data-player-action="clear">Clear queue</button>
+        </div>
+      </details>
+    </div>
+    <div id="mcPlayerServices" hidden>
+      <p id="mcPlayerServicesHint" class="mcPlayerPrivacy">Each link opens the service in a new tab. Sign-in and playback stay on the service's site. MineCord doesn't control what plays there.</p>
+      <ul class="mcPlayerServiceList" aria-label="Music service links" aria-describedby="mcPlayerServicesHint">
+        <li><a href="https://music.youtube.com/" target="_blank" rel="noopener noreferrer">YouTube Music<span aria-hidden="true">↗</span></a></li>
+        <li><a href="https://open.spotify.com/" target="_blank" rel="noopener noreferrer">Spotify<span aria-hidden="true">↗</span></a></li>
+        <li><a href="https://music.apple.com/" target="_blank" rel="noopener noreferrer">Apple Music<span aria-hidden="true">↗</span></a></li>
+        <li><a href="https://www.deezer.com/" target="_blank" rel="noopener noreferrer">Deezer<span aria-hidden="true">↗</span></a></li>
+        <li><a href="https://listen.tidal.com/" target="_blank" rel="noopener noreferrer">TIDAL<span aria-hidden="true">↗</span></a></li>
+        <li><a href="https://soundcloud.com/" target="_blank" rel="noopener noreferrer">SoundCloud<span aria-hidden="true">↗</span></a></li>
+        <li><a href="https://music.amazon.com/" target="_blank" rel="noopener noreferrer">Amazon Music<span aria-hidden="true">↗</span></a></li>
+      </ul>
+    </div>
   </div>
   <video id="mcPlayerMedia" playsinline preload="metadata" disableRemotePlayback hidden></video>
   <div id="mcPlayerNow" class="mcPlayerNow" hidden>

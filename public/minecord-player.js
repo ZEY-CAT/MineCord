@@ -20,6 +20,11 @@
   const shuffle = byId('mcPlayerShuffle');
   const repeat = byId('mcPlayerRepeat');
   const callMode = byId('mcPlayerCallMode');
+  const localPane = byId('mcPlayerLocal');
+  const servicesPane = byId('mcPlayerServices');
+  const localSource = button('source-local');
+  const servicesSource = button('source-services');
+  const hasSourcePicker = localPane && servicesPane && localSource && servicesSource;
   const session = navigator.mediaSession;
   const sessionActions = ['play', 'pause', 'previoustrack', 'nexttrack', 'seekto'];
   const maxFiles = 50;
@@ -143,8 +148,21 @@
     message('');
     syncTrackControls();
   }
+  function setSource(source) {
+    if (!hasSourcePicker) return;
+    const local = source === 'local';
+    localPane.hidden = !local;
+    servicesPane.hidden = local;
+    localSource.setAttribute('aria-pressed', String(local));
+    servicesSource.setAttribute('aria-pressed', String(!local));
+  }
+  if (hasSourcePicker) {
+    localSource.addEventListener('click', () => setSource('local'));
+    servicesSource.addEventListener('click', () => setSource('services'));
+  }
   function close(focus = true) {
     clearQueue();
+    setSource('local');
     panel.hidden = true;
     launchers.forEach(item => item.setAttribute('aria-expanded', 'false'));
     if (focus) (opener?.closest('#sideDrawer') ? byId('sideDrawerBtn') : opener)?.focus();

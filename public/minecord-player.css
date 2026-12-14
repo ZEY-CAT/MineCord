@@ -10,6 +10,21 @@
 }
 #mcPlayerTitle { flex:1 1 auto; margin:0; font-size:1rem; }
 #mcPlayerBody { display:grid; gap:4px; margin-block:6px; }
+#mcPlayerLocal { display:grid; gap:4px; min-width:0; }
+#mcPlayer .mcPlayerSources { display:flex; flex-wrap:wrap; gap:4px; }
+#mcPlayer .mcPlayerSources [aria-pressed=true] { border-color:var(--accent); font-weight:700; }
+#mcPlayer .mcPlayerServiceList {
+  list-style:none; margin:6px 0 0; padding:0;
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr)); gap:6px;
+}
+#mcPlayer .mcPlayerServiceList a {
+  display:flex; gap:6px; align-items:center; justify-content:space-between;
+  min-height:42px; border:1px solid var(--line); border-radius:6px; padding:4px 8px;
+  color:var(--ink); text-decoration:underline;
+}
+#mcPlayer .mcPlayerServiceList a:focus-visible, #mcPlayer .mcPlayerSources button:focus-visible {
+  outline:2px solid var(--accent); outline-offset:-3px;
+}
 #mcPlayer .mcPlayerPrivacy, #mcPlayerStatus { margin:2px 0; font-size:.85rem; color:var(--muted); }
 #mcPlayer :is(.mcPlayerFile,.mcPlayerCall,#mcPlayerQueueLabel) { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
 #mcPlayer :is(select,input[type=file]) { box-sizing:border-box; max-width:100%; min-width:0; }
