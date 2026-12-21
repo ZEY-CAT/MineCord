@@ -1,0 +1,62 @@
+# MineCord project handoff
+
+Snapshot: December 21, 2026. Repository: [ZEY-CAT/MineCord](https://github.com/ZEY-CAT/MineCord). Live web client: [MineCord /app](https://minecord-8vg2.onrender.com/app). This document is for authorized maintainers and contains no credentials or production records. Branch heads can move; check before acting.
+
+## Verified GitHub reference points
+
+| Branch | Commit | Meaning |
+| --- | --- | --- |
+| `minecord-supabase` | `c5dafa9c080324dcc4d92e66bf5a93adad26b8f3` | Hosted baseline with local-file Player. |
+| `feature/minecord-hosted-order005` | `ff98918d650c2b29d747e76e17f9ce1264e19dab` | Earlier hosted feature work; not a bulk production merge candidate. |
+| `feature/minecord-client-next` | `195e6a4d67bc57d2e17804aa457470e015e29111` | Remote standalone preview baseline. |
+| `feature/winter-update-2026` | `195e6a4d67bc57d2e17804aa457470e015e29111` | Same native baseline, not a winter-only web change. Leave intact. |
+| `minecord-cloud-migration` | `80db0eadd00ebf146829635e8653c06970e3046e` | Existing development branch; not the hosted deployment target. |
+
+**Unpushed work:** Order 006 web candidate `0e26fb17924a465b64ac4e153fcb83fa7c2d8d52` is preserved as a thin Git bundle based on hosted `c5dafa9`. It adds official music-site shortcuts (not streaming), keyboard timeline navigation and Jump to latest. Its recorded integrated result is 438 passing tests. The last authorized push did not complete because GitHub device approval expired; do not assume that candidate is live. Native Order 005 candidate `087a20e` and moderation candidates are separate; obtain their source bundles from the owner before integration. Never reconstruct unpublished work by assuming branches match. Obtain each candidate's full SHA from its bundle with `git bundle list-heads`; verify prerequisites with `git bundle verify` before importing a branch. Use ordinary non-force pushes.
+
+## Architecture and development
+
+- `public/`: hosted web UI, Player, service worker, pairing, pets and WebRTC client. `/app` uses `public/index.html`; the landing and download pages are separate.
+- `server/server.js`: Express HTTP, WebSocket signaling and authenticated APIs. `server/database.js` owns relational persistence with Node SQLite for local/fresh test data and a PostgreSQL adapter for Supabase. Schema includes users, OAuth identities and sessions, friendship, server/channel membership, conversations/messages, activity, game accounts and shop records. WebRTC media/signaling validation are separate; connecting does not prove media arrived.
+- `desktop/`, `src-tauri/`: legacy Electron/Tauri packaging and bridges. Genuine Flutter standalone work is on the native preview branch; do not substitute a primary WebView. Inspect that branch's pinned Flutter SDK, workflow inputs and platform tooling rather than building Flutter from the hosted branch.
+- `browser-extension/`: Eaglercraft connector source. Eaglercraft controls only on allowed desktop web/Windows/macOS/Linux; no assets or client distribution without license clearance. Java Client remains deferred. Keep official logo, analytics consent and approved platform boundaries.
+
+Use Node 24+, npm and a lockfile checkout. Use the following in a new Bash checkout with no production `.env`; dependencies may need host native build tools for canvas if no prebuilt binary is available.
+
+```sh
+git clone --branch minecord-supabase https://github.com/ZEY-CAT/MineCord.git
+cd MineCord
+git switch -c feature/short-name
+npm ci
+npm test
+npm run build
+scratch="$(mktemp -d)"
+MINECORD_DATA_DIR="$scratch" DATABASE_URL="$scratch/local.sqlite" HOST=127.0.0.1 PORT=3000 APP_URL=http://127.0.0.1:3000 npm start
+```
+
+Open `http://127.0.0.1:3000/app`. Use synthetic accounts only; never copy a production DB into a workspace. Check HTTP, browser and WebSocket behavior in addition to isolated tests. Run Chromium UI tests with Chromium installed and check output for explicit skips. PostgreSQL compatibility uses a separate throwaway PostgreSQL service, not Supabase production. Hosted build output is ignored `dist/web`.
+
+### Configuration names only
+
+See `.env.example` for checked-in definitions. Core names: `PORT`, `HOST`, `APP_URL`, `DATABASE_URL`, `MINECORD_DATA_DIR`, `MINECORD_POSTGRES_CA_FILE`, `MINECORD_LEGACY_DATA_FILE`, `APP_OWNER_USER_ID`. OAuth: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_CALLBACK_URL`, `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_CALLBACK_URL`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_CALLBACK_URL`, `OAUTH_ALLOWED_ORIGINS`. Calls: `STUN_URL`, `TURN_URL`, `TURN_SHARED_SECRET`, `METERED_APP_NAME`, `METERED_SECRET_KEY`, `MAX_CALL_PARTICIPANTS`, `CALL_RING_TIMEOUT_MS`. Features/private files: `MINECORD_QUESTS_FILE`, `MINECORD_QUEST_REWARDS_MODE`, `MINECORD_TRUSTED_CONTACTS_FILE`, `MINECORD_NITRO_FREE_FILE`, `MINECORD_DEV_LOGINS_PATH`. Do not assume optional services are configured or purchase any. Never include values, keys, .env files, runtime databases, data dumps, signing files or `server/data.json` in changes or artifacts. Do not inspect or restore the protected legacy data. See `AGENTS.md`.
+
+## Preview, deploy and recovery
+
+- Use repository GitHub Issues for scoped work, without personal data. One branch/PR per feature. GitHub.dev can edit/commit without downloads but cannot run builds; use local tools or standard public-repo Actions runners. Do not use paid runners, expose secrets to PRs, or give a contributor deployments or production access just for editing.
+- Select the exact native ref in the relevant preview workflow; review release/signing inputs and keep them off unless separately authorized. Windows needs the official host toolchain; macOS Intel/Apple Silicon and iOS require macOS/Xcode; Linux needs its build tools and desktop libs; Android needs SDK/NDK/JDK. Confirm each job's actual architecture and exact artifact pair. Do not call unsigned personal-test builds released or verified on real devices. The native Dec 10 preview artifacts expired; never reuse those links. Copy useful, verified files offline because GitHub Actions artifacts expire; record SHA-256, UTC expiry and platform. Use the free web/PWA route for ordinary iPhone/iPad access; personal signing is manual for tester IPAs.
+- Preserve existing Render + Supabase. Before a separately authorized production change, verify Render's linked branch, deploy trigger, command and last good SHA in the dashboard. A push to the linked branch may deploy automatically. Use approved feature branch pushes for review; compare before merging; verify `/health` commit plus `/app` and the changed interaction after deployment. Keep Render secrets and Supabase credentials in their existing protected services. Never rely on Render's ephemeral disk as the production data store. Only an authorized operator may make a private backup or restore rehearsal; restore into an isolated DB, not production.
+- Keep the repo public; no force-push, stable release, signing changes, app-store or console submission without approval. Xbox/Switch work is prototype/source until tested with official access; no PlayStation. Never claim certifications that weren't run.
+
+## Status and next work
+
+- **Web Player:** live local files, queue, seek/volume and optional call pause/duck. Real authorized provider playback remains open; shortcuts in Order 006 are not playback. Do not bypass DRM, ads, subscriptions or provider terms.
+- **Messaging and moderation:** hosted messaging is present; re-test delivery/reconnect, protected scopes, group calls and moderation with synthetic accounts. Order 003/004 report, timeout, message removal and session-revocation candidates are not permission to enable production moderation. Leave incomplete moderation off.
+- **Calls and native parity:** re-test connected state against actual media, mic/camera, screen picker, TURN and cross-network call matrix. OAuth handoff, notifications, tray/background, pets and updaters require platform-specific device tests/signing. Preserve low-end performance and reduced motion.
+- **Games/economy:** test games from the actual menu and verify multiplayer sync/reconnect/finish on two clients. Quests need automatic detection/claim and duplicate-reward protection; Nitro, inventory and cosmetics need end-to-end checks.
+- **Winter:** the former contributor’s remote branch has no distinct Winter commit at this snapshot; unsaved browser edits may exist. Preserve them if received and import only the Winter diff from the correct hosted base. Review access for the confirmed former contributor in GitHub Collaborators, Render and Supabase; no removal or rotation was assumed. Any winter cosmetics, badges and rewards need tested entitlement/provenance before release.
+- **Partners:** FastClient awaiting response, deprioritized; Dawn and Flarial are research only. No approved integration, client changes, public branding or outreach. The modular activity-reader foundation does not register a live provider, collect third-party credentials or publish presence. Any real adapter needs written authorization, a supported interface, opt-in controls and privacy review.
+- **Developer Portal and distribution:** continue OAuth, bots, signed update verification and standalone parity. Microsoft Store readiness is not submission; native Xbox/Nintendo SDK requirements remain with their platform owners.
+
+## Continue at $0 without this chat
+
+[OpenAI's Dot guide](https://help.openai.com/en/articles/20001530-getting-started-with-your-dot) does not list Free as eligible. The exact fate of Dot schedules, connected apps and cloud files after Plus is not guaranteed. Save this file and the source bundles offline now; do not rely on unattended Dot work. [Codex on Free](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) can be used locally where available with usage limits; Codex Cloud is not included on Free. GitHub.dev, local tools, standard public-repo Actions and the existing Render/Supabase free setup are the fallback. Track next work in GitHub Issues/PRs with exact commits and evidence, not in personal chat exports. [GitHub.dev guide](https://docs.github.com/en/codespaces/the-githubdev-web-based-editor) · [GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
