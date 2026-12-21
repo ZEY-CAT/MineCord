@@ -42,7 +42,7 @@ function writeTone(filename, hz) {
   fs.writeFileSync(filename, bytes);
 }
 
-test('web Player decodes local media, edits the private queue, and continues while chatting', {
+test('web Player and Winter Welcome work from the real chat shell', {
   skip: !executable && 'Set MINECORD_TEST_CHROMIUM to Chrome/Chromium.',
   timeout: 35000
 }, async t => {
@@ -150,11 +150,52 @@ test('web Player decodes local media, edits the private queue, and continues whi
     const { nodeId } = await cdp('DOM.querySelector', { nodeId:root.nodeId, selector:'#mcPlayerFiles' });
     await cdp('DOM.setFileInputFiles', { nodeId, files:paths });
   }
+  const winter = get('mcWinterWelcome');
+  const flakesShown = () => js(`getComputedStyle(${winter}.querySelector('.mcWinterFlakes')).display !== 'none'`);
+  assert.equal(await js(`${winter}.getBoundingClientRect().height > 0 && document.documentElement.dataset.mcWinterTheme === 'night'`), true);
+  assert.equal(await flakesShown(), false, 'Snowfall is off until opted in');
+  await js("show('settingsModal', true)");
+  await tap('#mcWinterSnow');
+  assert.equal(await flakesShown(), true);
+  await cdp('Emulation.setEmulatedMedia', { features:[{name:'prefers-reduced-motion', value:'reduce'}] });
+  await until(async () => !(await flakesShown()), 'System reduced motion must stop snowfall');
+  await cdp('Emulation.setEmulatedMedia', { features:[{name:'prefers-reduced-motion', value:'no-preference'}] });
+  await until(flakesShown, 'Snowfall did not recover after system motion preference changed');
+  await js(`
+    ${get('mcPerformanceMode')}.value = 'performance';
+    ${get('mcPerformanceMode')}.dispatchEvent(new Event('change'));
+  `);
+  assert.equal(await flakesShown(), false, 'Performance mode must stop snowfall');
+  await js(`
+    ${get('mcPerformanceMode')}.value = 'balanced';
+    ${get('mcPerformanceMode')}.dispatchEvent(new Event('change'));
+  `);
+  await tap('#mcPerformanceMotion');
+  assert.equal(await flakesShown(), false, 'In-app reduced motion must stop snowfall');
+  await tap('#mcPerformanceMotion');
+  assert.equal(await flakesShown(), true);
+  const changeWinterTheme = value => js(`
+    ${get('mcWinterTheme')}.value = '${value}'; ${get('mcWinterTheme')}.dispatchEvent(new Event('change'));
+  `);
+  await changeWinterTheme('off');
+  assert.equal(await js(`${winter}.getBoundingClientRect().height === 0 && ${get('mcWinterSnow')}.disabled`), true);
+  await changeWinterTheme('frost');
+  await tap('.settingsClose');
+  assert.equal(await js(`getComputedStyle(${winter}).color === 'rgb(17, 45, 68)'`), true);
+  assert.deepEqual(await js("JSON.parse(localStorage.getItem('minecord.web.winter-welcome.v1'))"), {theme:'frost', snow:true});
+  await cdp('Emulation.setDeviceMetricsOverride', { width:320, height:640, deviceScaleFactor:1, mobile:true });
+  assert.equal(await js(`(() => {
+    const box = ${winter}.getBoundingClientRect();
+    const actions = document.querySelector('.chatWelcomeActions').getBoundingClientRect();
+    return box.height > 0 && box.left >= 0 && box.right <= 320 && actions.height > 0 && actions.top >= box.bottom;
+  })()`), true, 'Winter card must fit small screens and not overlay the chat actions');
+  await cdp('Emulation.setDeviceMetricsOverride', { width:1200, height:850, deviceScaleFactor:1, mobile:false });
   const media = get('mcPlayerMedia');
   const player = get('mcPlayer');
   const action = name => '[data-player-action="' + name + '"]';
   await tap('.app [data-mc-player-open]');
   assert.equal(await js(`!${player}.hidden && document.activeElement.id === "mcPlayerTitle"`), true);
+  assert.equal(await js(`${winter}.getBoundingClientRect().height`), 0, 'No welcome card over Player');
   await setFiles([wav1, wav2, video]);
   await until(() => js(`${media}.duration === 8 && ${get('mcPlayerQueue')}.options.length === 3`), 'WAV selection did not decode locally');
   assert.equal(await js(`${media}.paused && ${media}.hidden && ${media}.src.startsWith('blob:')`), true);
@@ -166,6 +207,7 @@ test('web Player decodes local media, edits the private queue, and continues whi
   assert.equal(await js(`${player}.dataset.view`), 'mini');
   const beforeChat = await js(`${media}.currentTime`);
   await js("openDM('synthetic_friend')");
+  assert.equal(await js(`${winter}.getBoundingClientRect().height`), 0, 'No welcome card over a conversation');
   await until(() => js(`!document.getElementById('composer').hidden && !${media}.paused && ${media}.currentTime > ${beforeChat}`), 'Chat navigation broke local playback');
   await tap(action('next'));
   await until(() => js(`${get('mcPlayerTrack')}.textContent === "private-02.wav" && !${media}.paused`), 'Next track did not play');
@@ -303,4 +345,6 @@ test('web Player decodes local media, edits the private queue, and continues whi
   const privateTrace = /private-(?:0|bulk)|pattern\.webm|RIFF|blob:/;
   assert(requests.every(({ body, url }) => !privateTrace.test(body + url)));
   assert((await js('window.syntheticMessages')).every(message => !privateTrace.test(message)));
+  await cdp('Page.reload');
+  await until(() => js("document.documentElement.dataset.mcWinterTheme === 'frost' && document.documentElement.dataset.mcWinterSnow === 'true'"), 'Winter preferences did not survive reload');
 });

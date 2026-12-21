@@ -1,0 +1,50 @@
+/* Strictly scoped to the chat empty state and its local controls. */
+.mcWinterWelcome {
+  --winter-ink: #f4fcff;
+  --winter-secondary: #d8edf8;
+  --winter-start: #172e43;
+  --winter-end: #214862;
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  margin: 16px 0 0;
+  padding: 12px 16px;
+  border: 1px solid #5085a1;
+  border-radius: 12px;
+  color: var(--winter-ink);
+  background: linear-gradient(145deg, var(--winter-start), var(--winter-end));
+}
+:root[data-mc-winter-theme="frost"] .mcWinterWelcome {
+  --winter-ink: #112d44;
+  --winter-secondary: #25475b;
+  --winter-start: #f4fbff;
+  --winter-end: #cfecfa;
+}
+.mcWinterWelcome h2 { position: relative; margin: 0; font-size: 1.05rem; }
+.chatWelcome .mcWinterWelcome p { position: relative; margin: 4px 0 0; color: var(--winter-secondary); }
+:root[data-mc-winter-theme="off"] .mcWinterWelcome,
+#mcPlayer:not([hidden])[data-view="full"] ~ .chatWelcome .mcWinterWelcome { display: none; }
+.mcWinterFlakes { display: none; position: absolute; z-index: -1; inset: 0; pointer-events: none; color: #a5d6ee; }
+:root[data-mc-winter-theme="frost"] .mcWinterFlakes { color: #5395b5; }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-mc-winter-snow="true"]:not([data-mc-winter-inactive="true"]):not([data-mc-reduced-motion="true"]):not([data-mc-performance="performance"]) .mcWinterFlakes {
+    display: block;
+  }
+  .mcWinterFlakes i {
+    position: absolute;
+    top: -8px;
+    left: var(--flake-x, 8%);
+    width: var(--flake-size, 3px);
+    height: var(--flake-size, 3px);
+    border-radius: 50%;
+    background: currentColor;
+    opacity: .6;
+    animation: mc-winter-fall var(--flake-time, 8s) linear var(--flake-delay, -1s) infinite;
+  }
+  .mcWinterFlakes i:nth-child(2) { --flake-x: 19%; --flake-delay: -4s; --flake-time: 9s; }
+  .mcWinterFlakes i:nth-child(3) { --flake-x: 35%; --flake-delay: -2s; --flake-size: 4px; }
+  .mcWinterFlakes i:nth-child(4) { --flake-x: 62%; --flake-delay: -6s; --flake-time: 10s; }
+  .mcWinterFlakes i:nth-child(5) { --flake-x: 78%; --flake-delay: -3s; --flake-size: 5px; }
+  .mcWinterFlakes i:nth-child(6) { --flake-x: 92%; --flake-delay: -5s; --flake-time: 11s; }
+  @keyframes mc-winter-fall { to { transform: translate(12px, 148px); } }
+}
