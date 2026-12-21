@@ -1114,28 +1114,33 @@ function selectedCallRoute(stats){
   return {type:relay?'relay':'direct',bytesSent:Number(pair.bytesSent)||0,bytesReceived:Number(pair.bytesReceived)||0};
 }
 function monitorPeer(pc,user,restart){
-  connectionStates.set(user,'connecting');
-  let lastRestartAt=0;
+  let lastRestartAt=null;
   let disconnectedAt=null;
   const retry=()=>{
-    if(!restart||Date.now()-lastRestartAt<=10000)return;
+    if(!restart||(lastRestartAt!==null&&Date.now()-lastRestartAt<=10000))return;
     lastRestartAt=Date.now();
-    Promise.resolve(restart()).catch(()=>{
-      setVoiceStatus(`Could not restart the connection to ${user}. Leave and rejoin voice.`,'error');
+    Promise.resolve().then(()=>{
+      if(peerMonitorTimers.has(pc))return restart();
+    }).catch(error=>{
+      if(peerMonitorTimers.has(pc))console.warn('Could not restart voice connection:',error.message);
     });
   };
   const updateState=()=>{
-    const state=pc.connectionState||pc.iceConnectionState||'connecting';
+    if(!peerMonitorTimers.has(pc))return;
+    const transport=pc.connectionState;
+    const ice=pc.iceConnectionState;
+    // When present, the aggregate state also covers DTLS, unlike ICE alone.
+    const state=transport||(ice==='checking'?'connecting':ice)||'connecting';
+    if(state===connectionStates.get(user))return;
     connectionStates.set(user,state);
     if(state!=='disconnected')disconnectedAt=null;
-    if(state!=='connected'&&state!=='completed')relayStates.delete(user);
-    if(state==='failed'){
-      setVoiceStatus(`Could not connect to ${user}. Check network access or configure TURN.`,'error');
-      retry();
-    }else if(state==='disconnected'){
-      disconnectedAt??=Date.now();
-      setVoiceStatus(`Connection to ${user} was interrupted; attempting to reconnect.`,'warning');
+    if(state!=='connected'&&state!=='completed'){
+      relayStates.delete(user);
+      speakingPeers.delete(user);
     }
+    // A peer failure must never latch the app-level media error after ICE recovers.
+    if(state==='failed')retry();
+    else if(state==='disconnected')disconnectedAt??=Date.now();
     renderCallBar();
   };
   pc.onconnectionstatechange=updateState;
@@ -1158,7 +1163,7 @@ function monitorPeer(pc,user,restart){
       const route=state==='connected'||state==='completed'?selectedCallRoute(stats):null;
       if(route)relayStates.set(user,route.type==='relay'?'TURN relay selected':'Direct candidate pair');
       else relayStates.delete(user);
-      if(speaking)speakingPeers.add(user);else speakingPeers.delete(user);
+      if((state==='connected'||state==='completed')&&speaking)speakingPeers.add(user);else speakingPeers.delete(user);
       renderCallBar();
     }catch(error){console.warn('Could not inspect voice connection statistics:',error.message)}
   },2000);

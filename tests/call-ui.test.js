@@ -74,7 +74,7 @@ test('calls.js implements real media, negotiation, invitations, and cleanup', ()
   assert.match(calls, /activeCall\.invited/);
 });
 
-test('call state updates are event-driven and stats sampling is bounded during group calls', () => {
+test('call state updates are event-driven and stats sampling is bounded during group calls', async () => {
   const start = html.indexOf('function monitorPeer(');
   const end = html.indexOf('\n}', start);
   assert.ok(start >= 0 && end > start, 'expected the active app call monitor');
@@ -108,15 +108,28 @@ test('call state updates are event-driven and stats sampling is bounded during g
   pc.connectionState = 'disconnected';
   pc.onconnectionstatechange();
   assert.equal(context.connectionStates.get('peer'), 'disconnected');
-  assert.match(statuses.at(-1).message, /interrupted; attempting to reconnect/);
+  assert.deepEqual(statuses, [], 'peer transitions must not set a global media error');
   assert.equal(renderCount, 2);
 
   pc.connectionState = 'failed';
   pc.oniceconnectionstatechange();
   assert.equal(context.connectionStates.get('peer'), 'failed');
+  await Promise.resolve();
   assert.equal(restartCount, 1);
-  assert.equal(statuses.at(-1).kind, 'error');
+  assert.deepEqual(statuses, []);
   assert.equal(renderCount, 3);
+
+  pc.connectionState = 'connected';
+  pc.onconnectionstatechange();
+  assert.equal(context.connectionStates.get('peer'), 'connected');
+  assert.equal(renderCount, 4);
+  pc.oniceconnectionstatechange();
+  assert.equal(renderCount, 4, 'duplicate transport events must not repaint');
+
+  context.peerMonitorTimers.delete(pc);
+  pc.connectionState = 'closed';
+  pc.onconnectionstatechange();
+  assert.equal(context.connectionStates.get('peer'), 'connected', 'closed peer callback must not replace live status');
 });
 
 test('voice-only calls render avatars instead of an empty video area', () => {

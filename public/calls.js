@@ -927,20 +927,25 @@
     } else if (callUi.mediaWarning) {
       status = callUi.mediaWarning;
       kind = 'warning';
-    } else if (activeCall) {
-      if (activeCall.participants.size < 2) {
-        status = 'Ringing… Waiting for someone to answer.';
+    } else if (activeCall && activeCall.participants.size < 2) {
+      status = 'Ringing… Waiting for someone to answer.';
+    } else if (activeCall || voiceRoom) {
+      const peers = activeCall ? callPeers : serverPeers;
+      const remoteStates = users.filter(user => user !== me?.username)
+        .map(user => peers.has(user) ? connectionStates.get(user) : null);
+      if (remoteStates.some(state => state === 'failed')) {
+        status = 'Could not connect to one or more participants. Check network access or TURN configuration.';
+        kind = 'error';
+      } else if (remoteStates.some(state => state === 'disconnected')) {
+        status = 'Connection interrupted; attempting to reconnect.';
+        kind = 'warning';
+      } else if (remoteStates.every(state => state === 'connected' || state === 'completed')) {
+        status = activeCall ? 'Connected.' : 'Connected to the voice channel.';
+        kind = 'ok';
       } else {
-        const remoteStates = activeUsers().filter(user => user !== me?.username).map(user => connectionStates.get(user));
-        if (remoteStates.some(state => state === 'failed')) status = 'Could not connect to one or more participants. Check network access or TURN configuration.';
-        else if (remoteStates.some(state => state === 'disconnected')) status = 'Connection interrupted; attempting to reconnect.';
-        else if (remoteStates.length && remoteStates.every(state => state === 'connected' || state === 'completed')) status = 'Connected.';
-        else status = 'Connecting…';
-        if (status === 'Connecting…') kind = 'warning';
+        status = 'Connecting…';
+        kind = 'warning';
       }
-    } else if (voiceRoom) {
-      status = 'Connected to the voice channel.';
-      kind = 'ok';
     }
     renderStatus(status, kind);
     renderCallControls(onlyNotice);
