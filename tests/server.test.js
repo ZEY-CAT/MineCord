@@ -190,7 +190,9 @@ test('server-verified friendship automatically credits each quest once and marks
   const questFile = path.join(tempDir, 'automatic-quest-fixture.json');
   writeFileSync(questFile, JSON.stringify({ quests: [
     { id: 'make-a-friend', title: 'Make a friend', description: 'Accept a MineCord friendship.', rewardCredits: 35,
-      completion: { type: 'friend-accepted', startsAt: new Date(Date.now() - 1000).toISOString() } },
+      completion: { type: 'friend-accepted', startsAt: new Date(Date.now() - 1000).toISOString(), endsAt: new Date(Date.now() + 120000).toISOString() } },
+    { id: 'winter-expired', title:'Winter old friendship', description:'Expired fixture.', rewardCredits:99,
+      completion:{type:'friend-accepted',startsAt:new Date(Date.now()-120000).toISOString(),endsAt:new Date(Date.now()-60000).toISOString()} },
     { id: 'outside-game', title: 'Build a castle', description: 'Build a castle in any world.', rewardCredits: 70 }
   ] }));
   const running = await startServer(await availablePort(), '', '', '', '', questFile, 'automatic');
@@ -204,6 +206,8 @@ test('server-verified friendship automatically credits each quest once and marks
     assert.equal(initial.autoClaims, true);
     assert.equal(initial.hasNewRewards, false);
     assert.equal(initial.quests.find(q => q.id === 'outside-game').completionStatus, 'unsupported');
+    assert.equal(initial.quests.find(q=>q.id==='winter-expired').seasonEnded,true);
+    assert.equal(initial.quests.find(q=>q.id==='make-a-friend').seasonEnded,false);
     a = (await openSocket(running.origin, aliceCookie)).socket;
     b = (await openSocket(running.origin, bobCookie)).socket;
     await sendAndWait(a, { type:'friend_request', to:'quest_bob' }, m => m.type === 'friend_status' && m.status === 'pending');
@@ -218,6 +222,8 @@ test('server-verified friendship automatically credits each quest once and marks
     assert.equal(credited.claimedReward, 35);
     assert.equal(credited.autoCredited, true);
     assert.equal(credited.newReward, true);
+    assert.equal(result.quests.find(q=>q.id==='winter-expired').completionStatus,'pending');
+    assert.equal(result.quests.find(q=>q.id==='winter-expired').claimedReward,undefined);
     const replay = await fetch(running.origin + '/api/quests/evaluate', { method:'POST', headers });
     assert.equal(replay.status, 200);
     assert.deepEqual((await replay.json()).newRewards, []);

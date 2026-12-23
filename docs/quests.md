@@ -77,3 +77,33 @@ Use `node scripts/inspect-quest-json.js "D:\MinecordPrivateData\quests.json"`
 to audit the file locally. It lists draft, tracked, and published-but-unverified
 quest IDs and may suggest a detector for a narrowly matching title. It never
 changes the file, declares activities completed, or prints private approval IDs.
+
+## Seasonal quests (optional)
+
+Set the optional UTC `completion.endsAt` after `startsAt`. A verified action
+counts from the start timestamp (inclusive) until the end timestamp
+(exclusive). The web quest list shows the end in the player's local time and
+marks an incomplete ended quest as closed. An eligible action already recorded
+inside the window can still be credited once after the end, if the player
+reconnects or opens Quests late. No later action qualifies, and existing
+receipts remain valid. Do not reuse IDs for future seasons.
+
+This example is a synthetic, zero-credit definition for local testing only. It
+does not edit the private hosted quest catalog or enable automatic rewards:
+
+```json
+{
+  "id": "winter-fixture-2026",
+  "title": "Winter hello",
+  "description": "Say hello in the official MineCord general channel during winter.",
+  "rewardCredits": 0,
+  "completion": {
+    "type": "official-server-greeting",
+    "startsAt": "2026-12-21T00:00:00Z",
+    "endsAt": "2027-01-07T00:00:00Z"
+  }
+}
+```
+
+Only the owner may choose actual reward amounts, dates, IDs and publication.
+Invalid timestamps, reversed windows or extra rule keys fail closed.

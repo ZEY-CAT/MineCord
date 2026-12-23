@@ -99,7 +99,12 @@
     } else if (autoClaims) {
       if (quest.completionStatus === 'unsupported') card.append(field('p', 'Automatic completion cannot be verified yet.'));
       else if (quest.completionStatus === 'completed') card.append(field('p', quest.rewardCredits > 0 ? 'Completed. Reward pending.' : 'Completed.'));
-      else card.append(field('p', 'In progress'));
+      else if (quest.seasonEnded === true) card.append(field('p', 'Season ended. No eligible completion was verified.'));
+      else if (quest.seasonStarted === false && typeof quest.seasonStartsAt === 'string' && Number.isFinite(Date.parse(quest.seasonStartsAt))) {
+        card.append(field('p', 'Season starts ' + new Date(quest.seasonStartsAt).toLocaleString() + ' (your local time).'));
+      } else if (typeof quest.seasonEndsAt === 'string' && Number.isFinite(Date.parse(quest.seasonEndsAt))) {
+        card.append(field('p', 'Season ends ' + new Date(quest.seasonEndsAt).toLocaleString() + ' (your local time).'));
+      } else card.append(field('p', 'In progress'));
     } else if (quest.canClaim === true) {
       const button = field('button', 'Claim reward');
       button.type = 'button';
