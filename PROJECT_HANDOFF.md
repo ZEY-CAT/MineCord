@@ -2,6 +2,17 @@
 
 Original snapshot: December 21, 2026; review reference update: December 23, 2026. Repository: [ZEY-CAT/MineCord](https://github.com/ZEY-CAT/MineCord). Live web client: [MineCord /app](https://minecord-8vg2.onrender.com/app). This document is for authorized maintainers and contains no credentials or production records. Branch heads can move; check before acting.
 
+## Winter 2026 and updater checkpoint (December 23)
+
+Two integrated, locally tested review candidates follow the December 23 baseline. Do not confuse these with the earlier pre-Winter preview packages or the live deployment.
+
+| Review branch | Exact commit | Tests and scope |
+| --- | --- | --- |
+| `feature/minecord-winter-2026-web` | `b89625bfa3a023bf35613e077fe63641db627e47` | 447/447 web tests passed, no failures or skips; Chromium exercised real `/app` interactions; 82-file build passed. Winter event, theme/snowfall options, free scarf/charm private preferences for all nine web pets, seasonal quest activity windows and durable receipt recovery. No real seasonal reward configuration or moderation activation. |
+| `feature/minecord-winter-2026-native` | `fe3a692d49e0278879f183c101706c111906df40` | 202/202 Flutter tests, analyzer clean, 14/14 Windows update gate tests. Device-local Classic/Frost/Evergreen themes plus optional snowfall respecting motion/performance/background. Stricter Windows App Installer checks and iOS notice withdrawal/recheck. No signed production feed or physical upgrade claims. |
+
+The native candidate descends from `c5a685703f2733dfee585ce0e42f9f382da64aba`; if it is the selected `feature/minecord-client-next` head, inspect the Actions results for exact SHA and artifact expiry, not older builds. The hosted candidate descends from `3f4a75e92cc34d6757e612caf44795965f36666f`. Preserve `minecord-supabase` on its independently verified authorized deployment until a separately authorized deployment passes relevant checks. Keep user data protected. All partner, store, SDK, signing and budget restrictions still apply.
+
 ## December 23 preservation checkpoint
 
 The following ordinary feature-branch pushes were verified against GitHub today. These are review heads, not a merged release. The production deployment branch is still `c5dafa9c080324dcc4d92e66bf5a93adad26b8f3`. No production database, release, store submission, or partner configuration changed. Render health confirmed the original live commit.
