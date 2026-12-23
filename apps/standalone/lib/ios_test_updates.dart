@@ -9,14 +9,23 @@ class IosTestUpdate {
   final Uri releasePage;
 }
 
+/// A completed check can have no candidate. Null check result means the
+/// native foreground cadence skipped the check, not that the app is current.
+class IosTestUpdateCheck {
+  const IosTestUpdateCheck(this.candidate);
+  final IosTestUpdate? candidate;
+}
+
 /// Notice-only support for explicitly built tester IPAs. The public iPhone and
 /// iPad release is the web app. This does not download or run an executable.
 class IosTestUpdates {
   const IosTestUpdates({
     this.channel = const MethodChannel('net.minecord/ios-test-updates'),
+    this.loadReleases,
   });
 
   final MethodChannel channel;
+  final Future<Object?> Function()? loadReleases;
   static final _tag = RegExp(r'^ios-test-([1-9][0-9]{0,8})$');
   static final _pageOrigin = Uri.https(
     'github.com',
@@ -60,9 +69,20 @@ class IosTestUpdates {
     return latest;
   }
 
-  Future<IosTestUpdate?> check({bool manual = false}) async {
+  Future<IosTestUpdateCheck?> check({bool manual = false}) async {
     final installed = await channel.invokeMethod<int>('claimCheck', manual);
-    if (installed == null || installed <= 0) return null;
+    if (installed == null || installed <= 0) {
+      if (manual) throw PlatformException(code: 'tester-build-unavailable');
+      return null;
+    }
+    final data = await (loadReleases ?? _loadReleases)();
+    if (data is! List || data.length > 20) {
+      throw const FormatException('Invalid tester release list');
+    }
+    return IosTestUpdateCheck(pick(data, installed));
+  }
+
+  Future<Object?> _loadReleases() async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
     try {
       return await (() async {
@@ -87,11 +107,7 @@ class IosTestUpdates {
             throw const FormatException('Tester release list too large');
           bytes.addAll(chunk);
         }
-        final data = jsonDecode(utf8.decode(bytes));
-        if (data is! List || data.length > 20) {
-          throw const FormatException('Invalid tester release list');
-        }
-        return pick(data, installed);
+        return jsonDecode(utf8.decode(bytes));
       })().timeout(const Duration(seconds: 12));
     } finally {
       client.close(force: true);
