@@ -1650,8 +1650,17 @@ test('scoped moderator removal commits once and never leaks private deletion eve
       file('channel',channelScope,removeChannel.id), file('dm','remove_author',removeDm.id), file('channel',otherScope,otherMessage.id)
     ]);
     const resolve = (cookie, id, decision='removed') => request(cookie, {decision}, endpoint+'/'+id+'/resolve');
+    // A delegated moderator's own report must go to an independent reviewer.
+    const selfFiled = await request(moderator, {kind:'channel',scope:channelScope,messageId:keepChannel.id,reason:'other'});
+    assert.equal(status(selfFiled),201);
+    const selfReport=selfFiled.json.reportId;
     const queue = await request(moderator);
     assert.deepEqual(queue.json.reports.map(row=>[row.reportId,row.canRemove]), [[channelReport,true]]);
+    for(const decision of ['dismissed','reviewed','removed']){
+      assert.equal(status(await resolve(moderator,selfReport,decision)),404);
+    }
+    assert.ok((await request(admin)).json.reports.some(row=>row.reportId===selfReport));
+    assert.equal(status(await resolve(admin,selfReport,'reviewed')),200);
     assert.equal(status(await resolve(moderator,dmReport)),404);
     assert.equal(status(await resolve(moderator,otherReport)),404);
     assert.equal(status(await resolve(outsider,channelReport)),404);

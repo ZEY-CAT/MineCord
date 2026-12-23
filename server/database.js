@@ -837,6 +837,7 @@ function fileModerationReport({ id, reporterId, kind, messageId, reason, descrip
 }
 
 // Keep channel evidence narrowed in SQL, not filtered after loading DM bodies.
+// Delegated reviewers cannot adjudicate reports they filed or reports about themselves.
 const moderationQueueSql = `SELECT r.id, r.subject_id, r.kind, r.message_id, r.channel_scope, r.message_text,
     r.reason, r.description, r.created_at,
     EXISTS (SELECT 1 FROM messages m WHERE m.id = r.message_id AND m.sender_id = r.subject_id
@@ -867,8 +868,8 @@ function listPendingModerationReports(cutoff, access, groupReadiness) {
       for (let cursor = 0; cursor < access.channelScopes.length; cursor += 150) {
         const scopes = access.channelScopes.slice(cursor, cursor + 150);
         rows.push(...db.prepare(moderationQueueSql +
-          ` AND r.kind = 'channel' AND r.subject_id <> ? AND r.channel_scope IN (${scopes.map(() => '?').join(', ')})` + order)
-          .all(cutoff, access.reviewerId, ...scopes));
+          ` AND r.kind = 'channel' AND r.subject_id <> ? AND r.reporter_id <> ? AND r.channel_scope IN (${scopes.map(() => '?').join(', ')})` + order)
+          .all(cutoff, access.reviewerId, access.reviewerId, ...scopes));
       }
     }
     rows.sort((a, b) => Number(a.created_at) - Number(b.created_at) || a.id.localeCompare(b.id));
@@ -904,8 +905,8 @@ function resolveModerationReport({ reportId, actorId, decision, at, cutoff, acce
         // Unrelated and missing report IDs look alike, without retrieving unrelated bodies.
         for (let cursor = 0; cursor < access.channelScopes.length && !report; cursor += 150) {
           const scopes = access.channelScopes.slice(cursor, cursor + 150);
-          report = db.prepare(lookup + ` AND r.kind = 'channel' AND r.subject_id <> ? AND r.channel_scope IN (${scopes.map(() => '?').join(', ')})`)
-            .get(reportId, access.reviewerId, ...scopes);
+          report = db.prepare(lookup + ` AND r.kind = 'channel' AND r.subject_id <> ? AND r.reporter_id <> ? AND r.channel_scope IN (${scopes.map(() => '?').join(', ')})`)
+            .get(reportId, access.reviewerId, access.reviewerId, ...scopes);
         }
       }
       if (!report) return null;
