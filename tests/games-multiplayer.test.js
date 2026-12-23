@@ -194,10 +194,19 @@ test('Snake clients render the server board and send named directions from touch
       { type: 'direction', direction: 'left' },
       { type: 'direction', direction: 'up' }
     ]);
+    handler.onReconnect();
+    assert.deepEqual(sent.pop(), { type: 'snake_sync', gameId: session.id });
+    handler.onUnavailable({ gameId: 'unrelated-match' });
+    assert.notEqual(nodes.get('snakeMatchStatus').textContent, 'This match is no longer available.');
     handler.onGameState({ ...info, state: 'finished', winner: null });
     assert.equal(nodes.get('snakeMatchStatus').textContent, 'Draw');
     touch.onclick();
     assert.equal(sent.length, 2, 'a completed match should stop sending controls');
+    handler.onReconnect();
+    assert.notEqual(sent.at(-1)?.type, 'snake_sync', 'terminal matches must not sync again');
+    handler.onGameState({ ...info, started: true });
+    handler.onUnavailable({ gameId: session.id });
+    assert.equal(nodes.get('snakeMatchStatus').textContent, 'This match is no longer available.');
   } finally {
     deleteGameSession(session.id);
   }
@@ -265,10 +274,19 @@ test('the Flappy client sends flap input and displays the server score and outco
     assert.equal(nodes.get('flappyScore').textContent, 2);
     input.get('keydown')({ code: 'Space', preventDefault() {} });
     assert.deepEqual(sent[0].action, { type: 'flap' });
+    handler.onReconnect();
+    assert.deepEqual(sent.pop(), { type: 'flappy_sync', gameId: session.id });
+    handler.onUnavailable({ gameId: 'unrelated-match' });
+    assert.notEqual(nodes.get('flappyInviteStatus').textContent, 'This match is no longer available.');
     handler.onGameState({ ...info, state: 'finished', winner: 'GameBob' });
     assert.equal(nodes.get('flappyInviteStatus').textContent, 'You won!');
     input.get('keydown')({ code: 'Space', preventDefault() {} });
     assert.equal(sent.length, 1);
+    handler.onReconnect();
+    assert.notEqual(sent.at(-1)?.type, 'flappy_sync', 'terminal matches must not sync again');
+    handler.onGameState({ ...info, started: true });
+    handler.onUnavailable({ gameId: session.id });
+    assert.equal(nodes.get('flappyInviteStatus').textContent, 'This match is no longer available.');
   } finally {
     deleteGameSession(session.id);
   }
@@ -369,10 +387,19 @@ test('Paintball uses the accepted spawn and sends scaled aim with keyboard contr
     input.get('pointermove')({ clientX: 160, clientY: 270 });
     input.get('keydown')({ key: 'w', preventDefault() {} });
     assert.deepEqual(sent[0].action, { type: 'controls', angle: Math.PI, up: true });
+    handler.onReconnect();
+    assert.deepEqual(sent.pop(), { type: 'paintball_sync', gameId: session.id });
+    handler.onUnavailable({ gameId: 'unrelated-match' });
+    assert.notEqual(nodes.get('paintballMatchStatus').textContent, 'This match is no longer available.');
     handler.onGameState({ ...info, state: 'finished', winner: 'GameBob' });
     assert.equal(nodes.get('paintballMatchStatus').textContent, 'Victory!');
     input.get('keydown')({ key: 'w', preventDefault() {} });
     assert.equal(sent.length, 1);
+    handler.onReconnect();
+    assert.notEqual(sent.at(-1)?.type, 'paintball_sync', 'terminal matches must not sync again');
+    handler.onGameState({ ...info, started: true });
+    handler.onUnavailable({ gameId: session.id });
+    assert.equal(nodes.get('paintballMatchStatus').textContent, 'This match is no longer available.');
   } finally {
     deleteGameSession(session.id);
   }
@@ -409,4 +436,27 @@ test('the browser opens the correct renderer before applying a started match acc
     ['open', 'paintball'], ['state', 'paintball'],
     ['state', 'flappy'],
   ]);
+});
+
+test('the connected browser requests a snapshot only for its displayed game', () => {
+  const html = readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
+  const start = html.indexOf('function handleGameTransportFrame(');
+  const end = html.indexOf('function handleGameAction(', start);
+  const seen = [];
+  const context = {
+    currentGame: 'snake',
+    gameHandlers: {
+      snake: { onReconnect: () => seen.push('snake ready'), onUnavailable: msg => seen.push(msg.gameId) },
+      flappy: { onReconnect: () => seen.push('flappy ready') }
+    }
+  };
+  vm.runInNewContext(html.slice(start, end) + `
+    handleGameTransportFrame({ type: 'ready' });
+    handleGameTransportFrame({ type: 'flappy_unavailable', gameId: 'other' });
+    handleGameTransportFrame({ type: 'snake_unavailable', gameId: 'ours' });
+    currentGame = null;
+    handleGameTransportFrame({ type: 'ready' });
+  `, context);
+  assert.deepEqual(seen, ['snake ready', 'ours']);
+  assert.match(html, /handle\(message\);\s*handleGameTransportFrame\(message\)/);
 });
