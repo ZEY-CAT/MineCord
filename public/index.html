@@ -918,7 +918,6 @@ function connect({ retry = false } = {}) {
       if (message.type === 'ready') chatTransportState = 'connected';
       chatComposer.result(message);
       handle(message);
-      handleGameTransportFrame(message);
       if (message.type === 'ready') {
         chatRetryAttempt = 0;
         chatRetryAllowed = false;
@@ -932,6 +931,7 @@ function connect({ retry = false } = {}) {
         window.warmMineCordVoice?.();
       }
       if (message.type === 'quest_reward') window.minecordQuestReward?.(me?.id);
+      window.handleGameTransportFrame?.(message);
     } catch (error) { console.error(error); }
   };
   socket.onclose = event => {
