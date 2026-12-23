@@ -125,6 +125,34 @@ void main() {
     expect(control(tester, fullScreen).value, false);
   });
 
+  testWidgets('resume during a save refreshes newer native tray state', (
+    tester,
+  ) async {
+    final save = Completer<Map<String, bool>>();
+    var reads = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'setCloseToTray') return save.future;
+      expect(call.method, 'getState');
+      reads++;
+      return Map<String, bool>.of(fixture);
+    });
+    await tester.pumpWidget(const MaterialApp(home: WindowsDesktopSettings()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Close window to tray'));
+    await tester.pump();
+    // Changing the native tray while the earlier save response is in flight
+    // must not allow a stale snapshot to overwrite the newer state.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    fixture['visible'] = true;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    save.complete({...fixture, 'visible': false, 'closeToTray': true});
+    fixture['closeToTray'] = true;
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+    expect(control(tester, 'Close window to tray').value, true);
+    expect(control(tester, 'Show floating desktop pet').value, true);
+  });
+
   testWidgets('an older runner keeps the independent desktop controls', (
     tester,
   ) async {

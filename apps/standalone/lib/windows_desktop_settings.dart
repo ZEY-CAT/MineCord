@@ -16,6 +16,7 @@ class _WindowsDesktopSettingsState extends State<WindowsDesktopSettings> {
   Map<String, bool>? _settings;
   String? _error;
   bool _busy = false;
+  bool _refreshPending = false;
   late final AppLifecycleListener _lifecycle;
 
   @override
@@ -31,7 +32,15 @@ class _WindowsDesktopSettingsState extends State<WindowsDesktopSettings> {
     super.dispose();
   }
 
-  Future<void> _refresh() => _request('getState');
+  Future<void> _refresh() async {
+    if (_busy) {
+      // The native tray can change while the window is hidden, including
+      // during an outstanding platform call. Do not drop a resume refresh.
+      _refreshPending = true;
+      return;
+    }
+    await _request('getState');
+  }
 
   Future<void> _request(String method, [bool? value]) async {
     if (_busy) return;
@@ -58,7 +67,13 @@ class _WindowsDesktopSettingsState extends State<WindowsDesktopSettings> {
     } on PlatformException {
       _error = 'Windows could not apply the desktop setting.';
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() => _busy = false);
+        if (_refreshPending) {
+          _refreshPending = false;
+          unawaited(_refresh());
+        }
+      }
     }
   }
 
