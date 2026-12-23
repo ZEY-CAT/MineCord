@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash, createPublicKey, verify } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
+const { verifyAppInstaller } = require('../apps/standalone/tool/windows-updates/release-assets');
 
 const HEX = /^[0-9a-f]{64}$/;
 const COMMIT = /^[0-9a-f]{40}$/;
@@ -74,6 +75,9 @@ async function gate({ stage, evidence, commit, version, keys }) {
   requireThat(new Set(pins).size === pins.length,
     'Each platform must have a distinct reviewer Ed25519 key; do not reuse a signing key across platforms.');
   const failures = [];
+  try {
+    verifyAppInstaller(fs.readFileSync(regular(stage, 'MineCord-Standalone-Windows-x64.appinstaller', 16384)), version);
+  } catch (error) { failures.push('windows: ' + error.message); }
   const exactFiles = new Set(Object.values(platforms).flatMap(p => p.files));
   const index = 'apt/dists/minecord/main/binary-amd64/';
   for (const name of ['Packages', 'Packages.gz']) {

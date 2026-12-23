@@ -25,6 +25,7 @@ into the relevant release channel, preserving historical immutable packages
 and APT by-hash objects. Coordinate the full website deployment separately;
 this gate covers the staged PWA update entry points, not its entire app.
 Serve package files and content-addressed indexes before exposing pointers.
+The Windows descriptor must also match the canonical generator byte-for-byte, including the version-specific MSIX URL, stable feed URL, and nonblocking on-launch update policy; even matching signed reviewer receipts cannot override this check. This does not authenticate the package publisher independently of Windows native verification.
 Recheck exact staging digests at the point of promotion; do not overwrite
 verified files or reuse approvals after changing a byte.
 

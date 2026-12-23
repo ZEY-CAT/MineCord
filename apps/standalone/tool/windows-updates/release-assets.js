@@ -99,6 +99,24 @@ function makeReleaseAssets({ version, pubspec, publisher, previous, firstRelease
   return { plan, packageManifest, appInstaller, packageAsset, appInstallerAsset, planAsset };
 }
 
+// Check that staged App Installer bytes still describe the exact approved
+// version and canonical update channel. Package publisher trust is checked
+// separately by SignTool and the independent native release reviewer.
+function verifyAppInstaller(bytes, version) {
+  const message = 'Expected the canonical App Installer descriptor for this exact stable version.';
+  assert(Buffer.isBuffer(bytes) && bytes.length > 0 && bytes.length <= 16384, message);
+  const text = bytes.toString('utf8');
+  const match = /<MainPackage Name="ZEYCAT\.MineCord\.Standalone" Publisher="([^"]+)" Version="/.exec(text);
+  assert(match, message);
+  const publisher = match[1].replace(/&(amp|lt|gt|quot|apos);/g, (_, entity) =>
+    ({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" })[entity]);
+  assert.equal(escape(publisher), match[1], message);
+  const expected = makeReleaseAssets({
+    version, pubspec: 'version: ' + version + '\n', publisher, firstRelease: true,
+  }).appInstaller;
+  assert(bytes.equals(Buffer.from(expected)), message);
+}
+
 if (require.main === module) {
   const args = process.argv.slice(2);
   assert(args.length === 5, 'Usage: release-assets.js VERSION PUBSPEC PUBLISHER OUT_DIR PREVIOUS_IDENTITY_OR_--first-release');
@@ -113,4 +131,4 @@ if (require.main === module) {
   write(assets.planAsset, JSON.stringify(assets.plan, null, 2) + '\n');
 }
 
-module.exports = { makeReleaseAssets, parseRelease, appInstallerUrl, planAsset, packageAssetFor };
+module.exports = { makeReleaseAssets, parseRelease, appInstallerUrl, planAsset, packageAssetFor, verifyAppInstaller };
