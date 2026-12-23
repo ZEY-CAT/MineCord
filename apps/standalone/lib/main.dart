@@ -488,16 +488,21 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     if (updater == null || iosUpdateBusy || !mounted) return;
     setState(() => iosUpdateBusy = true);
     try {
-      final next = await updater.check(manual: manual);
-      if (!mounted) return;
+      final result = await updater.check(manual: manual);
+      if (!mounted || result == null) return;
       setState(() {
-        if (next != null) iosTestUpdate = next;
-        if (manual && next == null)
+        iosTestUpdate = result.candidate;
+        if (manual && iosTestUpdate == null) {
           status = 'No newer iPhone or iPad test build was found.';
+        }
       });
     } catch (_) {
-      if (manual && mounted)
-        setState(() => status = 'Could not check iPhone and iPad test builds.');
+      if (manual && mounted) {
+        setState(() {
+          iosTestUpdate = null;
+          status = 'Could not check iPhone and iPad test builds.';
+        });
+      }
     } finally {
       if (mounted) setState(() => iosUpdateBusy = false);
     }
@@ -506,7 +511,9 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   Future<void> showIosTestUpdate() async {
     final updater = iosTestUpdates;
     if (updater == null || iosUpdateBusy) return;
-    if (iosTestUpdate == null) await checkIosTestUpdate(manual: true);
+    // Recheck before presenting a cached notice: a prerelease may be
+    // withdrawn after the last daily check.
+    await checkIosTestUpdate(manual: true);
     final next = iosTestUpdate;
     final ctx = navigator.currentContext;
     if (!mounted || next == null || ctx == null || !ctx.mounted) return;

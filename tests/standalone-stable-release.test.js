@@ -7,8 +7,13 @@ const { tmpdir } = require('node:os');
 const { dirname, join } = require('node:path');
 const { test } = require('node:test');
 const { gate, requirements } = require('../scripts/verify-standalone-stable-release');
+const { makeReleaseAssets } = require('../apps/standalone/tool/windows-updates/release-assets');
 
 const version = '1.2.3';
+const canonicalWindows = makeReleaseAssets({
+  version, pubspec: 'version: ' + version + '\n',
+  publisher: 'CN=Example MineCord Publisher, O=A & B Games', firstRelease: true,
+}).appInstaller;
 const commit = 'a'.repeat(40);
 const index = 'apt/dists/minecord/main/binary-amd64/';
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -40,7 +45,7 @@ function fixture(t, { sharedReviewer = false } = {}) {
     signer[platform] = privateKey;
     const artifacts = {};
     for (const name of files) {
-      const data = name.endsWith('/Release')
+      const data = name.endsWith('.appinstaller') ? canonicalWindows : name.endsWith('/Release')
         ? 'Origin: MineCord\nValid-Until: ' + new Date(Date.now() + 86400000).toUTCString() + '\n'
         : 'Synthetic, non-installable contents for ' + name;
       put(stage, name, data);
@@ -95,4 +100,23 @@ test('stable gate rejects changes to staged payloads and content-addressed index
   assert.match(failures, /windows: Signed artifact digest mismatch/);
   assert.match(failures, /linux: APT by-hash object does not match Packages.gz/);
   assert.match(failures, /Unexpected staged entry: "web\/unapproved.js"/);
+});
+
+
+test('even signed review receipts cannot authorize a broken Windows update descriptor', async t => {
+  const f = fixture(t);
+  const name = requirements(version).windows.files[1];
+  for (const bad of [
+    canonicalWindows.replace('releases/latest/download/', 'releases/download/v1.2.3/'),
+    canonicalWindows.replace('releases/download/v1.2.3/', 'releases/download/v1.2.2/'),
+    canonicalWindows.replace('Version="1.2.3.0"', 'Version="1.2.2.0"'),
+    canonicalWindows.replace('UpdateBlocksActivation="false"', 'UpdateBlocksActivation="true"'),
+    canonicalWindows.replace('</UpdateSettings>', '<ForceUpdateFromAnyVersion>true</ForceUpdateFromAnyVersion></UpdateSettings>'),
+    canonicalWindows.replace('https://github.com/', 'https://example.invalid/'),
+  ]) {
+    f.replace(name, bad);
+    f.receipts.windows.artifacts[name] = sha(bad);
+    f.writeReceipt('windows');
+    assert.match((await f.run()).join('\n'), /windows: .*canonical App Installer/);
+  }
 });
