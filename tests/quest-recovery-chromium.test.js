@@ -36,7 +36,10 @@ test('web Quests recovers missed automatic credit once and reads durable receipt
     if (pathname === '/api/quests' && req.method === 'GET') {
       return json(200,{autoClaims:true,hasNewRewards:rewardConfirmed&&!rewardSeen,quests:[
         {...baseQuest,...(rewardConfirmed?{completionStatus:'rewarded',claimedReward:45,autoCredited:true,newReward:!rewardSeen}:{completionStatus:'completed'})},
-        {id:'no-credits',title:'Welcome',description:'No reward.',rewardCredits:0,completionStatus:'completed'}
+        {id:'no-credits',title:'Welcome',description:'No reward.',rewardCredits:0,completionStatus:'completed'},
+        {id:'winter-ended',title:'Winter closed',description:'Expired fixture.',rewardCredits:20,completionStatus:'pending',seasonEnded:true,seasonEndsAt:'2026-12-20T00:00:00.000Z'},
+        {id:'winter-open',title:'Winter open',description:'Open fixture.',rewardCredits:20,completionStatus:'pending',seasonEnded:false,seasonStarted:true,seasonEndsAt:'2027-01-07T00:00:00.000Z'},
+        {id:'winter-upcoming',title:'Winter upcoming',description:'Upcoming fixture.',rewardCredits:20,completionStatus:'pending',seasonEnded:false,seasonStarted:false,seasonStartsAt:'2027-01-10T00:00:00.000Z',seasonEndsAt:'2027-01-20T00:00:00.000Z'}
       ]});
     }
     if (pathname.startsWith('/api/quests/') && req.method==='POST') {
@@ -115,6 +118,9 @@ test('web Quests recovers missed automatic credit once and reads durable receipt
   await until(() => rewardSeen,'Seen receipt not persisted');
   assert.deepEqual(writes,[['/api/quests/evaluate',{}],['/api/quests/rewards/seen',{questIds:['fixture-friend']}]]);
   assert.equal(await js("document.querySelectorAll('.minecordQuestList article')[1].textContent.includes('Reward pending')"),false);
+  assert.equal(await js("document.querySelectorAll('.minecordQuestList article')[2].textContent.includes('Season ended. No eligible completion was verified.')"),true);
+  assert.equal(await js("document.querySelectorAll('.minecordQuestList article')[3].textContent.includes('Season ends')"),true);
+  assert.equal(await js("document.querySelectorAll('.minecordQuestList article')[4].textContent.includes('Season starts')"),true);
   await js("document.getElementById('minecordQuests').close(); document.getElementById('minecordQuestsNav').click()");
   await until(() => js("document.querySelector('.minecordQuestList').textContent.includes('Automatically credited')"),'Could not reopen quests');
   await wait(250);

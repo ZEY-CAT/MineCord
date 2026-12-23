@@ -300,3 +300,43 @@ test('concurrent quest routes share one config read but never reuse a settled sn
   assert.deepEqual((await seen()).body, { ok: true, hasNewRewards: false });
   assert.equal(visits, 500);
 });
+
+test('seasonal quest awards only a server-confirmed action inside the UTC window, including late recovery once', async t => {
+  const { mountQuestRoutes, completionRule, OFFICIAL_GREETING_SCOPE } = require('../server/quests');
+  const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'minecord-seasonal-quest-'));
+  t.after(() => fs.rm(folder, {recursive:true,force:true}));
+  const filename = path.join(folder,'season.json');
+  const now=Date.now(), startsAt=now-120000, endsAt=now-60000;
+  const utc = n => new Date(n).toISOString();
+  const rule = {type:'official-server-greeting',startsAt:utc(startsAt),endsAt:utc(endsAt)};
+  assert.deepEqual(completionRule(rule),{type:rule.type,startsAt,endsAt});
+  for(const bad of [{...rule,endsAt:utc(startsAt)},{...rule,endsAt:'2026-02-30T00:00:00Z'},{...rule,endsAt:''},{...rule,extra:true}]) assert.equal(completionRule(bad),null);
+  const seasonal={id:'winter-fixture',title:'Winter hello',description:'Synthetic greeting.',rewardCredits:25,completion:rule};
+  await fs.writeFile(filename,JSON.stringify({quests:[seasonal]}));
+  const people=Object.fromEntries(['inside','start','before','exact-end','after','none'].map(username=>[username,{username,id:'fixture-'+username}]));
+  const data={users:people,shop:{balances:{},transactions:[]},messages:{[OFFICIAL_GREETING_SCOPE]:[
+    {from:'inside',at:endsAt-1,text:'Hello everyone!'}, {from:'start',at:startsAt,text:'Hi'},
+    {from:'before',at:startsAt-1,text:'Hi'}, {from:'exact-end',at:endsAt,text:'Hi'},
+    {from:'after',at:endsAt+1,text:'Hi'}]}};
+  const routes={};let saves=0,serial=0;
+  const {evaluateForUser}=mountQuestRoutes({get(p,a,h){routes[p]=h;},post(){}},{
+    filename,data,logger,canClaim:()=>true,canVerifyOfficialGreeting:()=>true,save(){saves++;},createId(){return 'receipt-'+ ++serial;}
+  });
+  const directory=async user=>{
+    let output;
+    await routes['/api/quests']({minecordUser:user},{set(){},status(){return this},json(value){output=value;}});
+    return output;
+  };
+  const pending=(await directory(people['exact-end'])).quests[0];
+  assert.equal(pending.completionStatus,'pending'); assert.equal(pending.seasonEnded,true); assert.equal(pending.seasonEndsAt,utc(endsAt)); assert.equal(Object.hasOwn(pending,'completion'),false);
+  assert.equal((await directory(people.inside)).quests[0].completionStatus,'completed');
+  for(const name of ['before','exact-end','after','none']) assert.deepEqual((await evaluateForUser(people[name])).newRewards,[]);
+  for(const name of ['inside','start']) {
+    const results=await Promise.all([evaluateForUser(people[name]),evaluateForUser(people[name])]);
+    assert.deepEqual(results.flatMap(x=>x.newRewards),[{questId:'winter-fixture',claimedReward:25}]);
+    assert.equal(data.shop.balances[people[name].id],25);
+    assert.equal((await directory(people[name])).quests[0].completionStatus,'rewarded');
+  }
+  assert.equal(saves,2);
+  assert.equal(data.shop.transactions.length,2);
+});

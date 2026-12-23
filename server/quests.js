@@ -64,19 +64,30 @@ function isOfficialGreeting(scope, message) {
     /^(?:hi|hello|hey)(?:\s+(?:everyone|all|there|minecord))?[!.?]*$/i.test(message.text.trim());
 }
 
+function utcQuestDate(value) {
+  if (typeof value !== 'string' ||
+      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)) return null;
+  const timestamp = Date.parse(value);
+  if (!Number.isSafeInteger(timestamp) || timestamp <= 0 ||
+      new Date(timestamp).toISOString() !== (value.length === 20 ? value.slice(0, -1) + '.000Z' : value)) return null;
+  return timestamp;
+}
+
 function completionRule(value) {
   if (!value || Object.getPrototypeOf(value) !== Object.prototype ||
-      Object.keys(value).length !== 2 || !RULE_TYPES.has(value.type) ||
-      typeof value.startsAt !== 'string' ||
-      !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value.startsAt)) return null;
-  const startsAt = Date.parse(value.startsAt);
-  if (!Number.isSafeInteger(startsAt) || startsAt <= 0 ||
-      new Date(startsAt).toISOString() !== (value.startsAt.length === 20 ? value.startsAt.slice(0, -1) + '.000Z' : value.startsAt)) return null;
-  return { type: value.type, startsAt };
+      !RULE_TYPES.has(value.type) || !Object.hasOwn(value, 'type') || !Object.hasOwn(value, 'startsAt') ||
+      Object.keys(value).some(key => !['type','startsAt','endsAt'].includes(key))) return null;
+  const startsAt = utcQuestDate(value.startsAt);
+  if (startsAt === null) return null;
+  if (!Object.hasOwn(value, 'endsAt')) return { type: value.type, startsAt };
+  const endsAt = utcQuestDate(value.endsAt);
+  if (endsAt === null || endsAt <= startsAt) return null;
+  return { type: value.type, startsAt, endsAt };
 }
 
 function completedFromMineCord(data, user, rule, now, canVerifyOfficialGreeting) {
-  const withinWindow = timestamp => Number.isSafeInteger(timestamp) && timestamp >= rule.startsAt && timestamp <= now;
+  const withinWindow = timestamp => Number.isSafeInteger(timestamp) && timestamp >= rule.startsAt && timestamp <= now &&
+    (rule.endsAt === undefined || timestamp < rule.endsAt);
   if (rule.type === 'minecraft-java-linked') {
     return isVerifiedJavaProfile(user.minecraft) && withinWindow(user.minecraft.linkedAt);
   }
@@ -190,7 +201,12 @@ function createQuestsHandler({ logger = console, data, canClaim = () => false,
         const rule = config.rules.get(quest.id);
         const completionStatus = !rule ? 'unsupported'
           : eligible && completedFromMineCord(data, user, rule, now, canVerifyOfficialGreeting) ? 'completed' : 'pending';
-        return { ...quest, completionStatus };
+        return { ...quest, completionStatus, ...(rule?.endsAt !== undefined && {
+          seasonStartsAt: new Date(rule.startsAt).toISOString(),
+          seasonStarted: now >= rule.startsAt,
+          seasonEndsAt: new Date(rule.endsAt).toISOString(),
+          seasonEnded: now >= rule.endsAt
+        }) };
       });
       return res.json({ quests, autoClaims: true, hasNewRewards: visibleRewards(receipts, config) });
     } catch {
