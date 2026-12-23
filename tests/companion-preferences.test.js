@@ -116,3 +116,19 @@ test('the Shop owns pet entitlements, enforces one active accessory and keeps it
   assert.equal(x.read(x.alice).body.cosmetics.accessory, null);
   assert.equal(x.publicUpdates(), 0);
 });
+
+
+test('winter accessories are free private style choices, not Shop grants', () => {
+  const x = setup();
+  for (const accessory of ['winter-scarf', 'snowflake-charm']) {
+    const result = x.patch(x.alice, { styleAccessory: accessory });
+    assert.equal(result.status, 200);
+    assert.equal(x.read(x.alice).body.preferences.styleAccessory, accessory);
+    assert.equal(x.read(x.bob).body.preferences, null);
+    assert.deepEqual(result.body.cosmetics, { accessory: null, ownedAccessories: [] });
+    assert.equal(x.publicUpdates(), 0);
+  }
+  assert.equal(x.patch(x.alice, { styleAccessory: 'winter-scarf-premium' }).status, 400);
+  assert.equal(x.patch(x.alice, { styleAccessory: 'none' }).status, 200);
+  assert.equal(x.read(x.alice).body.preferences.styleAccessory, 'none');
+});

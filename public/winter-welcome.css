@@ -66,3 +66,7 @@
 .mcWinterEvent label:has(input) { justify-content:start; }
 .mcWinterEvent select { min-width:0; max-width:100%; }
 .mcWinterEvent .muted { color:#b6ddeb; }
+
+.mcWinterPetGuide { border-top: 1px solid #5085a1; margin-top: 14px; padding-top: 12px; }
+.mcWinterPetGuide h3 { margin: 0; font-size: 1rem; }
+.mcWinterPetGuide p { margin: 6px 0 0; color: #d8edf8; }

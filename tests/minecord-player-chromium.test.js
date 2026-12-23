@@ -230,6 +230,27 @@ test('web Player and Winter Welcome work from the real chat shell', {
   })()`), true, 'Winter event must fit small screens');
   await tap('#mcWinterClose');
   await cdp('Emulation.setDeviceMetricsOverride', { width:1200, height:850, deviceScaleFactor:1, mobile:false });
+  // Use the normal pet controls and verify the actual SVG, not merely catalog strings.
+  await tap('#minecordCompanionToggle');
+  const choose = (id, value) => js(`${get(id)}.value = '${value}'; ${get(id)}.dispatchEvent(new Event('change'))`);
+  await choose('minecordPetSkin', 'misty');
+  await choose('minecordPetAccessory', 'winter-scarf');
+  assert.equal(await js(`!!${get('minecordPetPreviewArt')}.querySelector('[data-pet-accessory="winter-scarf"]')`), true);
+  if (process.env.MINECORD_WINTER_PET_SCREENSHOT) {
+    const png = await cdp('Page.captureScreenshot', { format:'png' });
+    fs.writeFileSync(process.env.MINECORD_WINTER_PET_SCREENSHOT, Buffer.from(png.data, 'base64'));
+  }
+  await choose('minecordPetAccessory', 'snowflake-charm');
+  assert.equal(await js(`!!${get('minecordPetPreviewArt')}.querySelector('[data-pet-accessory="snowflake-charm"]') && !${get('minecordPetPreviewArt')}.querySelector('[data-pet-accessory="winter-scarf"]')`), true);
+  await choose('minecordPetAccessory', 'none');
+  assert.equal(await js(`!${get('minecordPetPreviewArt')}.querySelector('[data-pet-accessory]')`), true);
+  await tap('#minecordPetClose');
+  if (process.env.MINECORD_WINTER_EVENT_SCREENSHOT) {
+    await tap('#mcWinterOpen');
+    const png = await cdp('Page.captureScreenshot', { format:'png' });
+    fs.writeFileSync(process.env.MINECORD_WINTER_EVENT_SCREENSHOT, Buffer.from(png.data, 'base64'));
+    await tap('#mcWinterClose');
+  }
   const media = get('mcPlayerMedia');
   const player = get('mcPlayer');
   const action = name => '[data-player-action="' + name + '"]';

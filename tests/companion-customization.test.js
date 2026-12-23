@@ -17,6 +17,13 @@ test('pet options render distinct original creatures, Misty tabby markings and b
   assert.equal(new Set(values).size, 9);
   assert.match(petSvg('misty', false, 'bandana', 'pet-accessory-crown'), /aria-label="Misty Tabby".*data-pet-detail="tabby".*data-pet-accessory="bandana".*data-pet-accessory="crown"/);
   assert.match(petSvg('rabbit', true, 'flower', 'pet-accessory-bow'), /Clover Rabbit.*data-pet-accessory="flower".*data-pet-accessory="bow"/);
+  for (const skin of Object.keys(skins)) {
+    const scarf = petSvg(skin, false, 'winter-scarf', 'pet-accessory-crown');
+    const charm = petSvg(skin, true, 'snowflake-charm', 'pet-accessory-bow');
+    assert.match(scarf, /data-pet-accessory="winter-scarf".*data-pet-accessory="crown"/);
+    assert.match(charm, /data-pet-accessory="snowflake-charm".*data-pet-accessory="bow"/);
+    assert.notEqual(scarf, charm);
+  }
   assert.match(petSvg('__proto__', false, '<script>', '<script>'), /Moss Slime/);
   assert.doesNotMatch(petSvg('cat', false, '<script>', '<script>'), /<script>/);
 });

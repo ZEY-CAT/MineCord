@@ -9,7 +9,7 @@ const choices = Object.freeze({
   skin: new Set(['slime', 'fox', 'bee', 'axolotl', 'misty', 'cat', 'dog', 'wolf', 'rabbit']),
   animation: new Set(['idle', 'walking', 'running', 'sitting', 'sleeping', 'jumping', 'happy', 'excited', 'playful']),
   toy: new Set(['ball', 'feather', 'treat']),
-  styleAccessory: new Set(['none', 'bandana', 'flower'])
+  styleAccessory: new Set(['none', 'bandana', 'flower', 'winter-scarf', 'snowflake-charm'])
 });
 const controlChars = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u;
 

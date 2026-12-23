@@ -57,7 +57,8 @@
       </select>
     </label>
     <label><input type="checkbox" id="mcWinterEventSnow"> Animate snowfall</label>
-    <p class="muted">System reduced motion and Performance settings still take priority. No MineCreds or reward is granted by changing decorations.</p>`;
+    <p class="muted">System reduced motion and Performance settings still take priority. No MineCreds or reward is granted by changing decorations.</p>
+    <section class="mcWinterPetGuide"><h3>Dress your companion for winter</h3><p>Open <strong>Companion Pets → Accessory</strong> and pick the free Winter Scarf or Snowflake Charm. Your pet preference syncs with your signed-in account.</p></section>`;
   document.querySelector('.app').append(dialog);
   const eventTheme = dialog.querySelector('#mcWinterEventTheme');
   const eventSnow = dialog.querySelector('#mcWinterEventSnow');

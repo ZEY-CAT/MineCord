@@ -12,7 +12,7 @@
     wolf: { label: 'Frost Wolf', color: '#93a4b5', dark: '#4f6074', light: '#f0f6ff', eyes: '#334255' },
     rabbit: { label: 'Clover Rabbit', color: '#efe4de', dark: '#a3818e', light: '#ffeef2', eyes: '#473747' }
   };
-  const accessories = { none: 'None', bandana: 'Bandana', flower: 'Flower' };
+  const accessories = { none: 'None', bandana: 'Bandana', flower: 'Flower', 'winter-scarf': 'Winter Scarf (free)', 'snowflake-charm': 'Snowflake Charm (free)' };
   const shopAccessories = { 'pet-accessory-crown': 'Shop Crown', 'pet-accessory-bow': 'Shop Bow' };
   const toys = {
     ball: { label: 'Ball', art: '●', animation: 'excited', text: 'Chasing the ball!', notes: [440, 660, 880] },
@@ -95,7 +95,9 @@
     const whiskers = feline ? `<path d="M7 28h5m-5 2h5m15-2h5m-5 2h5" stroke="${skin.light}"/>` : '';
     const muzzle = canine ? `<rect x="16" y="25" width="7" height="3" fill="${skin.dark}"/>` : '';
     const acc = accessory === 'bandana' ? '<path data-pet-accessory="bandana" d="M9 30h22l-3 4-7 5-7-5z" fill="#ef725d"/>'
-      : accessory === 'flower' ? '<path data-pet-accessory="flower" d="M28 11h3V8h3v3h3v3h-3v3h-3v-3h-3z" fill="#f696c7"/><rect x="31" y="11" width="3" height="3" fill="#ffd879"/>' : '';
+      : accessory === 'flower' ? '<path data-pet-accessory="flower" d="M28 11h3V8h3v3h3v3h-3v3h-3v-3h-3z" fill="#f696c7"/><rect x="31" y="11" width="3" height="3" fill="#ffd879"/>'
+      : accessory === 'winter-scarf' ? '<g data-pet-accessory="winter-scarf"><path d="M8 29h24v5H26v6h-5v-6H8z" fill="#b62b48" stroke="#76243b" stroke-width=".6"/><path d="M11 30h4v3h-4zm7 0h3v3h-3zm5 5h2v3h-2z" fill="#f7dce5"/></g>'
+      : accessory === 'snowflake-charm' ? '<g data-pet-accessory="snowflake-charm"><path d="M9 30q11 5 22 0" stroke="#597b9f" stroke-width="1.8" fill="none"/><circle cx="20" cy="35" r="4.4" fill="#203f59" stroke="#b9edff" stroke-width=".6"/><path d="M20 32v6m-2.6-4.5 5.2 3m0-3-5.2 3" stroke="#e0f7ff" stroke-linecap="round" stroke-width=".9"/></g>' : '';
     const shop = premium === 'pet-accessory-crown' ? '<path data-pet-accessory="crown" d="m11 7 5 3 4-6 4 6 5-3-2 8H13z" fill="#ffd65e" stroke="#b47835"/>'
       : premium === 'pet-accessory-bow' ? '<path data-pet-accessory="bow" d="m7 9 7 3 6-3v7l-6-3-7 3z" fill="#f38dbd" stroke="#9c4373"/>' : '';
     return `<svg viewBox="0 0 40 40" role="img" aria-label="${skin.label}" xmlns="http://www.w3.org/2000/svg">${wings}${earMarkup}${body}${bands}${extra}${details}${face}${whiskers}${muzzle}${acc}${shop}</svg>`;
