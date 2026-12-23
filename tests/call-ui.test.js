@@ -423,3 +423,51 @@ test('browser uses scoped leave only for groups after the authenticated ready ad
     {type: 'call_end', callId: 'private'},
   ]);
 });
+
+
+test('server removal tears down only matching local voice media, including when reading another server', () => {
+  const start = html.indexOf("if(m.type==='server_removed')");
+  const end = html.indexOf("if(m.type==='history'", start);
+  assert(start >= 0 && end > start);
+  const source = html.slice(start, end);
+  for (const [room, expected] of [['old:voice', [false]], ['old-other:voice', []], [null, []]]) {
+    const calls = [];
+    const context = {
+      m: { type: 'server_removed', serverId: 'old' },
+      voiceRoom: room, servers: [{id: 'old'}, {id: 'old-other'}],
+      currentServer: {id: 'old-other'}, currentDM: null, currentGroupDm: null,
+      leaveServerVoice: notify => calls.push(notify),
+      renderServers() {}, renderDMs() {}, showAlert() {}
+    };
+    vm.runInNewContext(source, context);
+    assert.deepEqual(calls, expected);
+    assert.deepEqual(context.servers.map(s => s.id), ['old-other']);
+  }
+});
+
+test('revoked voice membership during microphone prompt stops late capture without sending a join', async () => {
+  const start = html.indexOf('async function joinServerVoice()');
+  const end = html.indexOf('function leaveServerVoice(', start);
+  assert(start >= 0 && end > start);
+  for (const activeCall of [null, {id: 'private-call'}]) {
+    let resolveMic; let stopped = 0;
+    const sent = [];
+    const context = {
+      scope: () => 'old:voice', ws: {readyState: 1},
+      voiceRoom: null, activeCall, serverPeers: new Map(),
+      servers: [{id: 'old', channels: [{id:'voice', type:'voice'}]}],
+      mic: () => new Promise(resolve => { resolveMic = resolve; }),
+      stopMic: () => stopped++, send: m => sent.push(m),
+      show() {}, setVoiceStatus() {}, renderCallBar() {},
+      voiceErrorMessage: e => { throw e; }
+    };
+    const join = vm.runInNewContext('(' + html.slice(start, end) + ')', context);
+    const pending = join();
+    context.servers = [];
+    resolveMic();
+    await pending;
+    assert.equal(stopped, activeCall ? 0 : 1);
+    assert.deepEqual(sent, []);
+    assert.equal(context.voiceRoom, null);
+  }
+});
