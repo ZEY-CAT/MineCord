@@ -53,12 +53,14 @@ import 'performance_policy.dart';
 import 'performance_settings.dart';
 import 'windows_desktop_settings.dart';
 import 'windows_game_sharing.dart';
+import 'winter_appearance.dart';
 
 void main() => runApp(MineCordApp(api: HttpMineCordApi()));
 
 class MineCordApp extends StatefulWidget {
-  const MineCordApp({super.key, required this.api});
+  const MineCordApp({super.key, required this.api, this.appearanceStore});
   final MineCordApi api;
+  final WinterAppearanceStore? appearanceStore;
 
   @override
   State<MineCordApp> createState() => _MineCordAppState();
@@ -95,14 +97,18 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   int _performanceRevision = 0;
   Future<void> _performanceWrites = Future<void>.value();
   ThemeMode mode = ThemeMode.system;
-  late final _lightTheme = ThemeData(
-    colorSchemeSeed: const Color(0xff497d5d),
-    brightness: Brightness.light,
-  );
-  late final _darkTheme = ThemeData(
-    colorSchemeSeed: const Color(0xff82c09a),
-    brightness: Brightness.dark,
-  );
+  late final _appearanceStore =
+      widget.appearanceStore ?? WinterAppearanceStore();
+  WinterAppearance _appearance = classicAppearance;
+  int _appearanceRevision = 0;
+  Future<void> _appearanceWrites = Future<void>.value();
+  final _themes = {
+    for (final theme in MineCordAppearance.values)
+      theme: (
+        light: theme.theme(Brightness.light),
+        dark: theme.theme(Brightness.dark),
+      ),
+  };
   NativeInboxController? inbox;
   final friendActivity = FriendActivityController();
   NativeMessageAlerts? messageAlerts;
@@ -145,6 +151,7 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     unawaited(_readPerformanceMode());
+    unawaited(_readAppearance());
     final client = transport;
     if (client == null) return;
     WidgetsBinding.instance.addObserver(this);
@@ -385,6 +392,41 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       unawaited(checkAndroidUpdate());
       unawaited(checkIosTestUpdate());
     }
+  }
+
+  Future<void> _readAppearance() async {
+    final revision = _appearanceRevision;
+    try {
+      final saved = await _appearanceStore.read();
+      if (mounted && revision == _appearanceRevision && saved != _appearance) {
+        setState(() => _appearance = saved);
+      }
+    } catch (_) {
+      // The local settings directory may be unavailable; keep Classic.
+    }
+  }
+
+  Future<void> _chooseAppearance() async {
+    final chosen = await navigator.currentState?.push<WinterAppearance>(
+      MaterialPageRoute(
+        builder: (_) => WinterAppearanceScreen(selected: _appearance),
+      ),
+    );
+    if (!mounted || chosen == null || chosen == _appearance) return;
+    final revision = ++_appearanceRevision;
+    setState(() => _appearance = chosen);
+    _appearanceWrites = _appearanceWrites.then((_) async {
+      try {
+        await _appearanceStore.write(chosen);
+      } catch (_) {
+        if (mounted && revision == _appearanceRevision) {
+          setState(
+            () => status =
+                'Appearance is active until MineCord closes, but could not be saved.',
+          );
+        }
+      }
+    });
   }
 
   Future<void> _readPerformanceMode() async {
@@ -763,7 +805,9 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
     final accountKey = ValueKey(
       label(account?['id'], label(account?['username'])),
     );
-    if (section == 'performance') {
+    if (section == 'winter-appearance') {
+      unawaited(_chooseAppearance());
+    } else if (section == 'performance') {
       unawaited(_choosePerformanceMode());
     } else if (section == 'windows-desktop' &&
         !kIsWeb &&
@@ -1655,8 +1699,8 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       ),
     ),
     themeMode: mode,
-    theme: _lightTheme,
-    darkTheme: _darkTheme,
+    theme: _themes[_appearance.theme]!.light,
+    darkTheme: _themes[_appearance.theme]!.dark,
     home: SafeArea(
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -1744,6 +1788,10 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                             const PopupMenuItem(
                               value: 'performance',
                               child: Text('Performance'),
+                            ),
+                            const PopupMenuItem(
+                              value: 'winter-appearance',
+                              child: Text('Winter appearance'),
                             ),
                             if (!kIsWeb &&
                                 defaultTargetPlatform == TargetPlatform.windows)
@@ -1983,6 +2031,12 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
                   child: const Text('Cancel browser sign-in'),
                 ),
               ],
+              TextButton(
+                onPressed: _chooseAppearance,
+                child: const Text('Winter appearance'),
+              ),
+              if (_appearance.theme != MineCordAppearance.classic)
+                WinterWelcome(snowfall: _appearance.snowfall),
               notice,
             ],
           ),
@@ -2079,6 +2133,8 @@ class _MineCordAppState extends State<MineCordApp> with WidgetsBindingObserver {
       Expanded(
         child: ListView(
           children: [
+            if (_appearance.theme != MineCordAppearance.classic)
+              WinterWelcome(snowfall: _appearance.snowfall),
             if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
               Builder(
                 builder: (context) => ListTile(
