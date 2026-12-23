@@ -74,7 +74,7 @@ test('calls.js implements real media, negotiation, invitations, and cleanup', ()
   assert.match(calls, /activeCall\.invited/);
 });
 
-test('call state updates are event-driven and stats sampling is bounded during group calls', () => {
+test('call state updates are event-driven and stats sampling is bounded during group calls', async () => {
   const start = html.indexOf('function monitorPeer(');
   const end = html.indexOf('\n}', start);
   assert.ok(start >= 0 && end > start, 'expected the active app call monitor');
@@ -108,15 +108,28 @@ test('call state updates are event-driven and stats sampling is bounded during g
   pc.connectionState = 'disconnected';
   pc.onconnectionstatechange();
   assert.equal(context.connectionStates.get('peer'), 'disconnected');
-  assert.match(statuses.at(-1).message, /interrupted; attempting to reconnect/);
+  assert.deepEqual(statuses, [], 'peer transitions must not set a global media error');
   assert.equal(renderCount, 2);
 
   pc.connectionState = 'failed';
   pc.oniceconnectionstatechange();
   assert.equal(context.connectionStates.get('peer'), 'failed');
+  await Promise.resolve();
   assert.equal(restartCount, 1);
-  assert.equal(statuses.at(-1).kind, 'error');
+  assert.deepEqual(statuses, []);
   assert.equal(renderCount, 3);
+
+  pc.connectionState = 'connected';
+  pc.onconnectionstatechange();
+  assert.equal(context.connectionStates.get('peer'), 'connected');
+  assert.equal(renderCount, 4);
+  pc.oniceconnectionstatechange();
+  assert.equal(renderCount, 4, 'duplicate transport events must not repaint');
+
+  context.peerMonitorTimers.delete(pc);
+  pc.connectionState = 'closed';
+  pc.onconnectionstatechange();
+  assert.equal(context.connectionStates.get('peer'), 'connected', 'closed peer callback must not replace live status');
 });
 
 test('voice-only calls render avatars instead of an empty video area', () => {
@@ -409,4 +422,52 @@ test('browser uses scoped leave only for groups after the authenticated ready ad
     {type: 'call_leave', callId: 'group'},
     {type: 'call_end', callId: 'private'},
   ]);
+});
+
+
+test('server removal tears down only matching local voice media, including when reading another server', () => {
+  const start = html.indexOf("if(m.type==='server_removed')");
+  const end = html.indexOf("if(m.type==='history'", start);
+  assert(start >= 0 && end > start);
+  const source = html.slice(start, end);
+  for (const [room, expected] of [['old:voice', [false]], ['old-other:voice', []], [null, []]]) {
+    const calls = [];
+    const context = {
+      m: { type: 'server_removed', serverId: 'old' },
+      voiceRoom: room, servers: [{id: 'old'}, {id: 'old-other'}],
+      currentServer: {id: 'old-other'}, currentDM: null, currentGroupDm: null,
+      leaveServerVoice: notify => calls.push(notify),
+      renderServers() {}, renderDMs() {}, showAlert() {}
+    };
+    vm.runInNewContext(source, context);
+    assert.deepEqual(calls, expected);
+    assert.deepEqual(context.servers.map(s => s.id), ['old-other']);
+  }
+});
+
+test('revoked voice membership during microphone prompt stops late capture without sending a join', async () => {
+  const start = html.indexOf('async function joinServerVoice()');
+  const end = html.indexOf('function leaveServerVoice(', start);
+  assert(start >= 0 && end > start);
+  for (const activeCall of [null, {id: 'private-call'}]) {
+    let resolveMic; let stopped = 0;
+    const sent = [];
+    const context = {
+      scope: () => 'old:voice', ws: {readyState: 1},
+      voiceRoom: null, activeCall, serverPeers: new Map(),
+      servers: [{id: 'old', channels: [{id:'voice', type:'voice'}]}],
+      mic: () => new Promise(resolve => { resolveMic = resolve; }),
+      stopMic: () => stopped++, send: m => sent.push(m),
+      show() {}, setVoiceStatus() {}, renderCallBar() {},
+      voiceErrorMessage: e => { throw e; }
+    };
+    const join = vm.runInNewContext('(' + html.slice(start, end) + ')', context);
+    const pending = join();
+    context.servers = [];
+    resolveMic();
+    await pending;
+    assert.equal(stopped, activeCall ? 0 : 1);
+    assert.deepEqual(sent, []);
+    assert.equal(context.voiceRoom, null);
+  }
 });
