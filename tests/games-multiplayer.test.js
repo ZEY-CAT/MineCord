@@ -458,5 +458,5 @@ test('the connected browser requests a snapshot only for its displayed game', ()
     handleGameTransportFrame({ type: 'ready' });
   `, context);
   assert.deepEqual(seen, ['snake ready', 'ours']);
-  assert.match(html, /handle\(message\);\s*handleGameTransportFrame\(message\)/);
+  assert.match(html, /window\.handleGameTransportFrame\?\.\(message\)/);
 });
