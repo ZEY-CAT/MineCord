@@ -26,7 +26,7 @@
   const servicesSource = button('source-services');
   const hasSourcePicker = localPane && servicesPane && localSource && servicesSource;
   const session = navigator.mediaSession;
-  const sessionActions = ['play', 'pause', 'previoustrack', 'nexttrack', 'seekto'];
+  const sessionActions = ['play', 'pause', 'previoustrack', 'nexttrack', 'seekto', 'seekbackward', 'seekforward'];
   const maxFiles = 50;
   let queue = [];
   let index = -1;
@@ -34,6 +34,7 @@
   let upNext = [];
   let url = null;
   let ownsSession = false;
+  let sessionGeneration = 0;
   let lastDisplayedSecond = -1;
   let opener = null;
   let volumeSupported = false;
@@ -61,6 +62,19 @@
     const n = Math.floor(Math.max(seconds, 0));
     return Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0');
   };
+  function syncPosition() {
+    if (!ownsSession || !session?.setPositionState) return;
+    const length = duration();
+    try {
+      if (!url || !length || !Number.isFinite(media.currentTime) ||
+          !Number.isFinite(media.playbackRate) || media.playbackRate <= 0) {
+        session.setPositionState();
+      } else {
+        session.setPositionState({ duration: length, playbackRate: media.playbackRate,
+          position: Math.min(length, Math.max(0, media.currentTime)) });
+      }
+    } catch {} // Engine availability and metadata timing vary.
+  }
   const updateTime = (force = false) => {
     const length = duration();
     const position = Number.isFinite(media.currentTime) ? media.currentTime : 0;
@@ -68,6 +82,7 @@
     if (force || !seek.matches(':active')) seek.value = String(position);
     if (force || seconds !== lastDisplayedSecond) {
       lastDisplayedSecond = seconds;
+      syncPosition();
       byId('mcPlayerTime').textContent = time(position) + ' / ' + time(length);
     }
     if (force) {
@@ -78,12 +93,16 @@
   };
 
   const mediaAction = (action, handler) => {
-    try { session?.setActionHandler(action, handler); } catch {} // Available actions vary by engine.
+    const generation = sessionGeneration;
+    try { session?.setActionHandler(action, handler && (event => {
+      if (ownsSession && url && generation === sessionGeneration) handler(event);
+    })); } catch {} // Available actions vary by engine.
   };
   function syncState() {
     button('play').textContent = media.paused ? 'Play' : 'Pause';
     if (ownsSession) {
       try { session.playbackState = media.paused ? 'paused' : 'playing'; } catch {}
+      syncPosition();
     }
   }
   function syncTrackControls() {
@@ -101,13 +120,20 @@
     button('previous').hidden = button('next').hidden = shuffle.closest('label').hidden = queue.length < 2;
     if (item && session && !ownsSession) {
       ownsSession = true;
+      sessionGeneration++;
       // Do not surface personal filenames in lock-screen metadata.
       try { if (typeof MediaMetadata === 'function') session.metadata = new MediaMetadata({ title: 'MineCord Player' }); } catch {}
       mediaAction('play', userPlay);
       mediaAction('pause', userPause);
       mediaAction('seekto', event => {
-        if (Number.isFinite(event.seekTime) && duration()) seekTo(event.seekTime);
+        if (Number.isFinite(event?.seekTime) && duration()) seekTo(event.seekTime);
       });
+      const relativeSeek = direction => event => {
+        const offset = Number.isFinite(event?.seekOffset) && event.seekOffset > 0 ? event.seekOffset : 10;
+        seekTo(media.currentTime + direction * offset);
+      };
+      mediaAction('seekbackward', relativeSeek(-1));
+      mediaAction('seekforward', relativeSeek(1));
     }
     if (item && ownsSession) {
       mediaAction('previoustrack', queue.length > 1 ? () => move(-1, false) : null);
@@ -130,6 +156,7 @@
     media.load();
     URL.revokeObjectURL(url);
     url = null;
+    syncPosition();
   }
   function clearQueue() {
     release();
@@ -143,6 +170,7 @@
     if (ownsSession) {
       ownsSession = false;
       sessionActions.forEach(action => mediaAction(action, null));
+      try { session.setPositionState?.(); } catch {}
       try { session.metadata = null; session.playbackState = 'none'; } catch {}
     }
     message('');
@@ -408,6 +436,8 @@
   });
   ['loadedmetadata', 'durationchange'].forEach(name => media.addEventListener(name, () => syncTrackControls()));
   media.addEventListener('timeupdate', () => updateTime());
+  media.addEventListener('seeked', () => updateTime(true));
+  media.addEventListener('ratechange', syncPosition);
   media.addEventListener('playing', () => {
     // Fullscreen/native controls can resume the element without our Play handler.
     // Do not restart it later if the user subsequently pauses it again.

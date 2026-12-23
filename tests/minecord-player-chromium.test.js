@@ -120,6 +120,24 @@ test('web Player decodes local media, edits the private queue, and continues whi
   const video = path.resolve(__dirname, 'fixtures/minecord-player-pattern.webm');
 
   await cdp('Emulation.setDeviceMetricsOverride', { width:1200, height:850, deviceScaleFactor:1, mobile:false });
+  // Observe the browser Media Session API while still executing the real
+  // handlers and decoding real files. Headless Chromium cannot dispatch OS keys.
+  await cdp('Page.enable');
+  await cdp('Page.addScriptToEvaluateOnNewDocument', { source: `
+    window.mediaActions = {};
+    window.mediaPosition = null;
+    const session = navigator.mediaSession;
+    const setAction = session.setActionHandler.bind(session);
+    session.setActionHandler = (action, handler) => {
+      setAction(action, handler);
+      window.mediaActions[action] = handler;
+    };
+    const setPosition = session.setPositionState.bind(session);
+    session.setPositionState = (position) => {
+      setPosition(position);
+      window.mediaPosition = position || null;
+    };
+  ` });
   await cdp('Page.navigate', { url: base + '/app' });
   await until(() => js("document.readyState === 'complete' && !!document.getElementById('mcPlayerFiles')"), 'Actual /app failed to load');
   await js(`(() => {
@@ -159,6 +177,15 @@ test('web Player decodes local media, edits the private queue, and continues whi
   await until(() => js(`${media}.duration === 8 && ${get('mcPlayerQueue')}.options.length === 3`), 'WAV selection did not decode locally');
   assert.equal(await js(`${media}.paused && ${media}.hidden && ${media}.src.startsWith('blob:')`), true);
   assert.equal(await js('navigator.mediaSession.metadata.title'), 'MineCord Player');
+  assert.deepEqual(await js('window.mediaPosition'), {duration:8, playbackRate:1, position:0});
+  await js('window.mediaActions.seekforward({seekOffset:3})');
+  await until(() => js('window.mediaPosition.position === 3'), 'Relative forward seek not synchronized');
+  await js('window.mediaActions.seekbackward({seekOffset:2})');
+  await until(() => js('window.mediaPosition.position === 1'), 'Relative backward seek not synchronized');
+  await js('window.mediaActions.seekforward({seekOffset:50})');
+  await until(() => js('window.mediaPosition.position === 8'), 'Relative seek must clamp to duration');
+  await js('window.mediaActions.seekto({seekTime:0})');
+  await until(() => js('window.mediaPosition.position === 0'), 'Absolute seek must update position');
   const firstSource = await js(`${media}.src`);
   await tap(action('play'));
   await until(() => js(`!${media}.paused && ${media}.currentTime > 0.05`), 'WAV did not actually play');
@@ -264,13 +291,17 @@ test('web Player decodes local media, edits the private queue, and continues whi
     await js('document.exitFullscreen()');
     await until(() => js(`!${media}.controls`), 'Fullscreen exit did not restore the in-panel controls');
   }
+  await js('window.stalePlay = window.mediaActions.play');
   await tap(action('close'));
   assert.equal(await js(`${player}.hidden && ${media}.paused && !${media}.hasAttribute('src') && !${get('mcPlayerQueue')}.options.length`), true);
   assert.equal(await js('navigator.mediaSession.metadata === null'), true);
+  assert.equal(await js('window.mediaPosition === null && Object.values(window.mediaActions).every(value => value === null)'), true);
 
   await tap('.app [data-mc-player-open]');
   await setFiles([wav1, wav2]);
   await until(() => js(`${media}.duration === 8`), 'Queue editing fixture did not load');
+  await js('window.stalePlay({})');
+  assert.equal(await js(`${media}.paused`), true, 'Old action must not restart a new session');
   await tap(action('play'));
   await until(() => js(`!${media}.paused && ${media}.currentTime > 0.1`), 'Queue editing fixture did not start');
   const editingSource = await js(`${media}.src`);
