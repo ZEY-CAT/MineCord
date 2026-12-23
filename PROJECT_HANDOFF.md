@@ -1,6 +1,27 @@
 # MineCord project handoff
 
-Snapshot: December 21, 2026. Repository: [ZEY-CAT/MineCord](https://github.com/ZEY-CAT/MineCord). Live web client: [MineCord /app](https://minecord-8vg2.onrender.com/app). This document is for authorized maintainers and contains no credentials or production records. Branch heads can move; check before acting.
+Original snapshot: December 21, 2026; review reference update: December 23, 2026. Repository: [ZEY-CAT/MineCord](https://github.com/ZEY-CAT/MineCord). Live web client: [MineCord /app](https://minecord-8vg2.onrender.com/app). This document is for authorized maintainers and contains no credentials or production records. Branch heads can move; check before acting.
+
+## December 23 preservation checkpoint
+
+The following ordinary feature-branch pushes were verified against GitHub today. These are review heads, not a merged release. The production deployment branch is still `c5dafa9c080324dcc4d92e66bf5a93adad26b8f3`. No production database, release, store submission, or partner configuration changed.
+
+| Remote review branch | Exact commit | Verified scope |
+| --- | --- | --- |
+| `feature/minecord-order006-web` | `0e26fb17924a465b64ac4e153fcb83fa7c2d8d52` | Keyboard timeline and official provider links, not provider playback. |
+| `feature/minecord-order007-call-recovery` | `06719bc90f1e900bd468c65ffa7f5da4971b815a` | Web call-state recovery. |
+| `feature/minecord-order007-winter-web` | `d4fb78d234ecad7671cccf7a2bfd0d9b2731063a` | Local Winter Welcome and snowfall. |
+| `feature/minecord-client-next` | `087a20ea2cb741d72efc6fa10a63fc0bed79579e` | Native preview baseline, CI runs 51423553548 and 51423553611 started. |
+| `feature/minecord-dec23-communication` | `6a00b53a9dc372654200a9ca3acf06d0825845e3` | Group/server departure propagation, voice peer eviction, late microphone capture cleanup; focused HTTP/WS, call UI and browser tests passed. |
+| `feature/minecord-dec23-games` | `db4aee20f0dcbcffcc7a1a1e512df3913c10895e` | Actual browser Games tab layout and missed multiplayer snapshots on reconnect; real HTTP/WS tests and separate Chrome interaction tests passed. |
+| `feature/minecord-dec23-moderation` | `6684258bccff7d280e493d6873c79646fcff0487` | Prevents delegated moderators adjudicating their own reports. Based on Order 004, not the hosted Player baseline. Keep disabled in production. |
+| `feature/minecord-dec23-native` | `c5a685703f2733dfee585ce0e42f9f382da64aba` | Windows tray settings refresh after overlapping resume; 6 focused Flutter tests and analyzer passed; physical runtime unverified. |
+| `feature/minecord-dec23-player` | `1397358661bfff0fa573ee55f758784845fc332a` | System media seek/position and stale callbacks for local playback. Actual Chromium regression and web build passed; no provider streaming. |
+| `feature/minecord-dec23-winter` | `a255815caccd10f6709bfa484ec637577af66cbd` | Winter event page via Welcome and Settings, local preferences and accessibility; actual Chrome interaction and build passed. No account rewards. |
+
+Full regression and integration results are separate from these focused-test checkpoint results. Check Actions for packages and their expiry; do not claim fresh downloads until the associated jobs and artifacts are verified. Console prototypes remain safely recoverable from the recovery ZIP; GitHub refused the three archival pushes because their historical workflows require additional workflow authorization. Do not bypass that restriction. Keep Xbox and Nintendo prototypes separate from live app; no official console SDK or device approval claimed.
+
+The reference table below is the **December 21 historical snapshot**; supersede its branch and push-status statements with the December 23 checkpoint above. Keep the ZIP for any branches not yet on GitHub.
 
 ## Verified GitHub reference points
 
