@@ -893,6 +893,7 @@ function connect({ retry = false } = {}) {
       if (message.type === 'ready') chatTransportState = 'connected';
       chatComposer.result(message);
       handle(message);
+      handleGameTransportFrame(message);
       if (message.type === 'ready') {
         chatRetryAttempt = 0;
         chatRetryAllowed = false;
@@ -964,6 +965,14 @@ function handleGameState(msg) {
   if (handler && handler.onGameState) {
     handler.onGameState(msg);
   }
+}
+
+// Recover only the game currently displayed; no replayed controls or stale
+// invite is needed to retrieve a missed terminal result.
+function handleGameTransportFrame(msg) {
+  const handler = gameHandlers[currentGame];
+  if (msg.type === 'ready') handler?.onReconnect?.();
+  else if (msg.type === currentGame + '_unavailable') handler?.onUnavailable?.(msg);
 }
 
 function handleGameAction(msg) {
@@ -2599,6 +2608,16 @@ function renderFlappyBird(container) {
   
   draw();
   registerGameHandler('flappy', {
+    onReconnect() {
+      if (gameId) send({ type: 'flappy_sync', gameId });
+    },
+    onUnavailable(msg) {
+      if (!gameId || msg.gameId !== gameId) return;
+      gameId = null;
+      opponentUsername = null;
+      resetGame(); draw();
+      $('flappyInviteStatus').textContent = 'This match is no longer available.';
+    },
     onGameInvite: handleGameInvite,
     onGameState: handleFlappyState,
     onGameLeave: handleFlappyLeave,
@@ -3600,6 +3619,16 @@ function renderSnake(container) {
   
   // Register snake handler for global dispatch
   registerGameHandler('snake', {
+    onReconnect() {
+      if (gameId) send({ type: 'snake_sync', gameId });
+    },
+    onUnavailable(msg) {
+      if (!gameId || msg.gameId !== gameId) return;
+      gameId = null;
+      opponentUsername = null;
+      resetGame(); draw();
+      $('snakeMatchStatus').textContent = 'This match is no longer available.';
+    },
     onGameInvite: handleSnakeInvite,
     onGameState: handleSnakeState,
     onGameLeave: handleSnakeLeave,
@@ -3920,6 +3949,16 @@ function renderPaintball(container) {
   
   draw();
   registerGameHandler('paintball', {
+    onReconnect() {
+      if (gameId) send({ type: 'paintball_sync', gameId });
+    },
+    onUnavailable(msg) {
+      if (!gameId || msg.gameId !== gameId) return;
+      gameId = null;
+      opponentUsername = null;
+      stopControls();
+      $('paintballMatchStatus').textContent = 'This match is no longer available.';
+    },
     onGameInvite: handlePaintballInvite,
     onGameState: handlePaintballState,
     onGameLeave(msg) {
