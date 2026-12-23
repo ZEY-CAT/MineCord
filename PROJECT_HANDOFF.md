@@ -4,7 +4,7 @@ Original snapshot: December 21, 2026; review reference update: December 23, 2026
 
 ## December 23 preservation checkpoint
 
-The following ordinary feature-branch pushes were verified against GitHub today. These are review heads, not a merged release. The production deployment branch is still `c5dafa9c080324dcc4d92e66bf5a93adad26b8f3`. No production database, release, store submission, or partner configuration changed.
+The following ordinary feature-branch pushes were verified against GitHub today. These are review heads, not a merged release. The production deployment branch is still `c5dafa9c080324dcc4d92e66bf5a93adad26b8f3`. No production database, release, store submission, or partner configuration changed. Render health confirmed the original live commit.
 
 | Remote review branch | Exact commit | Verified scope |
 | --- | --- | --- |
@@ -18,10 +18,10 @@ The following ordinary feature-branch pushes were verified against GitHub today.
 | `feature/minecord-dec23-native` | `c5a685703f2733dfee585ce0e42f9f382da64aba` | Windows tray settings refresh after overlapping resume; 197/197 Flutter tests and analyzer passed; physical runtime unverified. |
 | `feature/minecord-dec23-player` | `1397358661bfff0fa573ee55f758784845fc332a` | System media seek/position and stale callbacks for local playback. 438/438 including Chromium and web build passed; no provider streaming. |
 | `feature/minecord-dec23-winter` | `a255815caccd10f6709bfa484ec637577af66cbd` | Winter event page via Welcome and Settings, local preferences and accessibility; 437/437 including actual Chrome interaction and build passed. No account rewards. |
+| `feature/minecord-dec23-hosted-integrated` | `3f4a75e92cc34d6757e612caf44795965f36666f` | Combined Player, timeline, call, Winter and Games fixes; 444/444 full regression tests passed, zero skips/failures, including Chromium; web build passed (82 files). Moderation and separate quest fix excluded. |
+| `feature/minecord-dec23-quests` | `1aa31cf5de141671fe139bd5a11be321266e373e` | Web Quests reconciles missing credit receipts against server state, prevents repeat attempts and clears private quest data on logout. 16 focused HTTP/WS and actual Chrome tests passed. Rewards policy unchanged. |
 
-| `feature/minecord-dec23-hosted-integrated` | `3f4a75e92cc34d6757e612caf44795965f36666f` | Combined Player, timeline, call, Winter and Games fixes; merged web build and 39 focused Chrome/HTTP/WS tests passed. Moderation excluded; full regression completion still pending at this checkpoint. |
-
-Full regression and integration results are separate from these focused-test checkpoint results. Check Actions for packages and their expiry; do not claim fresh downloads until the associated jobs and artifacts are verified. Console prototypes remain safely recoverable from the recovery ZIP; GitHub refused the three archival pushes because their historical workflows require additional workflow authorization. Do not bypass that restriction. Keep Xbox and Nintendo prototypes separate from live app; no official console SDK or device approval claimed.
+The integrated web candidate and latest native candidate have complete local regression results; moderation and quest review branches remain separate. The older 087a20e preview matrix passed for Windows, universal macOS, Linux and Android (including APK install/first-launch check in CI); downloads expire December 30, 2026, and do not include the c5a6857 tray fix. Check Actions for newer packages and their expiry; do not claim fresh downloads until the associated jobs and artifacts are verified. Console prototypes remain safely recoverable from the recovery ZIP; GitHub refused the three archival pushes because their historical workflows require additional workflow authorization. Do not bypass that restriction. Keep Xbox and Nintendo prototypes separate from live app; no official console SDK or device approval claimed.
 
 The reference table below is the **December 21 historical snapshot**; supersede its branch and push-status statements with the December 23 checkpoint above. Keep the ZIP for any branches not yet on GitHub.
 
