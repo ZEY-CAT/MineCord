@@ -32,6 +32,10 @@
       accountRevision++;
       badgeRequest++;
       latestLoad++;
+      // The dialog may contain the previous account’s private reward state.
+      const panel = document.getElementById('minecordQuests');
+      if (panel?.open) panel.close();
+      panel?.querySelector('.minecordQuestList')?.replaceChildren();
       setBadge(false);
     }
     if (account) refreshBadge();
@@ -47,7 +51,7 @@
   function showQuests() {
     const panel = document.getElementById('minecordQuests');
     if (!panel.open) panel.showModal();
-    loadQuests(panel);
+    loadQuests(panel, true);
   }
 
   function makeButton(anchorId, newId) {
@@ -94,7 +98,7 @@
       card.append(field('p', `${label} ${quest.claimedReward.toLocaleString()} MineCreds.`));
     } else if (autoClaims) {
       if (quest.completionStatus === 'unsupported') card.append(field('p', 'Automatic completion cannot be verified yet.'));
-      else if (quest.completionStatus === 'completed') card.append(field('p', 'Completed. Reward pending.'));
+      else if (quest.completionStatus === 'completed') card.append(field('p', quest.rewardCredits > 0 ? 'Completed. Reward pending.' : 'Completed.'));
       else card.append(field('p', 'In progress'));
     } else if (quest.canClaim === true) {
       const button = field('button', 'Claim reward');
@@ -142,7 +146,7 @@
     } catch { /* leave the server's badge intact */ }
   }
 
-  async function loadQuests(panel) {
+  async function loadQuests(panel, reconcile = false) {
     const request = ++latestLoad;
     const revision = accountRevision;
     const list = panel.querySelector('.minecordQuestList');
@@ -158,9 +162,36 @@
       if (request !== latestLoad || !panel.open) return;
       if (res.status === 401) { status.textContent = 'Sign in to see quests.'; return; }
       if (!res.ok) throw new Error();
-      const { quests, canFindApprovalAccount, autoClaims, hasNewRewards: unseen } = await res.json();
-      if (!Array.isArray(quests)) throw new Error();
-      if (request !== latestLoad || !panel.open) return;
+      let directory = await res.json();
+      if (!Array.isArray(directory.quests)) throw new Error();
+      const current = () => request === latestLoad && panel.open && revision === accountRevision;
+      if (!current()) return;
+      // Recover an award missed by the background event (e.g. a temporary
+      // configuration or persistence failure). Badge refreshes stay read-only.
+      // Never send a claimed quest ID or reward amount; the server rechecks
+      // every eligible action and the durable wallet receipt.
+      if (reconcile && account && directory.autoClaims === true && directory.quests.some(quest =>
+        quest.completionStatus === 'completed' && Number.isSafeInteger(quest.rewardCredits) &&
+        quest.rewardCredits > 0 && quest.claimedReward == null)) {
+        try {
+          await fetch('/api/quests/evaluate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        } catch { /* a lost response does not prove that the write failed */ }
+        if (!current()) return;
+        try {
+          const refreshed = await fetch('/api/quests', { cache: 'no-store' });
+          if (!current()) return;
+          if (refreshed.status === 401 || refreshed.status === 403) {
+            status.textContent = 'Sign in to see quests.';
+            return;
+          }
+          if (refreshed.ok) {
+            const candidate = await refreshed.json();
+            if (Array.isArray(candidate.quests)) directory = candidate;
+          }
+        } catch { /* retain the last read; never infer a credit from POST */ }
+      }
+      if (!current()) return;
+      const { quests, canFindApprovalAccount, autoClaims, hasNewRewards: unseen } = directory;
       status.textContent = quests.length
         ? autoClaims === true
           ? 'MineCord adds rewards automatically when it can verify you completed a quest.'
@@ -169,6 +200,7 @@
       list.replaceChildren(...quests.map(quest => questCard(quest, panel, autoClaims === true)));
       lookup.hidden = autoClaims === true || canFindApprovalAccount !== true;
       if (autoClaims === true && revision === accountRevision) {
+        badgeRequest++;
         setBadge(unseen === true);
         const displayed = quests.filter(quest => quest.newReward === true && quest.autoCredited === true && Number.isSafeInteger(quest.claimedReward)).map(quest => quest.id);
         requestAnimationFrame(() => {
