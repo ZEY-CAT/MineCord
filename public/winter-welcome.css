@@ -48,3 +48,21 @@
   .mcWinterFlakes i:nth-child(6) { --flake-x: 92%; --flake-delay: -5s; --flake-time: 11s; }
   @keyframes mc-winter-fall { to { transform: translate(12px, 148px); } }
 }
+
+.mcWinterWelcome #mcWinterOpen { position: relative; margin-top: 8px; color: #e6f6ff; background: #234963; }
+.mcWinterEvent {
+  box-sizing: border-box;
+  width: min(440px, calc(100% - 24px)); max-height: calc(100% - 24px);
+  padding: 20px; border: 1px solid #5085a1; border-radius: 12px;
+  background: #172e43; color: #f4fcff; overflow: auto;
+}
+.mcWinterEvent::backdrop { background: #000b; }
+.mcWinterEventHeading { display:flex; align-items:start; justify-content:space-between; gap:8px; }
+.mcWinterEventHeading h2 { font-size: 1.2rem; margin: 0; }
+.mcWinterEyebrow { font-size: .72rem; letter-spacing: .06em; color:#b6ddeb; margin:0 0 4px; }
+.mcWinterEventPreview { border: 1px solid #5085a1; border-radius: 8px; margin:12px 0; padding:18px 8px; text-align:center; background:#214862; }
+:root[data-mc-winter-theme="frost"] .mcWinterEventPreview { color:#112d44; background:#cfecfa; }
+.mcWinterEvent label { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin:12px 0; }
+.mcWinterEvent label:has(input) { justify-content:start; }
+.mcWinterEvent select { min-width:0; max-width:100%; }
+.mcWinterEvent .muted { color:#b6ddeb; }

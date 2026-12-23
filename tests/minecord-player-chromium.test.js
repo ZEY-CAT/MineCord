@@ -183,12 +183,34 @@ test('web Player and Winter Welcome work from the real chat shell', {
   await tap('.settingsClose');
   assert.equal(await js(`getComputedStyle(${winter}).color === 'rgb(17, 45, 68)'`), true);
   assert.deepEqual(await js("JSON.parse(localStorage.getItem('minecord.web.winter-welcome.v1'))"), {theme:'frost', snow:true});
+  await tap('#mcWinterOpen');
+  assert.equal(await js(`${get('mcWinterEvent')}.open && document.activeElement.id === 'mcWinterClose'`), true);
+  await tap('#mcWinterEventSnow');
+  assert.equal(await js(`${get('mcWinterSnow')}.checked`), false);
+  await tap('#mcWinterEventSnow');
+  assert.equal(await js(`${get('mcWinterSnow')}.checked`), true);
+  await cdp('Input.dispatchKeyEvent', { type:'keyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27 });
+  await until(() => js(`!${get('mcWinterEvent')}.open && document.activeElement.id === 'mcWinterOpen'`), 'Escape did not close event and restore focus');
+  await js("show('settingsModal', true)");
+  await changeWinterTheme('off');
+  await tap('#mcWinterSettingsOpen');
+  assert.equal(await js(`${get('mcWinterEvent')}.open && ${get('mcWinterEventSnow')}.disabled`), true);
+  await js(`${get('mcWinterEventTheme')}.value = 'frost'; ${get('mcWinterEventTheme')}.dispatchEvent(new Event('change'))`);
+  assert.equal(await js(`!${get('mcWinterEventSnow')}.disabled && ${get('mcWinterTheme')}.value === 'frost'`), true);
+  await tap('#mcWinterClose');
+  await tap('.settingsClose');
   await cdp('Emulation.setDeviceMetricsOverride', { width:320, height:640, deviceScaleFactor:1, mobile:true });
   assert.equal(await js(`(() => {
     const box = ${winter}.getBoundingClientRect();
     const actions = document.querySelector('.chatWelcomeActions').getBoundingClientRect();
     return box.height > 0 && box.left >= 0 && box.right <= 320 && actions.height > 0 && actions.top >= box.bottom;
   })()`), true, 'Winter card must fit small screens and not overlay the chat actions');
+  await tap('#mcWinterOpen');
+  assert.equal(await js(`(() => {
+    const r = ${get('mcWinterEvent')}.getBoundingClientRect();
+    return r.width > 0 && r.left >= 0 && r.right <= 320 && r.top >= 0 && r.bottom <= 640;
+  })()`), true, 'Winter event must fit small screens');
+  await tap('#mcWinterClose');
   await cdp('Emulation.setDeviceMetricsOverride', { width:1200, height:850, deviceScaleFactor:1, mobile:false });
   const media = get('mcPlayerMedia');
   const player = get('mcPlayer');
@@ -346,5 +368,5 @@ test('web Player and Winter Welcome work from the real chat shell', {
   assert(requests.every(({ body, url }) => !privateTrace.test(body + url)));
   assert((await js('window.syntheticMessages')).every(message => !privateTrace.test(message)));
   await cdp('Page.reload');
-  await until(() => js("document.documentElement.dataset.mcWinterTheme === 'frost' && document.documentElement.dataset.mcWinterSnow === 'true'"), 'Winter preferences did not survive reload');
+  await until(() => js("document.documentElement?.dataset.mcWinterTheme === 'frost' && document.documentElement?.dataset.mcWinterSnow === 'true'"), 'Winter preferences did not survive reload');
 });
