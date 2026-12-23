@@ -1842,10 +1842,18 @@ test('group DM creation, membership, realtime messages, unread state, and persis
     assert.equal(renamed.group.name, 'Build Crew 2');
     assert.equal((await renamedAtDave).group.name, 'Build Crew 2');
 
+    const bobSecond = await openSocket(running.origin, bobCookie);
+    sockets.push(bobSecond.socket);
+    assert.ok(bobSecond.ready.groupDms.some(item => item.id === group.id));
+    const secondLeft = waitFor(bobSecond.socket, message => message.type === 'group_dm_left' && message.groupId === group.id, 2000).catch(error => error);
     const aliceSawBobLeave = waitFor(alice.socket, message => message.type === 'group_dm_updated' && message.group.id === group.id && !message.group.members.includes('GroupBob'));
     const bobLeft = await sendAndWait(bob.socket, { type: 'group_dm_leave', groupId: group.id }, message => message.type === 'group_dm_left' && message.groupId === group.id);
     assert.equal(bobLeft.groupId, group.id);
     await aliceSawBobLeave;
+    const secondLeftResult = await secondLeft;
+    assert.equal(secondLeftResult.groupId, group.id, secondLeftResult.message);
+    const secondDeniedHistory = await sendAndWait(bobSecond.socket, { type: 'group_dm_history', groupId: group.id }, message => message.type === 'error');
+    assert.match(secondDeniedHistory.message, /not found/i);
     const bobDeniedHistory = await sendAndWait(bob.socket, { type: 'group_dm_history', groupId: group.id }, message => message.type === 'error');
     assert.match(bobDeniedHistory.message, /not found/i);
 
@@ -2023,6 +2031,48 @@ test('custom server roles enforce permissions, assignment, kicks, channel deleti
     for (const socket of sockets) {
       try { await closeSocket(socket); } catch {}
     }
+    await stopServer(running.child);
+  }
+});
+
+test('leaving a server synchronizes all sessions and evicts voice membership', { timeout: 60000 }, async () => {
+  const port = await availablePort();
+  const running = await startServer(port);
+  const sockets = [];
+  try {
+    const ownerCookie = await createAccount(running.origin, 'LeaveOwner');
+    const memberCookie = await createAccount(running.origin, 'LeaveMember');
+    const owner = await openSocket(running.origin, ownerCookie);
+    const member = await openSocket(running.origin, memberCookie);
+    sockets.push(owner.socket, member.socket);
+    const created = await sendAndWait(owner.socket, { type: 'create_server', name: 'Leave Test' }, m => m.type === 'server_created');
+    const serverId = created.server.id;
+    const invitation = await sendAndWait(owner.socket, { type: 'invite_create', serverId }, m => m.type === 'invite');
+    await sendAndWait(member.socket, { type: 'invite_join', code: invitation.code }, m => m.type === 'server_joined');
+    const second = await openSocket(running.origin, memberCookie);
+    sockets.push(second.socket);
+    assert.ok(second.ready.servers.some(s => s.id === serverId));
+    const room = serverId + ':voice';
+    await sendAndWait(owner.socket, { type: 'voice_join', room }, m => m.type === 'voice_members');
+    await sendAndWait(second.socket, { type: 'voice_join', room }, m => m.type === 'voice_members');
+    const secondRemoved = waitFor(second.socket, m => m.type === 'server_removed' && m.serverId === serverId, 2000).catch(error => error);
+    const ownerVoiceLeft = waitFor(owner.socket, m => m.type === 'voice_peer_left' && m.room === room && m.peer === 'LeaveMember', 2000).catch(error => error);
+    await sendAndWait(member.socket, { type: 'server_leave', serverId }, m => m.type === 'server_removed');
+    const removed = await secondRemoved;
+    assert.equal(removed.serverId, serverId, removed.message);
+    const left = await ownerVoiceLeft;
+    assert.equal(left.peer, 'LeaveMember', left.message);
+    const denied = await sendAndWait(second.socket, { type: 'voice_join', room }, m => m.type === 'error');
+    assert.match(denied.message, /access/i);
+    const history = await sendAndWait(second.socket, { type: 'history', scope: serverId + ':general' }, m => m.type === 'error');
+    assert.match(history.message, /access|not found/i);
+    const reconnected = await openSocket(running.origin, memberCookie);
+    sockets.push(reconnected.socket);
+    assert.ok(!reconnected.ready.servers.some(s => s.id === serverId));
+    const current = await sendAndWait(owner.socket, { type: 'voice_join', room }, m => m.type === 'voice_members');
+    assert.deepEqual(current.members, ['LeaveOwner']);
+  } finally {
+    for (const socket of sockets) { try { await closeSocket(socket); } catch {} }
     await stopServer(running.child);
   }
 });
